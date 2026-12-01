@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
+from ..core.blanket import DEFAULT_ESSENTIAL_BOUNDS
+from .charts import render_generation_chart, render_svg_line_chart
 from .collector import collect_snapshot
+
+_SAFE_RUN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 def _esc(val: Any) -> str:
@@ -50,6 +56,11 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
     ashby = snap.get("ashby") or {}
     law_shift = snap.get("law_shift") or {}
     multigen = snap.get("multigen") or {}
+    formal = snap.get("formal_proofs") or {}
+    ep_series = snap.get("episode_series") or {}
+    cp_series = snap.get("checkpoint_series") or []
+    prop_diffs = snap.get("proposal_diffs") or []
+    multi_runs = snap.get("multi_runs") or []
     ashby_status = ashby.get("status", "—")
     ashby_cls = "ok" if ashby_status == "HOMEOSTATIC" else ("warn" if ashby_status == "STRESSED" else "muted")
     ashby_reasons = ", ".join(ashby.get("active_reasons") or []) or "none"
@@ -152,6 +163,105 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
     else:
         law_rows.append('<tr><td colspan="3" class="muted">No episode checkpoint yet.</td></tr>')
 
+    # Offline inline SVG charts (zero external JS/CDN)
+    bounds = DEFAULT_ESSENTIAL_BOUNDS
+    conf_series: list[dict[str, Any]] = []
+    if ep_series.get("mean_confidence"):
+        conf_series.append({"name": "Confidence", "values": ep_series["mean_confidence"], "color": "#58a6ff"})
+    if cp_series:
+        conf_series.append({"name": "Checkpoint Acc", "values": cp_series, "color": "#3fb950", "dashed": True})
+    chart_conf = render_svg_line_chart(
+        conf_series,
+        title="Confidence & Rolling Accuracy vs EssentialBound",
+        y_min=0.0,
+        y_max=1.0,
+        threshold=bounds.min_confidence,
+        threshold_label=f"min_conf={bounds.min_confidence:.2f}",
+        threshold_color="#f85149",
+    )
+    budget_series: list[dict[str, Any]] = []
+    if ep_series.get("budget_fraction"):
+        budget_series.append({"name": "Budget Frac", "values": ep_series["budget_fraction"], "color": "#e3b341"})
+    if ep_series.get("final_entropy_bits"):
+        budget_series.append({"name": "Entropy (bits)", "values": ep_series["final_entropy_bits"], "color": "#a371f7", "dashed": True})
+    chart_budget = render_svg_line_chart(
+        budget_series,
+        title="Budget Fraction & Entropy vs EssentialBound",
+        y_min=0.0,
+        y_max=1.0,
+        threshold=bounds.max_budget_fraction,
+        threshold_label=f"max_budget={bounds.max_budget_fraction:.2f}",
+        threshold_color="#f85149",
+    )
+    surp_series: list[dict[str, Any]] = []
+    if ep_series.get("mean_surprise"):
+        surp_series.append({"name": "Mean Surprise", "values": ep_series["mean_surprise"], "color": "#58a6ff"})
+    if ep_series.get("max_surprise"):
+        surp_series.append({"name": "Max Surprise", "values": ep_series["max_surprise"], "color": "#d29922", "dashed": True})
+    chart_surprise = render_svg_line_chart(
+        surp_series,
+        title="Bayesian Surprise (nats) vs EssentialBound",
+        y_min=0.0,
+        y_max=max(3.0, bounds.max_rolling_surprise + 0.5),
+        threshold=bounds.max_rolling_surprise,
+        threshold_label=f"max_surp={bounds.max_rolling_surprise:.2f}",
+        threshold_color="#f85149",
+    )
+    chart_gen = render_generation_chart(snap.get("trajectory") or [])
+
+    # Variant / generation unified diffs
+    diff_blocks = []
+    for item in reversed(prop_diffs[-12:]):
+        comp = f"vs {item['compared_to']}" if item.get("compared_to") else "initial bundle"
+        changed = ", ".join(item.get("changed_files") or []) or "no file changes"
+        diff_txt = item.get("diff") or "(no textual diff)"
+        diff_blocks.append(
+            "<details class=\"diff-item\">"
+            f"<summary><strong>{_esc(item.get('proposal'))}</strong> "
+            f"(gen {_esc(item.get('generation'))}, {_esc(comp)}) &mdash; "
+            f"<span class=\"muted\">{_esc(changed)}</span></summary>"
+            f"<pre class=\"diff-pre\">{_esc(diff_txt)}</pre>"
+            "</details>"
+        )
+    if not diff_blocks:
+        diff_blocks.append('<p class="muted">No proposal bundles found to diff yet.</p>')
+
+    # Multi-run comparison rows
+    multi_run_rows = []
+    for r in multi_runs:
+        rid = str(r.get("run_id", ""))
+        is_act = bool(r.get("active"))
+        link = (
+            f"<strong>{_esc(rid)}</strong> <span class=\"pill ok\">active</span>"
+            if is_act
+            else f'<a href="/?run={_esc(rid)}" style="color:var(--accent)">{_esc(rid)}</a>'
+        )
+        mg_str = (
+            f"{r['multigen_end_gen']} / {r['multigen_target']}"
+            if r.get("multigen_end_gen") is not None else "—"
+        )
+        multi_run_rows.append(
+            "<tr>"
+            f"<td>{link}</td>"
+            f"<td>{_esc(r.get('episodes', 0))}</td>"
+            f"<td>{_fmt_pct(r.get('accuracy'))}</td>"
+            f"<td>{_esc(r.get('approvals', 0))} / {_esc(r.get('vetoes', 0))}</td>"
+            f"<td>{_esc(r.get('ashby_status', '—'))}</td>"
+            f"<td>{_esc(mg_str)}</td>"
+            "</tr>"
+        )
+    multi_run_section = ""
+    if len(multi_run_rows) >= 2:
+        multi_run_section = (
+            '<div class="card">'
+            "<h2>Multi-Run Comparison</h2>"
+            "<table>"
+            "<thead><tr><th>Run</th><th>Episodes</th><th>Accuracy</th><th>Approvals / Vetoes</th><th>Ashby</th><th>Multi-Gen</th></tr></thead>"
+            f"<tbody>{''.join(multi_run_rows)}</tbody>"
+            "</table>"
+            "</div>"
+        )
+
     hb_sig = (
         "verified" if hb.get("sig_valid") is True
         else ("INVALID" if hb.get("sig_valid") is False else "unchecked (no pubkey)")
@@ -189,6 +299,12 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
   .bar {{ display:inline-block; width:90px; height:8px; background:#21262d; border-radius:4px; overflow:hidden; vertical-align:middle; margin-left:6px; }}
   .bar-fill {{ height:100%; background:var(--accent); }}
   .stack {{ display:grid; gap:16px; }}
+  .chart-grid {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:12px; }}
+  .obs-chart {{ display:block; max-width:100%; }}
+  .chart-empty {{ padding:18px; border:1px dashed var(--border); border-radius:6px; text-align:center; font-size:12px; }}
+  .diff-item {{ border-bottom:1px solid #21262d; padding:6px 0; }}
+  .diff-item summary {{ cursor:pointer; }}
+  .diff-pre {{ margin:8px 0 0; padding:10px; background:#0d1117; border:1px solid #21262d; border-radius:6px; overflow-x:auto; font-size:12px; line-height:1.4; }}
 </style>
 </head>
 <body>
@@ -251,9 +367,35 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
       <div class="kv"><span class="muted">Multi-gen approvals / vetoes</span><span>{_esc(multigen.get('approvals', '—'))} / {_esc(multigen.get('vetoes', '—'))}</span></div>
       <div class="kv"><span class="muted">Pinned models</span><span><code>{_esc(mg_pins_str)}</code></span></div>
     </div>
+
+    <div class="card">
+      <h2>Phase 4: Closed-Loop Formal Proofs</h2>
+      <div class="kv"><span class="muted">Verified / Total certs</span><span>{_esc(formal.get('verified_certificates', '—'))} / {_esc(formal.get('total_certificates', '—'))}</span></div>
+      <div class="kv"><span class="muted">Verification rate</span><span>{_fmt_pct(formal.get('verification_rate'))}</span></div>
+      <div class="kv"><span class="muted">Proved / Refuted laws</span><span>{_esc(formal.get('total_proved_laws', '—'))} / {_esc(formal.get('total_refuted_laws', '—'))}</span></div>
+      <div class="kv"><span class="muted">Counterexample witnesses</span><span>{_esc(formal.get('total_counterexamples', '—'))}</span></div>
+      <div class="kv"><span class="muted">Contradicted claims</span><span>{_esc(formal.get('total_contradictions', '—'))}</span></div>
+      <div class="kv"><span class="muted">Mean coverage (op / f)</span><span>{_fmt_pct(formal.get('mean_op_coverage'))} / {_fmt_pct(formal.get('mean_f_coverage'))}</span></div>
+    </div>
   </div>
 
   <div class="stack">
+    {multi_run_section}
+    <div class="card">
+      <h2>Offline Telemetry &amp; EssentialBounds Charts</h2>
+      <div class="chart-grid">
+        <div>{chart_conf}</div>
+        <div>{chart_budget}</div>
+        <div>{chart_surprise}</div>
+        <div>{chart_gen}</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Variant &amp; Generation Diffs</h2>
+      {''.join(diff_blocks)}
+    </div>
+
     <div class="card">
       <h2>Foundation-Model Bake-off Leaderboard</h2>
       <table>
@@ -309,6 +451,26 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
 """
 
 
+def _resolve_requested_exchange(
+    default_exchange: Path,
+    prometheus_dir: Path | None,
+    run_param: str | None,
+) -> Path | None:
+    """Resolve optional ``?run=<name>`` strictly within *prometheus_dir* (zero path traversal)."""
+    if not run_param:
+        return default_exchange
+    if not _SAFE_RUN_RE.match(run_param):
+        return None
+    prom = (prometheus_dir if prometheus_dir is not None else default_exchange.parent).resolve()
+    cand = (prom / run_param)
+    if cand.is_symlink() or not cand.is_dir():
+        return None
+    resolved = cand.resolve()
+    if resolved.parent != prom:
+        return None
+    return resolved
+
+
 def make_handler(
     exchange: Path,
     *,
@@ -317,13 +479,20 @@ def make_handler(
 ) -> type[BaseHTTPRequestHandler]:
     class ObservatoryHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
-            path = self.path.split("?", 1)[0]
+            parsed = urlsplit(self.path)
+            path = parsed.path
             if path == "/healthz":
                 self._send(HTTPStatus.OK, b'{"ok":true}\n', "application/json")
                 return
+            qs = parse_qs(parsed.query)
+            run_param = qs.get("run", [None])[0]
+            target_ex = _resolve_requested_exchange(exchange, prometheus_dir, run_param)
+            if target_ex is None:
+                self._send(HTTPStatus.BAD_REQUEST, b"invalid run selector\n", "text/plain; charset=utf-8")
+                return
             snap = collect_snapshot(
-                exchange,
-                governor_home=governor_home,
+                target_ex,
+                governor_home=governor_home if target_ex.resolve() == exchange.resolve() else None,
                 prometheus_dir=prometheus_dir,
             )
             if path == "/api/snapshot":

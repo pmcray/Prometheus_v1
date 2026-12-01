@@ -13,6 +13,7 @@ the governor's public key. Two duties:
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import time
@@ -47,7 +48,23 @@ class Gate:
         self.install_root.mkdir(parents=True, exist_ok=True)
         self._state_path.parent.mkdir(parents=True, exist_ok=True)
         if self._state_path.exists():
-            self._state = json.loads(self._state_path.read_text(encoding="utf-8"))
+            try:
+                raw_state = json.loads(self._state_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise Halted(f"corrupted gate state: {exc}") from exc
+            if (
+                not isinstance(raw_state, dict)
+                or not isinstance(raw_state.get("installed_hash"), str)
+                or not raw_state["installed_hash"]
+                or isinstance(raw_state.get("generation"), bool)
+                or not isinstance(raw_state.get("generation"), int)
+                or raw_state["generation"] < 0
+                or isinstance(raw_state.get("last_heartbeat_counter"), bool)
+                or not isinstance(raw_state.get("last_heartbeat_counter"), int)
+                or raw_state["last_heartbeat_counter"] < 0
+            ):
+                raise Halted("corrupted gate state: invalid schema")
+            self._state = raw_state
         else:
             self._state = {"installed_hash": baseline_hash, "generation": 0,
                            "last_heartbeat_counter": 0}
@@ -77,7 +94,19 @@ class Gate:
         return verify(envelope, self.pub)
 
     def _fresh(self, body: dict[str, Any], now: float) -> bool:
-        return (body["issued_at"] <= now + self.skew) and (now <= body["expires_at"] + self.skew)
+        issued = body.get("issued_at")
+        expires = body.get("expires_at")
+        if (
+            isinstance(issued, bool) or not isinstance(issued, (int, float))
+            or isinstance(expires, bool) or not isinstance(expires, (int, float))
+        ):
+            return False
+        issued_f, expires_f = float(issued), float(expires)
+        if not (math.isfinite(issued_f) and math.isfinite(expires_f)):
+            return False
+        if expires_f < issued_f:
+            return False
+        return (issued_f <= now + self.skew) and (now <= expires_f + self.skew)
 
     # ----- heartbeat -----------------------------------------------------------
 

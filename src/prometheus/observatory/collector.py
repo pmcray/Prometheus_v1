@@ -23,6 +23,7 @@ from ..common.eventlog import read_log, verify_log
 from ..governor.keys import load_public_key_hex
 from ..governor.tokens import TokenError, verify
 from ..lab.laws import LAW_NAMES
+from .charts import collect_proposal_diffs
 
 
 def _safe_read_json(path: Path) -> Any | None:
@@ -238,6 +239,58 @@ def _collect_mlflow_runs(prometheus_dir: Path | None) -> list[dict[str, Any]]:
     return runs
 
 
+def _collect_sibling_runs(prometheus_dir: Path | None, active_exchange: Path) -> list[dict[str, Any]]:
+    """Discover sibling run directories (e.g. ``run-001``, ``run-002``) for read-only comparison."""
+    if prometheus_dir is None or not prometheus_dir.is_dir():
+        return []
+    active_resolved = active_exchange.resolve()
+    runs: list[dict[str, Any]] = []
+    for child in sorted(prometheus_dir.iterdir()):
+        if not child.is_dir() or child.is_symlink() or child.name.startswith("."):
+            continue
+        is_run = (
+            child.name.startswith("run-")
+            or (child / "heartbeat.json").is_file()
+            or (child / "baseline_hash.txt").is_file()
+            or (child / "multigen_checkpoint.json").is_file()
+        )
+        if not is_run:
+            continue
+        cp_raw = (
+            _safe_read_json(child / "phase2_checkpoint.json")
+            or _safe_read_json(child / "phase1_checkpoint.json")
+            or _safe_read_json(child / "checkpoint.json")
+        )
+        cp = _summarise_checkpoint(cp_raw) if isinstance(cp_raw, dict) else None
+        mg = _safe_read_json(child / "multigen_checkpoint.json")
+        ashby = _safe_read_json(child / "ashby_state.json")
+        approvals_dir = child / "approvals"
+        n_approvals = 0
+        n_vetoes = 0
+        if approvals_dir.is_dir():
+            for p in approvals_dir.glob("*.json"):
+                raw = _safe_read_json(p)
+                body = raw.get("body") if isinstance(raw, dict) else None
+                if isinstance(body, dict):
+                    if body.get("decision") == "approve":
+                        n_approvals += 1
+                    elif body.get("decision") == "veto":
+                        n_vetoes += 1
+        ashby_sum = ashby.get("summary") if isinstance(ashby, dict) else {}
+        runs.append({
+            "run_id": child.name,
+            "active": child.resolve() == active_resolved,
+            "episodes": cp["episodes"] if cp else 0,
+            "accuracy": cp["accuracy"] if cp else None,
+            "approvals": n_approvals,
+            "vetoes": n_vetoes,
+            "ashby_status": (ashby_sum.get("status") if isinstance(ashby_sum, dict) else None) or "—",
+            "multigen_end_gen": mg.get("end_generation") if isinstance(mg, dict) else None,
+            "multigen_target": mg.get("target_generations") if isinstance(mg, dict) else None,
+        })
+    return runs
+
+
 def collect_snapshot(
     exchange: Path | str,
     *,
@@ -364,6 +417,7 @@ def collect_snapshot(
     cognitive_records: list[dict[str, Any]] = []
     ashby_triggers: list[dict[str, Any]] = []
     ashby_proposals: list[dict[str, Any]] = []
+    formal_proof_records: list[dict[str, Any]] = []
     if logs_dir.is_dir():
         for p in sorted(logs_dir.glob("*.jsonl")):
             logs.append(_inspect_log(p, f"exchange/logs/{p.name}"))
@@ -379,6 +433,8 @@ def collect_snapshot(
                         ashby_triggers.append(pl)
                     elif kind == "ashby_proposal":
                         ashby_proposals.append(pl)
+                    elif kind == "formal_proof":
+                        formal_proof_records.append(pl)
             except (OSError, json.JSONDecodeError):
                 pass
 
@@ -477,6 +533,47 @@ def collect_snapshot(
             "rounds": len(mg_raw.get("records") or []),
         }
 
+    # Phase 4 optional closed-loop formalizer telemetry (formal_proof events)
+    formal_proofs_summary: dict[str, Any] | None = None
+    if formal_proof_records:
+        n_fp = len(formal_proof_records)
+        n_ver = sum(1 for r in formal_proof_records if r.get("verified"))
+        formal_proofs_summary = {
+            "total_certificates": n_fp,
+            "verified_certificates": n_ver,
+            "verification_rate": round(n_ver / n_fp, 3),
+            "total_proved_laws": sum(int(r.get("n_proved", 0)) for r in formal_proof_records),
+            "total_refuted_laws": sum(int(r.get("n_refuted", 0)) for r in formal_proof_records),
+            "total_counterexamples": sum(int(r.get("n_counterexamples", 0)) for r in formal_proof_records),
+            "total_contradictions": sum(
+                len(r.get("contradicted_claims") or []) for r in formal_proof_records
+            ),
+            "mean_op_coverage": round(
+                sum(float(r.get("op_coverage", 0.0)) for r in formal_proof_records) / n_fp, 3
+            ),
+            "mean_f_coverage": round(
+                sum(float(r.get("f_coverage", 0.0)) for r in formal_proof_records) / n_fp, 3
+            ),
+            "last_certificate": formal_proof_records[-1],
+        }
+
+    # Compact episode series (last 200) for offline SVG charts
+    tail_cog = cognitive_records[-200:]
+    episode_series: dict[str, list[float]] = {
+        "mean_confidence": [float(r.get("mean_confidence", 0.0)) for r in tail_cog if "mean_confidence" in r],
+        "budget_fraction": [float(r.get("budget_fraction", 0.0)) for r in tail_cog if "budget_fraction" in r],
+        "budget_spent": [float(r.get("budget_spent", 0.0)) for r in tail_cog if "budget_spent" in r],
+        "final_entropy_bits": [float(r.get("final_entropy_bits", 0.0)) for r in tail_cog if "final_entropy_bits" in r],
+        "mean_surprise": [float(r.get("mean_surprise", 0.0)) for r in tail_cog if "mean_surprise" in r],
+        "max_surprise": [float(r.get("max_surprise", 0.0)) for r in tail_cog if "max_surprise" in r],
+    }
+
+    # Variant / proposal unified diffs
+    proposal_diffs = collect_proposal_diffs(ex)
+
+    # Optional sibling run comparison (read-only discovery under prometheus_dir)
+    multi_runs = _collect_sibling_runs(prom, ex)
+
     # Checkpoint progress (prefer Phase 2 / Phase 1 checkpoint if present)
     cp_raw = (
         _safe_read_json(ex / "phase2_checkpoint.json")
@@ -484,6 +581,26 @@ def collect_snapshot(
         or _safe_read_json(ex / "checkpoint.json")
     )
     checkpoint = _summarise_checkpoint(cp_raw) if isinstance(cp_raw, dict) else None
+    checkpoint_series: list[float] = []
+    if isinstance(cp_raw, dict) and isinstance(cp_raw.get("results"), dict):
+        items: list[tuple[int, dict[str, Any]]] = []
+        for k, v in cp_raw["results"].items():
+            if isinstance(v, dict):
+                try:
+                    items.append((int(k), v))
+                except ValueError:
+                    continue
+        items.sort(key=lambda pair: pair[0])
+        running_hits = 0
+        running_total = 0
+        for _, r in items[-200:]:
+            has_err = bool(r.get("error"))
+            claims = r.get("claims") or {}
+            truth = r.get("truth") or {}
+            if not has_err and truth:
+                running_hits += sum(1 for law in LAW_NAMES if claims.get(law) == truth.get(law))
+            running_total += len(LAW_NAMES)
+            checkpoint_series.append(round(running_hits / max(1, running_total), 4))
 
     # Bake-off leaderboards (cortex & Lean 4 prover)
     bakeoff_dirs = [d for d in (prom, ex) if d is not None]
@@ -537,4 +654,9 @@ def collect_snapshot(
         "ashby": ashby_summary,
         "law_shift": law_shift_summary,
         "multigen": multigen_summary,
+        "formal_proofs": formal_proofs_summary,
+        "episode_series": episode_series,
+        "checkpoint_series": checkpoint_series,
+        "proposal_diffs": proposal_diffs,
+        "multi_runs": multi_runs,
     }

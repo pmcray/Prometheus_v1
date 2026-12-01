@@ -5,6 +5,8 @@ __pycache__/
 build/
 dist/
 .venv/
+.lake/
+lean/**/.lake/
 # never commit governor secrets or run state
 governor_key.pem
 *.pem

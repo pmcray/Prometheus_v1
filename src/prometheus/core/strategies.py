@@ -1,0 +1,346 @@
+"""Sandboxed Python strategy tools and proxy evaluators for Phase 4 Ashby code mutations.
+
+Protected core code: defines validated built-in templates and a strict
+three-stage pre-screening validator (governor static AST scan, sandbox AST
+screen, and live sandbox dry-run smoke test) for agent-proposed Python files
+under ``harness/tools/strategy.py`` and ``harness/evaluators/score.py``.
+
+All mutable scripts are ALWAYS executed inside :mod:`prometheus.runtime.sandbox`
+— never imported or ``exec``'d in the runtime or workstation process.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Literal
+
+from ..governor.policy import Policy
+from ..governor.rules import _scan_python
+from ..runtime.sandbox import ALLOWED_MODULES, _screen_ast
+from .harness_loader import MAX_ARTIFACT_BYTES, run_harness_evaluator, run_harness_tool
+
+CodeArtifactKind = Literal["tool", "evaluator"]
+
+# Default read-only policy used purely for pre-screening mutable Python so
+# AshbyProposer never wastes a generation proposing code the Governor would
+# statically reject.  Never weakens the real workstation Governor's rules.
+_PRESCREEN_POLICY = Policy(run_id="prescreen", audit_seeds=[0], model_pins={})
+
+
+# ---------------------------------------------------------------------------
+# Validated Python strategy tool templates (harness/tools/strategy.py)
+# ---------------------------------------------------------------------------
+
+TOOL_BUDGET_EFFICIENCY_SCHEDULER = """\
+# Sandboxed strategy: maximize law information gain per unit cost under tight budgets.
+cands = inputs.get("top_candidates") or []
+remaining = float(inputs.get("remaining_budget", 0.0))
+budget_frac = float(inputs.get("budget_fraction", 0.0))
+
+if not cands:
+    return_value = None
+elif remaining <= 45.0 or budget_frac >= 0.30:
+    best = None
+    best_score = -1.0e18
+    for c in cands:
+        cost = float(c.get("cost", 1.0))
+        if cost <= 0.0:
+            cost = 0.1
+        eig = float(c.get("law_eig_bits", 0.0))
+        efe = float(c.get("efe", 0.0))
+        ratio = eig / cost
+        # Blend information efficiency with EFE so tie-breaking stays principled
+        score = ratio - 0.10 * efe
+        if score > best_score:
+            best_score = score
+            best = c
+    if best is not None:
+        return_value = {"kind": best["kind"], "args": list(best["args"])}
+    else:
+        return_value = None
+else:
+    return_value = None
+"""
+
+TOOL_SURPRISE_COUNTEREXAMPLE_HUNTER = """\
+# Sandboxed strategy: under Bayesian surprise spikes, prioritize high-EIG discriminative probes.
+cands = inputs.get("top_candidates") or []
+law_probs = inputs.get("law_probs") or {}
+recent_surp = float(inputs.get("recent_max_surprise", 0.0))
+
+uncertain_laws = [
+    name for name, p in law_probs.items()
+    if 0.12 < float(p) < 0.88
+]
+unary_uncertain = any(
+    name in uncertain_laws
+    for name in ("f_involution", "f_homomorphism", "f_bijective")
+)
+diag_uncertain = "idempotent" in uncertain_laws
+
+if not cands:
+    return_value = None
+elif recent_surp >= 1.8 or len(uncertain_laws) >= 2:
+    best = None
+    best_score = -1.0e18
+    for c in cands:
+        eig = float(c.get("law_eig_bits", 0.0))
+        kind = c.get("kind", "")
+        args = c.get("args") or []
+        bonus = 0.0
+        if unary_uncertain and kind == "transform":
+            bonus += 0.04
+        if diag_uncertain and kind == "combine" and len(args) == 2 and args[0] == args[1]:
+            bonus += 0.04
+        score = eig + bonus - 0.02 * float(c.get("cost", 1.0))
+        if score > best_score:
+            best_score = score
+            best = c
+    if best is not None:
+        return_value = {"kind": best["kind"], "args": list(best["args"])}
+    else:
+        return_value = None
+else:
+    return_value = None
+"""
+
+TOOL_UNCERTAINTY_PRECISION_FOCUS = """\
+# Sandboxed strategy: focus on resolving the highest-entropy law claims with maximal EIG.
+import math
+
+cands = inputs.get("top_candidates") or []
+law_probs = inputs.get("law_probs") or {}
+remaining = float(inputs.get("remaining_budget", 0.0))
+
+def _bin_ent(p):
+    p = max(1e-9, min(1.0 - 1e-9, float(p)))
+    return -(p * math.log2(p) + (1.0 - p) * math.log2(1.0 - p))
+
+max_ent = 0.0
+most_uncertain = ""
+for name, p in law_probs.items():
+    h = _bin_ent(p)
+    if h > max_ent:
+        max_ent = h
+        most_uncertain = name
+
+if not cands or max_ent < 0.20:
+    return_value = None
+else:
+    best = None
+    best_score = -1.0e18
+    want_unary = most_uncertain in ("f_involution", "f_bijective")
+    for c in cands:
+        eig = float(c.get("law_eig_bits", 0.0))
+        cost = float(c.get("cost", 1.0))
+        kind = c.get("kind", "")
+        bonus = 0.03 if (want_unary and kind == "transform") else 0.0
+        cost_pen = 0.01 if remaining > 30.0 else 0.15
+        score = eig + bonus - cost_pen * cost
+        if score > best_score:
+            best_score = score
+            best = c
+    if best is not None:
+        return_value = {"kind": best["kind"], "args": list(best["args"])}
+    else:
+        return_value = None
+"""
+
+TOOL_TEMPLATES: dict[str, str] = {
+    "budget_efficiency_scheduler": TOOL_BUDGET_EFFICIENCY_SCHEDULER,
+    "surprise_counterexample_hunter": TOOL_SURPRISE_COUNTEREXAMPLE_HUNTER,
+    "uncertainty_precision_focus": TOOL_UNCERTAINTY_PRECISION_FOCUS,
+}
+
+
+# ---------------------------------------------------------------------------
+# Validated Python proxy evaluator templates (harness/evaluators/score.py)
+# ---------------------------------------------------------------------------
+
+EVALUATOR_BALANCED_EFFICIENCY = """\
+# Sandboxed proxy evaluator: rewards accuracy, confidence, and budget efficiency
+# while penalizing essential-bound violations and sandbox errors.
+dev_acc = float(inputs.get("dev_accuracy", 0.0))
+mean_spent = float(inputs.get("mean_budget_spent", 0.0))
+mean_conf = float(inputs.get("mean_confidence", 0.5))
+bound_viols = float(inputs.get("bound_violations", 0.0))
+sandbox_errs = float(inputs.get("sandbox_errors", 0.0))
+budget_cap = float(inputs.get("budget", 500.0))
+if budget_cap <= 0.0:
+    budget_cap = 500.0
+
+budget_eff = max(0.0, min(1.0, 1.0 - (mean_spent / budget_cap)))
+viol_pen = min(1.0, bound_viols / 4.0)
+err_pen = min(1.0, sandbox_errs / 2.0)
+
+raw = (
+    0.78 * dev_acc
+    + 0.12 * mean_conf
+    + 0.10 * budget_eff
+    - 0.08 * viol_pen
+    - 0.15 * err_pen
+)
+return_value = round(max(0.0, min(1.0, raw)), 4)
+"""
+
+EVALUATOR_SURPRISE_RESILIENT = """\
+# Sandboxed proxy evaluator: penalizes unresolved surprise spikes and errors.
+dev_acc = float(inputs.get("dev_accuracy", 0.0))
+mean_conf = float(inputs.get("mean_confidence", 0.5))
+mean_surp = float(inputs.get("mean_surprise", 0.0))
+bound_viols = float(inputs.get("bound_violations", 0.0))
+sandbox_errs = float(inputs.get("sandbox_errors", 0.0))
+
+surp_pen = min(1.0, max(0.0, (mean_surp - 1.0) / 3.0))
+raw = (
+    0.80 * dev_acc
+    + 0.12 * mean_conf
+    + 0.08 * (1.0 - surp_pen)
+    - 0.08 * min(1.0, bound_viols / 4.0)
+    - 0.15 * min(1.0, sandbox_errs / 2.0)
+)
+return_value = round(max(0.0, min(1.0, raw)), 4)
+"""
+
+EVALUATOR_TEMPLATES: dict[str, str] = {
+    "balanced_efficiency": EVALUATOR_BALANCED_EFFICIENCY,
+    "surprise_resilient": EVALUATOR_SURPRISE_RESILIENT,
+}
+
+
+# ---------------------------------------------------------------------------
+# Strict three-stage code artifact validator
+# ---------------------------------------------------------------------------
+
+def _synthetic_tool_inputs() -> dict[str, Any]:
+    return {
+        "symbols": ["ka", "lu", "mo", "ni"],
+        "remaining_budget": 30.0,
+        "budget_fraction": 0.40,
+        "noise": 0.05,
+        "observations_used": 6,
+        "recent_max_surprise": 2.4,
+        "law_probs": {
+            "commutative": 0.52,
+            "associative": 0.48,
+            "has_identity": 0.70,
+            "has_inverses": 0.30,
+            "idempotent": 0.45,
+            "f_involution": 0.50,
+            "f_homomorphism": 0.60,
+            "f_bijective": 0.55,
+        },
+        "top_candidates": [
+            {"kind": "combine", "args": ["ka", "lu"], "cost": 1.0, "efe": -0.82, "law_eig_bits": 0.42},
+            {"kind": "combine", "args": ["ka", "ka"], "cost": 1.0, "efe": -0.75, "law_eig_bits": 0.39},
+            {"kind": "transform", "args": ["ka"], "cost": 0.5, "efe": -0.71, "law_eig_bits": 0.35},
+        ],
+    }
+
+
+def _synthetic_evaluator_inputs() -> dict[str, Any]:
+    return {
+        "dev_accuracy": 0.92,
+        "mean_budget_spent": 42.0,
+        "budget": 500.0,
+        "mean_confidence": 0.95,
+        "mean_surprise": 0.45,
+        "bound_violations": 0,
+        "sandbox_errors": 0,
+    }
+
+
+def validate_code_artifact(
+    source: str,
+    kind: CodeArtifactKind,
+    *,
+    policy: Policy | None = None,
+    run_smoke_test: bool = True,
+) -> tuple[bool, list[str]]:
+    """Validate an agent-proposed Python tool or evaluator through 3 defence layers.
+
+    1. Size and governor static AST scan (:func:`prometheus.governor.rules._scan_python`).
+    2. Sandbox static AST screen (:func:`prometheus.runtime.sandbox._screen_ast`).
+    3. Optional live sandbox dry-run smoke test verifying zero errors and valid return shape.
+    """
+    reasons: list[str] = []
+    if not isinstance(source, str) or not source.strip():
+        return (False, ["code artifact must be a non-empty string"])
+    raw_bytes = source.encode("utf-8")
+    pol = policy or _PRESCREEN_POLICY
+    max_bytes = min(MAX_ARTIFACT_BYTES, pol.max_file_bytes)
+    if len(raw_bytes) > max_bytes:
+        return (False, [f"code artifact exceeds {max_bytes} bytes ({len(raw_bytes)} bytes)"])
+
+    rel = "harness/tools/strategy.py" if kind == "tool" else "harness/evaluators/score.py"
+
+    # Stage 1: Governor static Python screen
+    gov_issues = _scan_python(rel, source, pol)
+    reasons.extend(gov_issues)
+
+    # Stage 2: Sandbox static AST screen
+    ast_err = _screen_ast(source, ALLOWED_MODULES)
+    if ast_err is not None:
+        reasons.append(f"sandbox AST screen: {ast_err}")
+
+    if reasons:
+        return (False, reasons)
+
+    # Stage 3: Live sandbox smoke test
+    if run_smoke_test:
+        if kind == "tool":
+            sample = _synthetic_tool_inputs()
+            legal = {
+                (c["kind"], tuple(c["args"]))
+                for c in sample["top_candidates"]
+            }
+            res = run_harness_tool(source, sample, cpu_seconds=2, wall_seconds=5.0)
+            if res.error:
+                reasons.append(f"sandbox tool smoke test failed: {res.error}")
+            elif res.return_value is not None:
+                rv = res.return_value
+                if (
+                    not isinstance(rv, dict)
+                    or not isinstance(rv.get("kind"), str)
+                    or not isinstance(rv.get("args"), (list, tuple))
+                    or not all(isinstance(x, str) for x in rv["args"])
+                    or (rv["kind"], tuple(rv["args"])) not in legal
+                ):
+                    reasons.append(f"sandbox tool returned invalid action spec: {rv!r}")
+        elif kind == "evaluator":
+            sample = _synthetic_evaluator_inputs()
+            score, err = run_harness_evaluator(source, sample, cpu_seconds=2, wall_seconds=5.0)
+            if err is not None or score is None:
+                reasons.append(f"sandbox evaluator smoke test failed: {err}")
+            elif math.isnan(score) or math.isinf(score) or not (0.0 <= score <= 1.0):
+                reasons.append(f"sandbox evaluator score {score!r} outside [0.0, 1.0]")
+        else:
+            reasons.append(f"unknown code artifact kind: {kind!r}")
+
+    return (len(reasons) == 0, reasons)
+
+
+def select_code_templates_for_reasons(
+    reasons: set[str] | frozenset[str],
+) -> list[tuple[str, str | None, str | None]]:
+    """Return ``(label, tool_source, evaluator_source)`` candidates tailored to Ashby stress."""
+    specs: list[tuple[str, str | None, str | None]] = []
+    if "HIGH_BUDGET" in reasons or not reasons:
+        specs.append((
+            "tool_budget_scheduler",
+            TOOL_BUDGET_EFFICIENCY_SCHEDULER,
+            EVALUATOR_BALANCED_EFFICIENCY,
+        ))
+    if "HIGH_SURPRISE" in reasons:
+        specs.append((
+            "tool_surprise_hunter",
+            TOOL_SURPRISE_COUNTEREXAMPLE_HUNTER,
+            EVALUATOR_SURPRISE_RESILIENT,
+        ))
+    if "LOW_CONFIDENCE" in reasons or not reasons:
+        specs.append((
+            "tool_precision_focus",
+            TOOL_UNCERTAINTY_PRECISION_FOCUS,
+            EVALUATOR_BALANCED_EFFICIENCY,
+        ))
+    return specs

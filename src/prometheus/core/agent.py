@@ -113,22 +113,31 @@ class CognitiveAgent:
         self.monitor = monitor
         self.event_log = event_log
         self._rng = random.Random(rng_seed)
+        self.last_symbols: list[str] = []
+        self.last_observations: list[Observation] = []
 
     def _consult_tool(
         self,
         view: WorldView,
         law_probs: dict[str, float],
         scores: list[ActionScore],
+        *,
+        observations_used: int = 0,
+        recent_max_surprise: float = 0.0,
     ) -> tuple[ExperimentAction | None, bool]:
         """Run optional sandboxed ``harness/tools/strategy.py``; return ``(action, had_error)``."""
         if not self.harness.tool_source or not self.harness.mesh.use_tool_hook:
             return (None, False)
         top = scores[:8]
         legal = {_action_key(s.action): s.action for s in scores}
+        budget_frac = (view.spent / view.budget) if view.budget > 0 else 0.0
         tool_inputs = {
             "symbols": view.symbols,
             "remaining_budget": view.remaining,
+            "budget_fraction": round(budget_frac, 4),
             "noise": view.noise,
+            "observations_used": int(observations_used),
+            "recent_max_surprise": round(float(recent_max_surprise), 4),
             "law_probs": dict(law_probs),
             "top_candidates": [
                 {
@@ -271,7 +280,14 @@ class CognitiveAgent:
 
             # Optional sandboxed harness/tools/strategy.py hook
             if chosen is None and self.harness.tool_source and mesh.use_tool_hook:
-                tool_pick, had_err = self._consult_tool(view, cur_belief.law_probs, scores)
+                recent_surp = max((o.surprise for o in observations[-4:]), default=0.0)
+                tool_pick, had_err = self._consult_tool(
+                    view,
+                    cur_belief.law_probs,
+                    scores,
+                    observations_used=len(observations),
+                    recent_max_surprise=recent_surp,
+                )
                 if had_err:
                     sandbox_errors += 1
                 elif tool_pick is not None:
@@ -321,6 +337,8 @@ class CognitiveAgent:
 
         final_belief = self.backend.belief()
         final_features = self.backend.feature_summary()
+        self.last_symbols = list(symbols)
+        self.last_observations = list(observations)
         recall_final = self.memory.recall(final_belief, final_features, n)
 
         # Final claims from Bayesian posterior, optionally blended with LLM hint
@@ -462,6 +480,7 @@ class CognitiveAgent:
 
         observations: list[Observation] = []
         surprises: list[float] = []
+        sandbox_errors = 0
         transfer_hints = 0
         transfer_source: str | None = None
         transfer_confidence = 0.0
@@ -511,6 +530,20 @@ class CognitiveAgent:
                             chosen = legal[_action_key(cand)]
                             break
 
+            if chosen is None and self.harness.tool_source and mesh.use_tool_hook:
+                recent_surp = max(surprises[-4:], default=0.0)
+                tool_pick, had_err = self._consult_tool(
+                    view,
+                    cur_belief.law_probs,
+                    scores,
+                    observations_used=len(observations),
+                    recent_max_surprise=recent_surp,
+                )
+                if had_err:
+                    sandbox_errors += 1
+                elif tool_pick is not None:
+                    chosen = tool_pick
+
             if chosen is None:
                 if isinstance(self.backend, ExactBayesianBackend):
                     chosen = self.backend.select_action(scores, self._rng)
@@ -529,6 +562,8 @@ class CognitiveAgent:
 
         final_belief = self.backend.belief()
         final_features = self.backend.feature_summary()
+        self.last_symbols = list(symbols)
+        self.last_observations = list(observations)
         recall_final = self.memory.recall(final_belief, final_features, n)
         claims = dict(final_belief.map_claims)
 
@@ -552,6 +587,7 @@ class CognitiveAgent:
             mean_surprise=mean_surp,
             max_surprise=max_surp,
             mdl_compression_bits=mdl_gain,
+            sandbox_errors=sandbox_errors,
         )
 
         ashby_triggered = False

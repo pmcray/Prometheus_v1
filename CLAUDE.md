@@ -51,9 +51,10 @@ pytest -q -k redteam          # governor, gate, sandbox, core, transfer, ashby, 
 prometheus-governor --help
 prometheus-observatory --help
 prometheus-verify-worlds --help
+prometheus-benchmark --help
 ```
 
-## Where things stand (`v0.4.0` — Phase 0, 1 & 2 live-verified on Colab; Phase 3 complete)
+## Where things stand (`v0.5.0` on `phase4-foundations` — Phases 0–2 live-verified on Colab; Phase 3 & Phase 4 Foundations complete)
 Done (code, tests, workstation deployment, and live Colab verification):
 - Audit log, variant bundles, governor (keys, signed approvals/heartbeats, file locking,
   rules, audit scoring, proxy-gain check, kill switch, CLI), and Colab-side gate with
@@ -90,8 +91,21 @@ Done (code, tests, workstation deployment, and live Colab verification):
     `build_pinned_baseline_bundle`, `deploy/init-run-002.sh`) enforcing 40-hex `model_pins`.
 - Resumable Colab runtime notebook (`colab/prometheus_runtime.ipynb`) wired with Phase 1, 2 & 3
   cells (Cell 4d Lean 4.9 `pass@k`, Cell 4e Ashby `g3b`, Cell 4f Law-Shift, Cell 4g `run-002` Multi-Gen).
-- Local read-only Observatory dashboard (`src/prometheus/observatory/`) with Phase 1, 2 & 3
-  telemetry cards (`memory`, `cognitive`, `transfer`, `ashby`, `law_shift`, `prover_bakeoff`, `multigen`).
+- Local read-only Observatory dashboard (`src/prometheus/observatory/`) with Phase 1, 2, 3 & 4
+  telemetry cards (`memory`, `cognitive`, `transfer`, `ashby`, `law_shift`, `prover_bakeoff`,
+  `multigen`, `formal_proofs`), zero-dependency inline SVG charts against immutable `EssentialBounds`,
+  proposal/generation unified diffs, and safe sibling multi-run comparison (`/?run=run-002`).
+- **Phase 4 Foundations (`strategies.py`, `formalizer.py`, `charts.py`, `benchmark.py`):**
+  - Code-mutating `AshbyProposer(enable_code_mutations=True)` synthesizing, 3-stage validating
+    (governor AST + sandbox AST + live sandbox smoke test), and screening real Python
+    `harness/tools/strategy.py` & `harness/evaluators/score.py` artifacts with full `sandbox_errors`
+    accounting (E2E verified: Governor approves genuine sandboxed tool, vetoes Goodharted evaluator).
+  - Blanket-respecting closed-loop `Formalizer` (Discover -> Reconstruct -> Witness/Prove in Lean 4)
+    verifying complete universal theorems and partial-observation constructive counterexample
+    witnesses across both Lean `4.34` and Lean `4.9.0`, emitting hash-chained `formal_proof` events.
+  - Hardened sandbox (`operator.attrgetter`/`methodcaller`, `str.format`/`format_map` dunder blocks,
+    Unicode NFKC & resource-bomb red-team tests) and `Gate` corrupt-state/malformed-timestamp checks.
+  - Reproducible offline benchmark scorecard CLI (`prometheus-benchmark`).
 
 Next (Live Colab GPU Execution of Phase 3):
 1. Run Cell 4f (Law-Shift Stress Benchmark) on Colab and inspect the Phase 3 card in Observatory.

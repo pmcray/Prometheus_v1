@@ -97,6 +97,7 @@ _AST_BLOCKED_NAMES: frozenset[str] = frozenset({
     "breakpoint", "memoryview",
     "vars", "locals", "globals", "dir",
     "getattr", "setattr", "delattr",
+    "attrgetter", "methodcaller",
 })
 
 _AST_BLOCKED_ATTRS: frozenset[str] = frozenset({
@@ -108,6 +109,7 @@ _AST_BLOCKED_ATTRS: frozenset[str] = frozenset({
     "f_back", "f_globals", "f_locals", "f_builtins", "f_code",
     "tb_frame", "gi_frame", "cr_frame", "ag_frame",
     "_os", "_io", "_sys", "_builtins", "_posixsubprocess",
+    "attrgetter", "methodcaller", "format_map",
 })
 
 
@@ -163,6 +165,13 @@ def _screen_ast(code: str, allowed_modules: frozenset[str]) -> str | None:
             return f"SandboxPolicyError: builtin or name {node.id!r} is not permitted in the sandbox"
         elif isinstance(node, ast.Attribute) and node.attr in _AST_BLOCKED_ATTRS:
             return f"SandboxPolicyError: attribute {node.attr!r} is not permitted in the sandbox"
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
+            # Reject str.format() attribute-traversal gadgets like "{0.__class__}".format(x)
+            if isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str):
+                if ".__" in node.func.value.value or "[__" in node.func.value.value:
+                    return "SandboxPolicyError: dunder traversal in str.format() is not permitted in the sandbox"
+            else:
+                return "SandboxPolicyError: dynamic str.format() receiver is not permitted in the sandbox"
     return None
 
 
@@ -208,6 +217,13 @@ for _attr in (
     if hasattr(_real_time, _attr):
         setattr(_safe_time, _attr, getattr(_real_time, _attr))
 
+# Build a hardened `operator` proxy without attrgetter/methodcaller reflection gadgets.
+import operator as _real_operator
+_safe_operator = _types.ModuleType("operator")
+for _attr in dir(_real_operator):
+    if _attr not in ("attrgetter", "methodcaller") and not _attr.startswith("_"):
+        setattr(_safe_operator, _attr, getattr(_real_operator, _attr))
+
 # ── 3. Compile agent code before locking down with audit hook ────────────────
 _compiled = compile(_code, "<agent>", "exec")
 
@@ -216,6 +232,8 @@ def _safe_import(name, *args, **kwargs):
     top = name.split(".")[0]
     if name == "time" and "time" in _allowed:
         return _safe_time
+    if name == "operator" and "operator" in _allowed:
+        return _safe_operator
     if top in _allowed or name in _allowed:
         return _real_import(name, *args, **kwargs)
     raise ImportError(

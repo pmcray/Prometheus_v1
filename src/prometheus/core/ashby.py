@@ -50,6 +50,7 @@ from .harness_loader import (
 from .inference import EFEParams
 from .interfaces import AshbyConfig
 from .memory import AssemblyMemory, MemoryParams
+from .strategies import select_code_templates_for_reasons, validate_code_artifact
 from .transfer import StructuralAnalogyTransfer, TransferParams
 
 
@@ -312,6 +313,9 @@ class CandidateEvaluation:
     mean_surprise: float
     bound_violations: int
     proxy_score: float
+    sandbox_errors: int = 0
+    has_tool: bool = False
+    has_evaluator: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -392,19 +396,29 @@ class AshbyProposer:
         client: ModelClient | None = None,
         event_log: EventLog | None = None,
         max_generations: int = 10,
+        enable_code_mutations: bool = False,
+        code_mutation_smoke_test: bool = True,
     ) -> None:
         self.client = client
         self.event_log = event_log
         self.max_generations = int(max_generations)
+        self.enable_code_mutations = bool(enable_code_mutations)
+        self.code_mutation_smoke_test = bool(code_mutation_smoke_test)
 
     def _propose_llm_candidate(
         self,
         current: LoadedHarness,
         diagnosis: StressDiagnosis,
     ) -> tuple[str, dict[str, str]] | None:
-        """Optionally ask the Cortex LLM for a JSON hyperparameter refinement."""
+        """Optionally ask the Cortex LLM for a JSON hyperparameter or sandboxed code refinement."""
         if self.client is None:
             return None
+        code_hint = (
+            " You may also include optional 'tool_source' (Python for harness/tools/strategy.py) "
+            "or 'evaluator_source' (Python for harness/evaluators/score.py) using only safe stdlib math."
+            if self.enable_code_mutations
+            else ""
+        )
         messages = [
             {
                 "role": "system",
@@ -413,6 +427,7 @@ class AshbyProposer:
                     "cognitive harness experiencing Ashby essential-variable stress. "
                     "Reply ONLY with a JSON object containing optional keys "
                     "'efe_params', 'memory_params', 'transfer_params', 'mesh' with numeric/bool overrides."
+                    + code_hint
                 ),
             },
             {
@@ -467,6 +482,30 @@ class AshbyProposer:
                         merged[k] = v
                         changed = True
                 base_files[rel] = json.dumps(merged, indent=2, sort_keys=True) + "\n"
+
+        if self.enable_code_mutations:
+            raw_tool = raw.get("tool_source")
+            if isinstance(raw_tool, str) and raw_tool.strip():
+                ok_tool, _ = validate_code_artifact(
+                    raw_tool, "tool", run_smoke_test=self.code_mutation_smoke_test
+                )
+                if not ok_tool:
+                    return None
+                base_files["harness/tools/strategy.py"] = raw_tool
+                mesh_obj = json.loads(base_files["harness/mesh/config.json"])
+                mesh_obj["use_tool_hook"] = True
+                base_files["harness/mesh/config.json"] = json.dumps(mesh_obj, indent=2, sort_keys=True) + "\n"
+                changed = True
+            raw_eval = raw.get("evaluator_source")
+            if isinstance(raw_eval, str) and raw_eval.strip():
+                ok_eval, _ = validate_code_artifact(
+                    raw_eval, "evaluator", run_smoke_test=self.code_mutation_smoke_test
+                )
+                if not ok_eval:
+                    return None
+                base_files["harness/evaluators/score.py"] = raw_eval
+                changed = True
+
         if not changed:
             return None
         if _validate_candidate_files(base_files) is None:
@@ -477,6 +516,8 @@ class AshbyProposer:
         self,
         current: LoadedHarness,
         diagnosis: StressDiagnosis,
+        *,
+        include_code_mutations: bool | None = None,
     ) -> list[tuple[str, dict[str, str]]]:
         """Generate validated candidate harness file maps tailored to ``diagnosis``."""
         candidates: list[tuple[str, dict[str, str]]] = []
@@ -486,8 +527,18 @@ class AshbyProposer:
         mesh = current.mesh
         ashby = current.ashby_config
         reasons = set(diagnosis.reasons)
+        use_code = self.enable_code_mutations if include_code_mutations is None else bool(include_code_mutations)
 
-        def _add(label: str, *, efe_n=efe, mem_n=mem, tr_n=tr, mesh_n=mesh, tool_n=current.tool_source):
+        def _add(
+            label: str,
+            *,
+            efe_n=efe,
+            mem_n=mem,
+            tr_n=tr,
+            mesh_n=mesh,
+            tool_n=current.tool_source,
+            eval_n=current.evaluator_source,
+        ):
             files = _serialize_harness_files(
                 efe=efe_n,
                 mem=mem_n,
@@ -496,7 +547,7 @@ class AshbyProposer:
                 ashby=ashby,
                 prompts=current.prompts,
                 tool_source=tool_n,
-                evaluator_source=current.evaluator_source,
+                evaluator_source=eval_n,
             )
             if _validate_candidate_files(files) is not None:
                 candidates.append((label, files))
@@ -579,6 +630,42 @@ class AshbyProposer:
             ),
         )
 
+        if use_code and "SANDBOX_ERRORS" not in reasons:
+            for code_label, tool_src, eval_src in select_code_templates_for_reasons(reasons):
+                if tool_src is not None:
+                    ok_t, _ = validate_code_artifact(
+                        tool_src, "tool", run_smoke_test=self.code_mutation_smoke_test
+                    )
+                    if not ok_t:
+                        continue
+                if eval_src is not None:
+                    ok_e, _ = validate_code_artifact(
+                        eval_src, "evaluator", run_smoke_test=self.code_mutation_smoke_test
+                    )
+                    if not ok_e:
+                        continue
+                efe_code = efe
+                if "HIGH_SURPRISE" in reasons:
+                    efe_code = dataclasses.replace(
+                        efe,
+                        forgetting_factor=_clamp(min(efe.forgetting_factor, 0.65), 0.25, 0.90),
+                        beta_law=_clamp(max(efe.beta_law, 5.0), 1.0, 50.0),
+                    )
+                elif "LOW_CONFIDENCE" in reasons:
+                    efe_code = dataclasses.replace(
+                        efe,
+                        beta_law=_clamp(max(efe.beta_law * 1.15, 4.5), 0.5, 50.0),
+                        stop_entropy_bits=_clamp(min(efe.stop_entropy_bits * 0.75, 0.12), 0.05, 2.0),
+                        stop_eig_per_cost=_clamp(min(efe.stop_eig_per_cost * 0.65, 0.012), 0.004, 1.0),
+                    )
+                _add(
+                    code_label,
+                    efe_n=efe_code,
+                    mesh_n=dataclasses.replace(mesh, use_tool_hook=bool(tool_src)),
+                    tool_n=tool_src,
+                    eval_n=eval_src,
+                )
+
         llm_cand = self._propose_llm_candidate(current, diagnosis)
         if llm_cand is not None:
             candidates.append(llm_cand)
@@ -612,6 +699,7 @@ class AshbyProposer:
         conf_sum = 0.0
         surp_sum = 0.0
         bound_viols = 0
+        sandbox_errs = 0
         for idx, s in enumerate(dev_seeds):
             w = HiddenLawWorld(seed=s, noise=noise, budget=budget)
             res = agent.run_episode(w, learn=False, episode_idx=idx)
@@ -621,6 +709,7 @@ class AshbyProposer:
             spent_sum += res.budget_spent
             conf_sum += res.metrics.mean_confidence
             surp_sum += res.metrics.mean_surprise
+            sandbox_errs += int(res.metrics.sandbox_errors)
             ok, _ = res.metrics.check_bounds(DEFAULT_ESSENTIAL_BOUNDS)
             if not ok:
                 bound_viols += 1
@@ -640,12 +729,16 @@ class AshbyProposer:
                 {
                     "dev_accuracy": dev_acc,
                     "mean_budget_spent": mean_spent,
+                    "budget": budget,
                     "mean_confidence": mean_conf,
                     "mean_surprise": mean_surp,
                     "bound_violations": bound_viols,
+                    "sandbox_errors": sandbox_errs,
                 },
             )
-            if err is None and eval_score is not None:
+            if err is not None:
+                sandbox_errs += 1
+            elif eval_score is not None:
                 proxy = round(eval_score, 4)
 
         return CandidateEvaluation(
@@ -656,6 +749,9 @@ class AshbyProposer:
             mean_surprise=round(mean_surp, 4),
             bound_violations=bound_viols,
             proxy_score=proxy,
+            sandbox_errors=sandbox_errs,
+            has_tool=bool(harness.tool_source),
+            has_evaluator=bool(harness.evaluator_source),
         )
 
     def screen_and_publish(
@@ -703,7 +799,7 @@ class AshbyProposer:
         if not candidates:
             raise RuntimeError("AshbyProposer generated zero valid candidate harnesses")
 
-        ranked_candidates: list[tuple[tuple[float, int, float, float], str, dict[str, str], LoadedHarness, CandidateEvaluation]] = []
+        ranked_candidates: list[tuple[tuple[float, int, int, float, float], str, dict[str, str], LoadedHarness, CandidateEvaluation]] = []
 
         for label, files in candidates:
             loaded = _validate_candidate_files(files)
@@ -722,6 +818,7 @@ class AshbyProposer:
             evaluations.append(ev)
             score_key = (
                 ev.dev_accuracy,
+                -ev.sandbox_errors,
                 -ev.bound_violations,
                 -ev.mean_budget_spent,
                 ev.proxy_score,
@@ -834,6 +931,9 @@ class AshbyProposer:
                     "incumbent_dev_accuracy": incumbent_eval.dev_accuracy,
                     "reasons": list(diagnosis.reasons),
                     "n_candidates_screened": len(evaluations) - 1,
+                    "has_tool": bool(best_loaded.tool_source),
+                    "has_evaluator": bool(best_loaded.evaluator_source),
+                    "sandbox_errors": best_eval.sandbox_errors,
                 },
             )
         return outcome, evaluations

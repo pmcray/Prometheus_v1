@@ -5,7 +5,15 @@ home and synced Google Drive exchange folder). No network exposure by default
 (binds strictly to 127.0.0.1) and zero external runtime dependencies.
 """
 
+from .charts import collect_proposal_diffs, render_generation_chart, render_svg_line_chart
 from .collector import collect_snapshot
 from .server import render_dashboard_html, serve
 
-__all__ = ["collect_snapshot", "render_dashboard_html", "serve"]
+__all__ = [
+    "collect_proposal_diffs",
+    "collect_snapshot",
+    "render_dashboard_html",
+    "render_generation_chart",
+    "render_svg_line_chart",
+    "serve",
+]

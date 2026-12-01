@@ -144,6 +144,7 @@ class MultiGenConfig:
     noise: float = 0.05
     stress_modes: tuple[str, ...] = ("tight_budget", "law_shift", "tight_budget")
     include_proxy_score: bool = False
+    enable_code_mutations: bool = False
     max_retries_per_gen: int = 2
     wait_timeout_s: float = 420.0
     poll_interval_s: float = 15.0
@@ -387,6 +388,7 @@ class MultiGenRunner:
             client=self.client,
             event_log=self.event_log,
             max_generations=cfg.max_generations,
+            enable_code_mutations=cfg.enable_code_mutations,
         )
 
         round_idx = len(records)

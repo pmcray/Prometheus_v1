@@ -8,7 +8,7 @@ self-improvement loop kept under control by a governor the agent cannot modify.
 
 Design document: *Prometheus v1 Demonstrator: Design and Roadmap* (Claude Docs).
 
-## Status: Phase 3 complete (`v0.4.0`); Phase 0, 1 & 2 live-verified on Colab (`g3b` gen 3)
+## Status: Phase 4 Foundations (`v0.5.0`, branch `phase4-foundations`); Phases 0–2 live-verified on Colab (`g3b` gen 3)
 
 | Component | State | Where |
 | --- | --- | --- |
@@ -27,6 +27,7 @@ Design document: *Prometheus v1 Demonstrator: Design and Roadmap* (Claude Docs).
 | Phase 1 Cognitive core (Markov blanket, Friston EFE, Good MDL memory, hybrid LLM advisor, harness loader) | Done, **live-verified on Colab** (**99.69%** on 200 worlds; **100.0%** on audit `1000–1049`; `g2` approved) | `src/prometheus/core/` |
 | Phase 2 Hofstadter structural analogy transfer & Ashby ultrastability proposer | Done, **live-verified on Colab** (`g3` veto caught, `g3b` approved at gen 3, **2,601** hints) | `src/prometheus/core/transfer.py`, `src/prometheus/core/ashby.py` |
 | Phase 3 Law-shift stress recovery, Lean 4.9 `pass@k` prover bake-off & pinned multi-gen (`run-002`) | Done, tested (**52.1% → 100.0%** law-shift recovery; pinned `run-002` E2E verified) | `src/prometheus/core/law_shift.py`, `src/prometheus/bakeoff/prover_runner.py`, `src/prometheus/core/multigen.py` |
+| Phase 4 Foundations: code-mutating Ashby (`tools/` & `evaluators/`), closed-loop Lean 4 Formalizer, offline Observatory SVG charts/diffs/multi-run, red-team hardening & offline benchmark scorecard | Done, tested (Lean 4.34 & 4.9.0 verified; Goodhart veto E2E verified) | `src/prometheus/core/strategies.py`, `src/prometheus/core/formalizer.py`, `src/prometheus/observatory/charts.py`, `src/prometheus/core/benchmark.py` |
 
 ### Phase 0 vs Phase 1 Benchmark (`seeds 0–199`, `noise=0.05`, `budget=500.0`)
 
@@ -104,6 +105,9 @@ prometheus-observatory snapshot --exchange <synced-run-folder> --governor-home ~
 
 # Batch Lean 4 verification of Hidden-Law Lab ground-truth proofs
 prometheus-verify-worlds --seeds 0-999 --workers 8 --out lean/verified_1000_worlds.json
+
+# Reproducible offline multi-phase benchmark scorecard (Gen 0 -> Phase 4)
+prometheus-benchmark --quick --out-md scorecard.md --out-json scorecard.json
 ```
 
 For unattended operation use `deploy/prometheus-governor.service` (systemd 250+ for
