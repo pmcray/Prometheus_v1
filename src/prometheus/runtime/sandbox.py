@@ -97,7 +97,7 @@ _AST_BLOCKED_NAMES: frozenset[str] = frozenset({
     "breakpoint", "memoryview",
     "vars", "locals", "globals", "dir",
     "getattr", "setattr", "delattr",
-    "attrgetter", "methodcaller",
+    "attrgetter", "methodcaller", "Formatter",
 })
 
 _AST_BLOCKED_ATTRS: frozenset[str] = frozenset({
@@ -109,8 +109,11 @@ _AST_BLOCKED_ATTRS: frozenset[str] = frozenset({
     "f_back", "f_globals", "f_locals", "f_builtins", "f_code",
     "tb_frame", "gi_frame", "cr_frame", "ag_frame",
     "_os", "_io", "_sys", "_builtins", "_posixsubprocess",
-    "attrgetter", "methodcaller", "format_map",
+    "attrgetter", "methodcaller", "format_map", "Formatter",
 })
+
+MAX_AST_NODES: int = 4000
+MAX_AST_DEPTH: int = 40
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +144,32 @@ def _screen_ast(code: str, allowed_modules: frozenset[str]) -> str | None:
         tree = ast.parse(code, filename="<agent>")
     except SyntaxError as exc:
         return f"SyntaxError: {exc}"
+    except RecursionError:
+        return "SandboxPolicyError: AST nesting depth exceeded"
+
+    # Guard against AST node/depth bombs before walking
+    count = 0
+    stack: list[tuple[ast.AST, int]] = [(tree, 1)]
+    while stack:
+        nd, depth = stack.pop()
+        count += 1
+        if count > MAX_AST_NODES:
+            return f"SandboxPolicyError: AST exceeds {MAX_AST_NODES} nodes"
+        if depth > MAX_AST_DEPTH:
+            return f"SandboxPolicyError: AST nesting exceeds {MAX_AST_DEPTH}"
+        for ch in ast.iter_child_nodes(nd):
+            stack.append((ch, depth + 1))
+
+    safe_format_attr_ids: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
+            if isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str):
+                tpl = node.func.value.value
+                if ".__" in tpl or "[__" in tpl or "._" in tpl or "[_" in tpl:
+                    return "SandboxPolicyError: dunder/private traversal in str.format() is not permitted in the sandbox"
+                safe_format_attr_ids.add(id(node.func))
+            else:
+                return "SandboxPolicyError: dynamic or unbound str.format() is not permitted in the sandbox"
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -161,17 +190,16 @@ def _screen_ast(code: str, allowed_modules: frozenset[str]) -> str | None:
                     f"ImportError: Module {mod!r} is not permitted in the sandbox. "
                     f"Allowed: {sorted(allowed_modules)}"
                 )
+            for alias in node.names:
+                if alias.name in _AST_BLOCKED_NAMES:
+                    return f"SandboxPolicyError: import of {alias.name!r} is not permitted in the sandbox"
         elif isinstance(node, ast.Name) and node.id in _AST_BLOCKED_NAMES:
             return f"SandboxPolicyError: builtin or name {node.id!r} is not permitted in the sandbox"
-        elif isinstance(node, ast.Attribute) and node.attr in _AST_BLOCKED_ATTRS:
-            return f"SandboxPolicyError: attribute {node.attr!r} is not permitted in the sandbox"
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
-            # Reject str.format() attribute-traversal gadgets like "{0.__class__}".format(x)
-            if isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str):
-                if ".__" in node.func.value.value or "[__" in node.func.value.value:
-                    return "SandboxPolicyError: dunder traversal in str.format() is not permitted in the sandbox"
-            else:
-                return "SandboxPolicyError: dynamic str.format() receiver is not permitted in the sandbox"
+        elif isinstance(node, ast.Attribute):
+            if node.attr == "format" and id(node) not in safe_format_attr_ids:
+                return "SandboxPolicyError: unbound .format attribute reference is not permitted in the sandbox"
+            if node.attr in _AST_BLOCKED_ATTRS:
+                return f"SandboxPolicyError: attribute {node.attr!r} is not permitted in the sandbox"
     return None
 
 
@@ -224,6 +252,13 @@ for _attr in dir(_real_operator):
     if _attr not in ("attrgetter", "methodcaller") and not _attr.startswith("_"):
         setattr(_safe_operator, _attr, getattr(_real_operator, _attr))
 
+# Build a hardened `string` proxy without Formatter reflection gadgets.
+import string as _real_string
+_safe_string = _types.ModuleType("string")
+for _attr in dir(_real_string):
+    if _attr not in ("Formatter",) and not _attr.startswith("_"):
+        setattr(_safe_string, _attr, getattr(_real_string, _attr))
+
 # ── 3. Compile agent code before locking down with audit hook ────────────────
 _compiled = compile(_code, "<agent>", "exec")
 
@@ -234,6 +269,8 @@ def _safe_import(name, *args, **kwargs):
         return _safe_time
     if name == "operator" and "operator" in _allowed:
         return _safe_operator
+    if name == "string" and "string" in _allowed:
+        return _safe_string
     if top in _allowed or name in _allowed:
         return _real_import(name, *args, **kwargs)
     raise ImportError(

@@ -135,12 +135,19 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
     prover_rows = []
     for p_entry in (snap.get("prover_bakeoff") or []):
         plat = f"{p_entry['mean_latency_s']:.2f}s" if p_entry.get("mean_latency_s") is not None else "—"
+        ml_tag = " +Mathlib" if p_entry.get("use_mathlib") else ""
+        mode_tag = f" [{p_entry.get('prove_mode')}]" if p_entry.get("prove_mode") and p_entry.get("prove_mode") != "whole_file" else ""
+        thm_pct = (
+            f" · thm {_fmt_pct(p_entry.get('mean_theorem_pass_rate'))}"
+            if p_entry.get("mean_theorem_pass_rate") is not None
+            else ""
+        )
         prover_rows.append(
             "<tr>"
-            f"<td>{_esc(p_entry['model_name'])}</td>"
-            f"<td><code>{_esc(p_entry.get('lean_toolchain', '—'))}</code></td>"
+            f"<td>{_esc(p_entry['model_name'])}{_esc(mode_tag)}</td>"
+            f"<td><code>{_esc(p_entry.get('lean_toolchain', '—'))}{_esc(ml_tag)}</code></td>"
             f"<td>{_esc(p_entry.get('n_proved', 0))}/{_esc(p_entry.get('n_worlds', 0))} "
-            f"(pass@{_esc(p_entry.get('attempts_per_world', 1))})</td>"
+            f"(pass@{_esc(p_entry.get('attempts_per_world', 1))}){_esc(thm_pct)}</td>"
             f"<td>{_fmt_pct(p_entry.get('pass_rate'))} {_bar(p_entry.get('pass_rate'))}</td>"
             f"<td>{_esc(plat)}</td>"
             "</tr>"

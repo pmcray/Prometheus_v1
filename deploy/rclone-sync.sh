@@ -10,8 +10,10 @@
 set -euo pipefail
 
 RUN_ID="${RUN_ID:-run-001}"
-REMOTE="${REMOTE:-gdrive:prometheus/${RUN_ID}}"
-LOCAL="${LOCAL:-/var/lib/prometheus-governor/drive/${RUN_ID}}"
+REMOTE_ROOT="${REMOTE_ROOT:-gdrive:prometheus}"
+LOCAL_ROOT="${LOCAL_ROOT:-/var/lib/prometheus-governor/drive}"
+REMOTE="${REMOTE:-${REMOTE_ROOT}/${RUN_ID}}"
+LOCAL="${LOCAL:-${LOCAL_ROOT}/${RUN_ID}}"
 
 mkdir -p "${LOCAL}/proposals" "${LOCAL}/approvals" "${LOCAL}/logs"
 
@@ -23,7 +25,7 @@ done
 # Pull Colab outputs -> workstation
 rclone copy "${REMOTE}/proposals" "${LOCAL}/proposals" --checksum
 rclone copy "${REMOTE}/logs"      "${LOCAL}/logs"      --checksum
-# Pull optional Phase 1/2/3 telemetry & checkpoints for local Observatory (never touches approvals/heartbeat)
+# Pull optional Phase 1/2/3/4 telemetry & checkpoints for local Observatory (never touches approvals/heartbeat)
 rclone copy "${REMOTE}" "${LOCAL}" --max-depth 1 \
     --include "checkpoint.json" \
     --include "audit_checkpoint.json" \
@@ -31,8 +33,18 @@ rclone copy "${REMOTE}" "${LOCAL}" --max-depth 1 \
     --include "phase2_checkpoint.json" \
     --include "law_shift_benchmark.json" \
     --include "multigen_checkpoint.json" \
+    --include "formalizer_report.json" \
+    --include "scorecard.json" \
+    --include "prover_*.json" \
+    --include "bakeoff_*.json" \
     --include "memory_state.json" \
     --include "ashby_state.json" \
+    --checksum
+
+# Pull shared top-level bake-off & Lean 4 prover checkpoints from gdrive:prometheus/ (read-only telemetry)
+rclone copy "${REMOTE_ROOT}" "${LOCAL_ROOT}" --max-depth 1 \
+    --include "prover_*.json" \
+    --include "bakeoff_*.json" \
     --checksum
 
 # Push governor outputs -> Drive

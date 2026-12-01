@@ -186,30 +186,31 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
             "G4 (96 GB) in BF16. Gated on HF (set HF_TOKEN)."
         ),
     ),
-    # ── Prover candidate (Phase 0 step 5b) ───────────────────────────────
+    # ── Prover candidate (Phase 0 step 5b / Phase 3 Lean 4.9 + Mathlib) ──
     "goedel-prover-v2-8b": ModelSpec(
         name="goedel-prover-v2-8b",
         hf_id="Goedel-LM/Goedel-Prover-V2-8B",
         revision=None,
         vllm_flags=(
-            "--max-model-len", "4096",
+            "--max-model-len", "8192",
             "--gpu-memory-utilization", "0.90",
             "--dtype", "half",
             "--quantization", "bitsandbytes",
             "--load-format", "bitsandbytes",
         ),
         bf16_vllm_flags=(
-            "--max-model-len", "8192",
+            "--max-model-len", "12288",
             "--gpu-memory-utilization", "0.90",
             "--dtype", "bfloat16",
             "--enforce-eager",
         ),
         extra_body={},
         t4_feasible=True,
-        default_max_tokens=4096,
+        default_max_tokens=6144,
         notes=(
-            "Lean 4 prover role (Phase 0 step 5b). 84.6% pass@32 on MiniF2F "
-            "(trained on Lean 4.9). Unquantized BF16 on L4/A100/G4; 4-bit on T4."
+            "Lean 4 prover role (Phase 0 step 5b / Phase 3). 84.6% pass@32 on MiniF2F "
+            "(trained on Lean 4.9 + Mathlib with proof-plan + self-correction). "
+            "Unquantized BF16 on L4/A100/G4; 4-bit on T4."
         ),
     ),
 }

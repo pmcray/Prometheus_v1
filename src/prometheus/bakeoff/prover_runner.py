@@ -42,9 +42,13 @@ class ProverBakeoffConfig:
     attempts_per_world: int = 1
     temperature: float = 0.0
     sample_temperature: float = 0.6
-    max_tokens: int = 4096
+    max_tokens: int = 6144
     lean_compat: str = "4.9"
     lean_toolchain: str = PROVER_LEAN_TOOLCHAIN
+    use_mathlib: bool = False
+    prove_mode: str = "whole_file"
+    prompt_style: str = "auto"
+    repair_rounds: int = 0
     lean_project_dir: str | None = None
     lean_timeout: int = 60
     vllm_base_url: str = "http://localhost:8000/v1"
@@ -63,6 +67,10 @@ class ProverBakeoffConfig:
             raise ValueError(f"unsupported lean_compat {self.lean_compat!r}")
         if self.attempts_per_world < 1:
             raise ValueError("attempts_per_world must be >= 1")
+        if self.prove_mode not in ("whole_file", "per_theorem"):
+            raise ValueError(f"unsupported prove_mode {self.prove_mode!r}")
+        if self.repair_rounds < 0:
+            raise ValueError("repair_rounds must be >= 0")
 
     def model_spec(self) -> ModelSpec:
         if self.model_name not in MODEL_REGISTRY:
@@ -87,6 +95,11 @@ class ProverBakeoffSummary:
     per_family_pass_rate: dict[str, float]
     error_breakdown: dict[str, int]
     results: list[ProverResult]
+    use_mathlib: bool = False
+    prove_mode: str = "whole_file"
+    repair_rounds: int = 0
+    mean_theorem_pass_rate: float = 0.0
+    total_repairs_used: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -96,9 +109,14 @@ class ProverBakeoffSummary:
             "lean_toolchain": self.lean_toolchain,
             "lean_compat": self.lean_compat,
             "attempts_per_world": self.attempts_per_world,
+            "use_mathlib": self.use_mathlib,
+            "prove_mode": self.prove_mode,
+            "repair_rounds": self.repair_rounds,
             "n_worlds": self.n_worlds,
             "n_proved": self.n_proved,
             "pass_rate": round(self.pass_rate, 4),
+            "mean_theorem_pass_rate": round(self.mean_theorem_pass_rate, 4),
+            "total_repairs_used": self.total_repairs_used,
             "mean_latency_s": round(self.mean_latency_s, 3),
             "per_family_pass_rate": self.per_family_pass_rate,
             "error_breakdown": self.error_breakdown,
@@ -124,6 +142,9 @@ def summarise_prover_results(
     lean_compat: str,
     attempts_per_world: int,
     results: list[ProverResult],
+    use_mathlib: bool = False,
+    prove_mode: str = "whole_file",
+    repair_rounds: int = 0,
 ) -> ProverBakeoffSummary:
     n = len(results)
     if n == 0:
@@ -141,21 +162,34 @@ def summarise_prover_results(
             per_family_pass_rate={},
             error_breakdown={},
             results=[],
+            use_mathlib=use_mathlib,
+            prove_mode=prove_mode,
+            repair_rounds=repair_rounds,
+            mean_theorem_pass_rate=0.0,
+            total_repairs_used=0,
         )
 
     n_proved = sum(1 for r in results if r.proved)
     mean_lat = sum(r.latency_s for r in results) / n
     fam_totals: dict[str, list[bool]] = {}
     err_counts: Counter[str] = Counter()
+    thm_rates: list[float] = []
+    total_repairs = 0
     for r in results:
         fam_totals.setdefault(r.family, []).append(r.proved)
         if not r.proved:
             err_counts[r.error_kind or "unknown"] += 1
+        if r.theorems_total > 0:
+            thm_rates.append(r.theorems_proved / r.theorems_total)
+        else:
+            thm_rates.append(1.0 if r.proved else 0.0)
+        total_repairs += int(r.repairs_used)
 
     per_family = {
         fam: round(sum(vals) / len(vals), 4)
         for fam, vals in sorted(fam_totals.items())
     }
+    mean_thm_rate = sum(thm_rates) / len(thm_rates) if thm_rates else 0.0
     return ProverBakeoffSummary(
         model_name=model_name,
         hf_id=hf_id,
@@ -170,6 +204,11 @@ def summarise_prover_results(
         per_family_pass_rate=per_family,
         error_breakdown=dict(sorted(err_counts.items())),
         results=results,
+        use_mathlib=use_mathlib,
+        prove_mode=prove_mode,
+        repair_rounds=repair_rounds,
+        mean_theorem_pass_rate=mean_thm_rate,
+        total_repairs_used=total_repairs,
     )
 
 
@@ -226,6 +265,10 @@ class ProverBakeoffRunner:
                 "hf_commit": cfg.hf_commit or self.spec.revision,
                 "lean_toolchain": cfg.lean_toolchain,
                 "lean_compat": cfg.lean_compat,
+                "use_mathlib": cfg.use_mathlib,
+                "prove_mode": cfg.prove_mode,
+                "prompt_style": cfg.prompt_style,
+                "repair_rounds": cfg.repair_rounds,
                 "attempts_per_world": cfg.attempts_per_world,
                 "results": {},
             }
@@ -253,9 +296,13 @@ class ProverBakeoffRunner:
                 client,
                 lean_timeout=cfg.lean_timeout,
                 lean_compat=cfg.lean_compat,
+                use_mathlib=cfg.use_mathlib,
                 project_dir=proj_dir,
                 attempts=cfg.attempts_per_world,
                 sample_temperature=cfg.sample_temperature,
+                prove_mode=cfg.prove_mode,
+                prompt_style=cfg.prompt_style,
+                repair_rounds=cfg.repair_rounds,
             )
             state["results"][key] = res.to_dict()
             if ckpt_path is not None:
@@ -278,6 +325,13 @@ class ProverBakeoffRunner:
                         winning_attempt=raw.get("winning_attempt"),
                         error_kind=raw.get("error_kind"),
                         lean_compat=str(raw.get("lean_compat", cfg.lean_compat)),
+                        theorems_proved=int(raw.get("theorems_proved", 0)),
+                        theorems_total=int(raw.get("theorems_total", 0)),
+                        per_theorem_status=dict(raw.get("per_theorem_status") or {}),
+                        repairs_used=int(raw.get("repairs_used", 0)),
+                        used_mathlib=bool(raw.get("used_mathlib", cfg.use_mathlib)),
+                        prove_mode=str(raw.get("prove_mode", cfg.prove_mode)),
+                        prompt_style=str(raw.get("prompt_style", cfg.prompt_style)),
                     )
                 )
 
@@ -289,6 +343,9 @@ class ProverBakeoffRunner:
             lean_compat=str(state.get("lean_compat", cfg.lean_compat)),
             attempts_per_world=cfg.attempts_per_world,
             results=ordered_results,
+            use_mathlib=bool(state.get("use_mathlib", cfg.use_mathlib)),
+            prove_mode=str(state.get("prove_mode", cfg.prove_mode)),
+            repair_rounds=int(state.get("repair_rounds", cfg.repair_rounds)),
         )
         if ckpt_path is not None:
             state["summary"] = summary.to_dict()

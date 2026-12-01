@@ -182,15 +182,26 @@ def _collect_prover_bakeoffs(dirs: list[Path]) -> list[dict[str, Any]]:
             n = len(rows)
             n_proved = sum(1 for r in rows if r.get("proved"))
             lats = [float(r["latency_s"]) for r in rows if r.get("latency_s") is not None]
+            thm_rates = [
+                (int(r.get("theorems_proved", 0)) / int(r["theorems_total"]))
+                for r in rows
+                if isinstance(r.get("theorems_total"), int) and r["theorems_total"] > 0
+            ]
+            total_repairs = sum(int(r.get("repairs_used", 0) or 0) for r in rows)
             seen[model] = {
                 "model_name": model,
                 "file": str(p),
                 "lean_toolchain": str(data.get("lean_toolchain") or "unknown"),
                 "lean_compat": str(data.get("lean_compat") or "4.34"),
+                "use_mathlib": bool(data.get("use_mathlib", False)),
+                "prove_mode": str(data.get("prove_mode") or "whole_file"),
+                "repair_rounds": int(data.get("repair_rounds") or 0),
                 "attempts_per_world": int(data.get("attempts_per_world") or 1),
                 "n_worlds": n,
                 "n_proved": n_proved,
                 "pass_rate": (n_proved / n) if n else None,
+                "mean_theorem_pass_rate": (sum(thm_rates) / len(thm_rates)) if thm_rates else None,
+                "total_repairs_used": total_repairs,
                 "mean_latency_s": (sum(lats) / len(lats)) if lats else None,
             }
     out = list(seen.values())
