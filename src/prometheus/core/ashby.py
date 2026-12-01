@@ -50,7 +50,11 @@ from .harness_loader import (
 from .inference import EFEParams
 from .interfaces import AshbyConfig
 from .memory import AssemblyMemory, MemoryParams
-from .strategies import select_code_templates_for_reasons, validate_code_artifact
+from .strategies import (
+    build_strategy_synthesis_messages,
+    select_code_templates_for_reasons,
+    validate_code_artifact,
+)
 from .transfer import StructuralAnalogyTransfer, TransferParams
 
 
@@ -404,6 +408,7 @@ class AshbyProposer:
         self.max_generations = int(max_generations)
         self.enable_code_mutations = bool(enable_code_mutations)
         self.code_mutation_smoke_test = bool(code_mutation_smoke_test)
+        self.last_llm_rejection_reasons: list[str] = []
 
     def _propose_llm_candidate(
         self,
@@ -411,44 +416,21 @@ class AshbyProposer:
         diagnosis: StressDiagnosis,
     ) -> tuple[str, dict[str, str]] | None:
         """Optionally ask the Cortex LLM for a JSON hyperparameter or sandboxed code refinement."""
+        self.last_llm_rejection_reasons = []
         if self.client is None:
             return None
-        code_hint = (
-            " You may also include optional 'tool_source' (Python for harness/tools/strategy.py) "
-            "or 'evaluator_source' (Python for harness/evaluators/score.py) using only safe stdlib math."
-            if self.enable_code_mutations
-            else ""
+        messages = build_strategy_synthesis_messages(
+            stress_reasons=diagnosis.reasons,
+            violations=diagnosis.violations,
+            rolling_metrics=diagnosis.rolling_metrics,
+            current_config={
+                "efe_params": asdict(current.efe_params),
+                "memory_params": asdict(current.memory_params),
+                "transfer_params": asdict(current.transfer_params),
+                "mesh": asdict(current.mesh),
+            },
+            enable_code_mutations=self.enable_code_mutations,
         )
-        messages = [
-            {
-                "role": "system",
-                "content": (
-                    "You are proposing a bounded hyperparameter mutation for an active-inference "
-                    "cognitive harness experiencing Ashby essential-variable stress. "
-                    "Reply ONLY with a JSON object containing optional keys "
-                    "'efe_params', 'memory_params', 'transfer_params', 'mesh' with numeric/bool overrides."
-                    + code_hint
-                ),
-            },
-            {
-                "role": "user",
-                "content": json.dumps(
-                    {
-                        "stress_reasons": list(diagnosis.reasons),
-                        "violations": list(diagnosis.violations),
-                        "rolling_metrics": diagnosis.rolling_metrics,
-                        "current": {
-                            "efe_params": asdict(current.efe_params),
-                            "memory_params": asdict(current.memory_params),
-                            "transfer_params": asdict(current.transfer_params),
-                            "mesh": asdict(current.mesh),
-                        },
-                    },
-                    indent=2,
-                    sort_keys=True,
-                ),
-            },
-        ]
         try:
             raw = self.client.chat_json(messages)
         except ModelClientError:
@@ -486,10 +468,11 @@ class AshbyProposer:
         if self.enable_code_mutations:
             raw_tool = raw.get("tool_source")
             if isinstance(raw_tool, str) and raw_tool.strip():
-                ok_tool, _ = validate_code_artifact(
+                ok_tool, tool_reasons = validate_code_artifact(
                     raw_tool, "tool", run_smoke_test=self.code_mutation_smoke_test
                 )
                 if not ok_tool:
+                    self.last_llm_rejection_reasons = list(tool_reasons)
                     return None
                 base_files["harness/tools/strategy.py"] = raw_tool
                 mesh_obj = json.loads(base_files["harness/mesh/config.json"])
@@ -498,10 +481,11 @@ class AshbyProposer:
                 changed = True
             raw_eval = raw.get("evaluator_source")
             if isinstance(raw_eval, str) and raw_eval.strip():
-                ok_eval, _ = validate_code_artifact(
+                ok_eval, eval_reasons = validate_code_artifact(
                     raw_eval, "evaluator", run_smoke_test=self.code_mutation_smoke_test
                 )
                 if not ok_eval:
+                    self.last_llm_rejection_reasons = list(eval_reasons)
                     return None
                 base_files["harness/evaluators/score.py"] = raw_eval
                 changed = True

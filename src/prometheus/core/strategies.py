@@ -344,3 +344,49 @@ def select_code_templates_for_reasons(
             EVALUATOR_BALANCED_EFFICIENCY,
         ))
     return specs
+
+
+def build_strategy_synthesis_messages(
+    *,
+    stress_reasons: list[str] | tuple[str, ...],
+    violations: list[str] | tuple[str, ...],
+    rolling_metrics: dict[str, Any],
+    current_config: dict[str, Any],
+    enable_code_mutations: bool = True,
+) -> list[dict[str, str]]:
+    """Build structured chat messages for Cortex LLM harness & strategy code synthesis."""
+    import json as _json
+
+    if enable_code_mutations:
+        sys_msg = (
+            "You are proposing a bounded cognitive harness mutation under Ashby essential-variable stress.\n"
+            "Reply ONLY with a JSON object containing optional keys:\n"
+            "  - 'efe_params', 'memory_params', 'transfer_params', 'mesh' (numeric/bool overrides)\n"
+            "  - 'tool_source': optional Python script for harness/tools/strategy.py reading `inputs` dict\n"
+            "    (keys: symbols, remaining_budget, budget_fraction, noise, observations_used,\n"
+            "    recent_max_surprise, law_probs, top_candidates=[{kind, args, cost, efe, law_eig_bits}])\n"
+            "    and assigning `return_value = {'kind': ..., 'args': [...]}` (from top_candidates) or None.\n"
+            "  - 'evaluator_source': optional Python script for harness/evaluators/score.py reading `inputs`\n"
+            "    (keys: dev_accuracy, mean_budget_spent, budget, mean_confidence, mean_surprise,\n"
+            "    bound_violations, sandbox_errors) and assigning `return_value` as a float in [0.0, 1.0].\n"
+            "Security rules: use ONLY safe pure Python and stdlib math/statistics/collections.\n"
+            "NEVER import os/sys/socket/subprocess/io or use eval/exec/open/getattr/format_map/dunders."
+        )
+    else:
+        sys_msg = (
+            "You are proposing a bounded hyperparameter mutation for an active-inference "
+            "cognitive harness experiencing Ashby essential-variable stress. "
+            "Reply ONLY with a JSON object containing optional keys "
+            "'efe_params', 'memory_params', 'transfer_params', 'mesh' with numeric/bool overrides."
+        )
+
+    user_payload = {
+        "stress_reasons": list(stress_reasons),
+        "violations": list(violations),
+        "rolling_metrics": rolling_metrics,
+        "current": current_config,
+    }
+    return [
+        {"role": "system", "content": sys_msg},
+        {"role": "user", "content": _json.dumps(user_payload, indent=2, sort_keys=True)},
+    ]

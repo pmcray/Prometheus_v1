@@ -30,12 +30,14 @@ import itertools
 import math
 import random
 from dataclasses import dataclass
+from operator import mul as _mul
 from typing import Sequence
 
 from ..lab.laws import LAW_NAMES
 from .blanket import ActionScore, ExperimentAction, LawBelief
 
 _LN2 = math.log(2.0)
+_ACC_GRID_CACHE: dict[tuple[tuple[float, ...], float], tuple[tuple[float, float, float], ...]] = {}
 
 # LAW_NAMES order:
 #   0: commutative     1: associative    2: has_identity   3: has_inverses
@@ -183,6 +185,28 @@ def _acc_init_pairs(
     return s1, s0
 
 
+def _grid_empty_terms(grid: tuple[float, ...], k_eff: float) -> tuple[tuple[float, float, float], ...]:
+    """Cached per-grid ``(rho, log_empty, log_den)`` terms for zero-truncated H0."""
+    key = (grid, k_eff)
+    cached = _ACC_GRID_CACHE.get(key)
+    if cached is not None:
+        return cached
+    _log = math.log
+    _expm1 = math.expm1
+    items: list[tuple[float, float, float]] = []
+    for rho in grid:
+        if rho >= 1.0 - 1e-12:
+            items.append((rho, 0.0, 0.0))
+        else:
+            log_empty = k_eff * _log(1.0 - rho)
+            log_den = _log(-_expm1(log_empty))
+            items.append((rho, log_empty, log_den))
+    res = tuple(items)
+    if len(_ACC_GRID_CACHE) < 1024:
+        _ACC_GRID_CACHE[key] = res
+    return res
+
+
 def _acc_to_lbf(
     s1: float,
     s0: Sequence[float],
@@ -201,24 +225,21 @@ def _acc_to_lbf(
         if all_zero:
             return 0.0
     log_h1 = s1 * temper
-    m = len(grid)
     _log = math.log
     _expm1 = math.expm1
+    terms = _grid_empty_terms(grid, k_eff)
+    m = len(terms)
     h0_terms = [0.0] * m
     for g in range(m):
-        rho = grid[g]
+        rho, log_empty, log_den = terms[g]
         log_a = s0[g] * temper
         if rho >= 1.0 - 1e-12:
             h0_terms[g] = log_a
         else:
-            log_empty = k_eff * _log(1.0 - rho)
-            log_b = log_h1 + log_empty
-            diff = log_b - log_a
+            diff = (log_h1 + log_empty) - log_a
             if diff >= -1e-12:
                 diff = -1e-12
-            log_num = log_a + _log(-_expm1(diff))
-            log_den = _log(-_expm1(log_empty))
-            h0_terms[g] = log_num - log_den
+            h0_terms[g] = log_a + _log(-_expm1(diff)) - log_den
     return log_h1 - (_logsumexp(h0_terms) - log_m)
 
 
@@ -235,9 +256,54 @@ def _acc_delta_lbf(
     """Compute exact updated zero-truncated log-BF after ``old_bf -> new_bf`` deltas."""
     s1 = base_s1
     m = len(grid)
-    s0 = list(base_s0)
     inv_1mp0 = 1.0 / max(1.0 - p0, 1e-12)
     _log = math.log
+    if m == 4:
+        r0, r1, r2, r3 = grid
+        mr0, mr1, mr2, mr3 = 1.0 - r0, 1.0 - r1, 1.0 - r2, 1.0 - r3
+        s0_0, s0_1, s0_2, s0_3 = base_s0[0], base_s0[1], base_s0[2], base_s0[3]
+        for old_bf, new_bf in deltas:
+            if old_bf == new_bf:
+                continue
+            if old_bf != 1.0:
+                ob_pos = old_bf if old_bf > 1e-15 else 1e-15
+                pm = p0 * ob_pos
+                if pm >= 1.0 - 1e-12:
+                    ob_neg = 1e-12 * inv_1mp0
+                elif pm <= 1e-12:
+                    ob_neg = inv_1mp0
+                else:
+                    ob_neg = (1.0 - pm) * inv_1mp0
+                s1 -= _log(ob_pos)
+                v0 = mr0 * ob_pos + r0 * ob_neg
+                v1 = mr1 * ob_pos + r1 * ob_neg
+                v2 = mr2 * ob_pos + r2 * ob_neg
+                v3 = mr3 * ob_pos + r3 * ob_neg
+                s0_0 -= _log(v0 if v0 > 1e-15 else 1e-15)
+                s0_1 -= _log(v1 if v1 > 1e-15 else 1e-15)
+                s0_2 -= _log(v2 if v2 > 1e-15 else 1e-15)
+                s0_3 -= _log(v3 if v3 > 1e-15 else 1e-15)
+            if new_bf != 1.0:
+                nb_pos = new_bf if new_bf > 1e-15 else 1e-15
+                pm = p0 * nb_pos
+                if pm >= 1.0 - 1e-12:
+                    nb_neg = 1e-12 * inv_1mp0
+                elif pm <= 1e-12:
+                    nb_neg = inv_1mp0
+                else:
+                    nb_neg = (1.0 - pm) * inv_1mp0
+                s1 += _log(nb_pos)
+                v0 = mr0 * nb_pos + r0 * nb_neg
+                v1 = mr1 * nb_pos + r1 * nb_neg
+                v2 = mr2 * nb_pos + r2 * nb_neg
+                v3 = mr3 * nb_pos + r3 * nb_neg
+                s0_0 += _log(v0 if v0 > 1e-15 else 1e-15)
+                s0_1 += _log(v1 if v1 > 1e-15 else 1e-15)
+                s0_2 += _log(v2 if v2 > 1e-15 else 1e-15)
+                s0_3 += _log(v3 if v3 > 1e-15 else 1e-15)
+        return _acc_to_lbf(s1, (s0_0, s0_1, s0_2, s0_3), grid, temper, k_eff, log_m)
+
+    s0 = list(base_s0)
     for old_bf, new_bf in deltas:
         if old_bf == new_bf:
             continue
@@ -340,6 +406,7 @@ class ExactBayesianBackend:
         self._recent_confirmed_spikes: int = 0
         self._last_global_decay_obs: int = -100
         self.shift_decay_count: int = 0
+        self._cache: dict | None = None
 
     def reset(
         self,
@@ -378,6 +445,7 @@ class ExactBayesianBackend:
         self._recent_confirmed_spikes = 0
         self._last_global_decay_obs = -100
         self.shift_decay_count = 0
+        self._cache = None
         self.set_prior(prior_joint if prior_joint is not None else UNIFORM_JOINT_PRIOR)
 
     def set_prior(self, prior_joint: tuple[float, ...]) -> None:
@@ -387,6 +455,7 @@ class ExactBayesianBackend:
             )
         norm = _normalize_probs([max(float(p), 1e-12) for p in prior_joint])
         self._prior_log = [math.log(p) for p in norm]
+        self._cache = None
 
     # ----- cell posteriors & observations -----------------------------------
 
@@ -502,6 +571,7 @@ class ExactBayesianBackend:
 
         self._surprises.append(surprise)
         self._obs_count += 1
+        self._cache = None
         return surprise
 
     def surprise_stats(self) -> tuple[float, float]:
@@ -578,12 +648,7 @@ class ExactBayesianBackend:
             return 1.0
         row_a_q = op_q[a]
         if len(supp_ab) == 1 and len(supp_bc) == 1:
-            quc = op_q[supp_ab[0][0]][c]
-            qav = row_a_q[supp_bc[0][0]]
-            dot = 0.0
-            for z in range(n):
-                dot += quc[z] * qav[z]
-            return n * dot
+            return n * sum(map(_mul, op_q[supp_ab[0][0]][c], row_a_q[supp_bc[0][0]]))
         p_l = [0.0] * n
         for u, pu in supp_ab:
             quc = op_q[u][c]
@@ -594,10 +659,60 @@ class ExactBayesianBackend:
             qav = row_a_q[v]
             for z in range(n):
                 p_r[z] += pv * qav[z]
-        dot = 0.0
-        for z in range(n):
-            dot += p_l[z] * p_r[z]
-        return n * dot
+        return n * sum(map(_mul, p_l, p_r))
+
+    def _homo_pair_bf_and_vecs(
+        self,
+        a: int,
+        b: int,
+        op_q: list[list[list[float]]],
+        op_totals: list[list[float]],
+        f_q: list[list[float]],
+        f_totals: list[float],
+        sa: list[tuple[int, float]] | None,
+        sb: list[tuple[int, float]] | None,
+        sab: list[tuple[int, float]] | None,
+    ) -> tuple[float, list[float] | None, list[float] | None]:
+        """Exact homomorphism witness BF plus ``(p_l, p_r)`` vectors for O(n) rank-1 updates."""
+        if sa is None or sb is None or sab is None:
+            return (1.0, None, None)
+        l_ok = False
+        for u, _ in sab:
+            if f_totals[u] > 0.0:
+                l_ok = True
+                break
+        if not l_ok:
+            return (1.0, None, None)
+        r_ok = False
+        for u, _ in sa:
+            row_u = op_totals[u]
+            for v, _ in sb:
+                if row_u[v] > 0.0:
+                    r_ok = True
+                    break
+            if r_ok:
+                break
+        if not r_ok:
+            return (1.0, None, None)
+        n = self._n
+        if len(sab) == 1 and len(sa) == 1 and len(sb) == 1:
+            p_l = list(f_q[sab[0][0]])
+            p_r = list(op_q[sa[0][0]][sb[0][0]])
+            return (n * sum(map(_mul, p_l, p_r)), p_l, p_r)
+        p_l = [0.0] * n
+        for u, pu in sab:
+            fu = f_q[u]
+            for z in range(n):
+                p_l[z] += pu * fu[z]
+        p_r = [0.0] * n
+        for u, pu in sa:
+            row_u_q = op_q[u]
+            for v, pv in sb:
+                w = pu * pv
+                quv = row_u_q[v]
+                for z in range(n):
+                    p_r[z] += w * quv[z]
+        return (n * sum(map(_mul, p_l, p_r)), p_l, p_r)
 
     def _homo_pair_bf(
         self,
@@ -611,50 +726,14 @@ class ExactBayesianBackend:
         sb: list[tuple[int, float]] | None,
         sab: list[tuple[int, float]] | None,
     ) -> float:
-        if sa is None or sb is None or sab is None:
-            return 1.0
-        l_ok = False
-        for u, _ in sab:
-            if f_totals[u] > 0.0:
-                l_ok = True
-                break
-        if not l_ok:
-            return 1.0
-        r_ok = False
-        for u, _ in sa:
-            row_u = op_totals[u]
-            for v, _ in sb:
-                if row_u[v] > 0.0:
-                    r_ok = True
-                    break
-            if r_ok:
-                break
-        if not r_ok:
-            return 1.0
-        n = self._n
-        if len(sab) == 1 and len(sa) == 1 and len(sb) == 1:
-            fu = f_q[sab[0][0]]
-            q_fafb = op_q[sa[0][0]][sb[0][0]]
-            dot = 0.0
-            for z in range(n):
-                dot += fu[z] * q_fafb[z]
-            return n * dot
-        p_l = [0.0] * n
-        for u, pu in sab:
-            fu = f_q[u]
-            for z in range(n):
-                p_l[z] += pu * fu[z]
-        p_r = [0.0] * n
-        for u, pu in sa:
-            for v, pv in sb:
-                w = pu * pv
-                quv = op_q[u][v]
-                for z in range(n):
-                    p_r[z] += w * quv[z]
-        dot = 0.0
-        for z in range(n):
-            dot += p_l[z] * p_r[z]
-        return n * dot
+        return self._homo_pair_bf_and_vecs(
+            a, b, op_q, op_totals, f_q, f_totals, sa, sb, sab
+        )[0]
+
+    def _get_cache(self) -> dict:
+        if self._cache is None:
+            self._cache = self._build_cache()
+        return self._cache
 
     def _build_cache(self) -> dict:
         """Build full per-witness BF accumulators and inverse indices for fast deltas."""
@@ -817,6 +896,8 @@ class ExactBayesianBackend:
 
         # 6. f_homomorphism
         homo_bf: dict[tuple[int, int], float] = {}
+        homo_pl: dict[tuple[int, int], list[float]] = {}
+        homo_pr: dict[tuple[int, int], list[float]] = {}
         for a in range(n):
             sa = f_supp[a]
             if sa is None:
@@ -826,7 +907,12 @@ class ExactBayesianBackend:
                 sab = op_supp[a][b]
                 if sb is None or sab is None:
                     continue
-                v = self._homo_pair_bf(a, b, op_q, op_tot, f_q, f_tot, sa, sb, sab)
+                v, pl, pr = self._homo_pair_bf_and_vecs(
+                    a, b, op_q, op_tot, f_q, f_tot, sa, sb, sab
+                )
+                if pl is not None and pr is not None:
+                    homo_pl[(a, b)] = pl
+                    homo_pr[(a, b)] = pr
                 if v != 1.0:
                     homo_bf[(a, b)] = v
         homo_temper = 1.0 / n
@@ -837,7 +923,7 @@ class ExactBayesianBackend:
         )
 
         lbfs = [lbf_comm, lbf_assoc, lbf_id, lbf_inv, lbf_idemp, lbf_finv, lbf_fhomo, lbf_fbij]
-        return {
+        res = {
             "lbfs": lbfs,
             "p0_inv_n": p0_inv_n,
             "p0_bij": p0_bij,
@@ -864,10 +950,13 @@ class ExactBayesianBackend:
             "fbij_bf": fbij_bf,
             "fbij_acc": fbij_acc,
             "homo_bf": homo_bf,
+            "homo_pl": homo_pl,
+            "homo_pr": homo_pr,
             "homo_acc": homo_acc,
             "homo_temper": homo_temper,
             "homo_k_eff": homo_k_eff,
         }
+        return res
 
     # ----- exact factored 20 x 6 joint belief & collapsed entropy -----------
 
@@ -1029,7 +1118,7 @@ class ExactBayesianBackend:
         return max(0.0, (math.log(s) - weighted / s) / _LN2)
 
     def belief(self) -> LawBelief:
-        cache = self._build_cache()
+        cache = self._get_cache()
         lbfs = cache["lbfs"]
         id_cand_lbfs = cache["id_cand_lbfs"]
         joint = self._joint_from_factored(
@@ -1236,12 +1325,24 @@ class ExactBayesianBackend:
             lbf_fhomo = base_lbfs[6]
         else:
             homo_bf = cache["homo_bf"]
+            homo_pl = cache["homo_pl"]
+            dq = [new_q[z] - old_q[z] for z in range(n)]
             h_deltas: list[tuple[float, float]] = []
             for a, b in affected_homo:
                 old_v = homo_bf.get((a, b), 1.0)
-                new_v = self._homo_pair_bf(
-                    a, b, op_q, op_tot, f_q, f_tot, f_supp[a], f_supp[b], op_supp[a][b]
-                )
+                pl = homo_pl.get((a, b))
+                if pl is not None and (a != i or b != j):
+                    # Exact O(n) rank-1 update: p_l is unchanged and only (i, j) changed in p_r!
+                    fa_i = f_q[a][i]
+                    fb_j = f_q[b][j]
+                    if fa_i > 1e-3 and fb_j > 1e-3:
+                        new_v = old_v + n * (fa_i * fb_j) * sum(map(_mul, pl, dq))
+                    else:
+                        new_v = old_v
+                else:
+                    new_v = self._homo_pair_bf(
+                        a, b, op_q, op_tot, f_q, f_tot, f_supp[a], f_supp[b], op_supp[a][b]
+                    )
                 if old_v != new_v:
                     h_deltas.append((old_v, new_v))
             if h_deltas:
@@ -1348,12 +1449,23 @@ class ExactBayesianBackend:
             lbf_fhomo = base_lbfs[6]
         else:
             homo_bf = cache["homo_bf"]
+            homo_pr = cache["homo_pr"]
+            dq = [new_q[z] - old_q[z] for z in range(n)]
             h_deltas: list[tuple[float, float]] = []
             for a, b in affected_homo:
                 old_v = homo_bf.get((a, b), 1.0)
-                new_v = self._homo_pair_bf(
-                    a, b, op_q, op_tot, f_q, f_tot, f_supp[a], f_supp[b], op_supp[a][b]
-                )
+                pr = homo_pr.get((a, b))
+                if pr is not None and a != i and b != i:
+                    # Exact O(n) rank-1 update: p_r is unchanged and only f_q[i] changed in p_l!
+                    p_abi = op_q[a][b][i]
+                    if p_abi > 1e-3:
+                        new_v = old_v + n * p_abi * sum(map(_mul, dq, pr))
+                    else:
+                        new_v = old_v
+                else:
+                    new_v = self._homo_pair_bf(
+                        a, b, op_q, op_tot, f_q, f_tot, f_supp[a], f_supp[b], op_supp[a][b]
+                    )
                 if old_v != new_v:
                     h_deltas.append((old_v, new_v))
             if h_deltas:
@@ -1406,7 +1518,7 @@ class ExactBayesianBackend:
         if not actions:
             return []
 
-        cache = self._build_cache()
+        cache = self._get_cache()
         base_lbfs = cache["lbfs"]
         base_op_vals = self._op_profile_lbfs(base_lbfs)
         base_f_vals = self._f_profile_lbfs(base_lbfs)

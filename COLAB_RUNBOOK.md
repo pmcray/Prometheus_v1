@@ -1,0 +1,112 @@
+# Prometheus v1 (`v0.5.0`) — Morning Colab GPU Execution Runbook
+
+Everything below is ready to execute on Google Colab GPU (**L4 / A100 / G4** recommended for unquantized BF16; **T4** supported via 4-bit bitsandbytes). No `sudo` or live workstation changes were made overnight — review Step 1 before applying any optional `deploy/` updates.
+
+---
+
+## 0. Workstation Pre-Flight Check (10 seconds, read-only)
+
+```bash
+cd /home/pmc/Prometheus_v1
+. .venv/bin/activate
+prometheus-preflight
+```
+
+Expected: all 7 checks `[PASS]` (`Result: READY`), confirming `v0.5.0` package/notebook/wheel parity, Lean `4.34.1` + Lean `4.9.0` compilation, pinned `model_pins`, and `deploy/rclone-sync.sh` telemetry coverage.
+
+---
+
+## 1. Upload `v0.5.0` Wheel & Updated Notebook to Google Drive
+
+Upload these two files to `gdrive:prometheus/` (MyDrive → `prometheus/`):
+1. `dist/prometheus_v1-0.5.0-py3-none-any.whl`
+2. Open `colab/prometheus_runtime.ipynb` in Google Colab (32 cells; Cell 2 now uses semantic version sorting so `0.5.0` is automatically selected over `0.4.1`).
+
+### Optional workstation `deploy/` updates (review before running `sudo`)
+- `deploy/rclone-sync.sh` was updated in-repo to also copy parent-level `prover_*.json` / `bakeoff_*.json` and per-run `formalizer_report.json` / `scorecard.json` / `prover_*.json` so Observatory sees live Phase 3 & Phase 4 telemetry without touching approvals or heartbeats.
+- Review diff before installing:
+  ```bash
+  diff -u /var/lib/prometheus-governor/rclone-sync.sh deploy/rclone-sync.sh
+  ```
+- Confirm workstation services are healthy:
+  ```bash
+  systemctl status prometheus-governor.service rclone-sync.timer
+  ```
+- Launch local read-only Observatory dashboard:
+  ```bash
+  prometheus-observatory serve \
+      --exchange /var/lib/prometheus-governor/drive/run-001 \
+      --governor-home /var/lib/prometheus-governor/home
+  ```
+  Open `http://127.0.0.1:8765/` (or `http://127.0.0.1:8765/?run=run-002` once `run-002` is bootstrapped).
+
+---
+
+## 2. Colab GPU Test Sequence (`run-001` — Phases 3 & 4)
+
+### Step A — Session Bootstrap (Cells 1 → 2 → 3)
+1. **Cell 1**: keep `RUN_ID = "run-001"`, `AUDIT_SEEDS = list(range(1000, 1050))`, `MODEL_PINS = {}`.
+2. **Cell 2**: mounts Drive, installs `prometheus_v1-0.5.0-py3-none-any.whl`, initializes persistent `Gate` (`INSTALL_ROOT = "/content/installed_harness"`).
+3. **Cell 3**: verifies fresh signed workstation heartbeat (`Heartbeat OK`).
+
+### Step B — Phase 3 Law-Shift Stress Benchmark (**Cell 4f**, ~1–2 min on CPU)
+- Run **Cell 4f** (`LAW_SHIFT_SEEDS = 400..411`).
+- Expected:
+  - Static Gen-0 post-shift accuracy drops (~50–60%) and triggers Ashby `HIGH_SURPRISE`.
+  - Ashby `forgetting_adapt` (`gamma <= 0.65`) recovers to **~95–100%** post-shift accuracy.
+  - Check **Observatory → Phase 3 Law-Shift Card** after next rclone tick (~60s).
+
+### Step C — Goedel-Prover-V2-8B + Lean 4.9.0 + Mathlib v4.9.0 Prover Bake-off (**Cells 4b-setup → 4d-setup → 4d-run**)
+1. **Cell 4b-setup**:
+   - Change `MODEL_NAME = "goedel-prover-v2-8b"` (top of cell) and run.
+   - Auto-selects BF16 (`--max-model-len 12288`) on L4/A100/G4, or 4-bit bitsandbytes (`--max-model-len 8192`) on T4.
+   - Wait for `vLLM READY : ['Goedel-LM/Goedel-Prover-V2-8B']` and note the printed `HF commit SHA` (save this to pin `prover=goedel-prover-v2-8b@<40-hex>` later!).
+2. **Cell 4d-setup** (~60–90s on first run):
+   - Installs `elan` + `leanprover/lean4:v4.9.0`.
+   - Calls `setup_prover_project("/content/PrometheusProver49", install_mathlib=True)` onto Colab's fast local ext4 disk (fetches prebuilt Mathlib v4.9.0 `.olean` cache).
+   - Expected output:
+     - `Stdlib check  : OK`
+     - `Mathlib v4.9  : READY (import Mathlib verified!)` *(falls back cleanly to stdlib if cache download is unavailable)*.
+3. **Cell 4d-run**:
+   - Runs `ProverBakeoffRunner` with:
+     - `PROVER_MODE = "per_theorem"` (proves each law theorem individually with Goedel-Prover-V2's native proof-plan prompt, then assembles & re-verifies the whole world file!)
+     - `PROVER_ATTEMPTS = 2` (`pass@2`), `PROVER_REPAIRS = 2` (Lean 4 compiler-error self-correction rounds), `PROVER_USE_MATHLIB = MATHLIB_READY`.
+   - Checkpoints atomically after EVERY world to `gdrive:prometheus/prover_goedel-prover-v2-8b.json` AND mirrors to `EXCHANGE_DIR/prover_goedel-prover-v2-8b.json` for Observatory.
+   - Safe to interrupt/restart Colab at any point: re-running Cells 1 → 2 → 4b-setup → 4d-setup → 4d-run resumes from the last completed seed.
+
+### Step D — Phase 4 Closed-Loop Lean 4 Formalizer (**Cell 4i**, optional ~1–2 min)
+- Keep `USE_LLM_PROVER = False` first to verify fast constructive Lean `4.9` certificates from blanket observations (`formalizer_report.json` + hash-chained `formal_proof` events in Observatory).
+- Optionally set `USE_LLM_PROVER = True` while `goedel-prover-v2-8b` is still running in vLLM to test live LLM-proved blanket certificates with `repair_rounds=2`!
+
+### Step E — Phase 4 Code-Mutating Ashby Demo (**Cell 4h** → **Cell 6**, optional)
+- Run **Cell 4h** to screen 3-stage validated sandboxed Python strategy tools (`harness/tools/strategy.py`) & evaluators (`harness/evaluators/score.py`), publish `g4-tool` to Drive, then run **Cell 6** (`VARIANT_TO_INSTALL = "g4-tool"`) to observe live workstation Governor approval & atomic install.
+
+---
+
+## 3. Pinned Multi-Generation Self-Improvement (`run-002` — Cell 4g)
+
+1. **On the workstation** (review `deploy/init-run-002.sh` carefully before running with `sudo`):
+   - Note: update `deploy/init-run-002.sh` or set `MODEL_PIN="cortex=qwen3-8b@b968826d9c46dd6066d109eabc6255188de91218"` (and optionally add the `prover` pin once captured from Step C!).
+   - Bootstrap `run-002` (creates separate `/var/lib/prometheus-governor/home-run-002` & `/var/lib/prometheus-governor/drive/run-002` without touching `run-001`), sync once, and point a governor/rclone instance at `run-002`.
+2. **In Colab**:
+   - **Cell 1**: set:
+     ```python
+     RUN_ID = "run-002"
+     MODEL_PINS = {"cortex": "qwen3-8b@b968826d9c46dd6066d109eabc6255188de91218"}
+     ```
+   - Re-run **Cell 2** → **Cell 3** (verifies `run-002` baseline hash and heartbeat).
+   - Run **Cell 4g** (`TARGET_GENERATIONS = 5`; set `ENABLE_CODE_MUTATIONS = True` to enable Phase 4 sandboxed tool/evaluator mutations during multi-gen!).
+   - Monitor live in Observatory at `http://127.0.0.1:8765/?run=run-002` (multi-run comparison panel will show `run-001` vs. `run-002` side-by-side!).
+
+---
+
+## 4. Emergency Kill-Switch & Recovery Verification
+
+At any time from the workstation:
+```bash
+sudo -u governor /var/lib/prometheus-governor/venv/bin/prometheus-governor kill \
+    --home /var/lib/prometheus-governor/home \
+    --exchange /var/lib/prometheus-governor/drive/run-001 \
+    --reason "manual halt check"
+```
+After the next rclone sync (~60s), the active Colab loop (`Cell 4`, `4d`, `4g`, `4h`, `4i`) will raise `Halted` cleanly at its next heartbeat check while preserving all checkpoints on Drive.

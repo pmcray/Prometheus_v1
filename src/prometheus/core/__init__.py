@@ -88,6 +88,7 @@ from .strategies import (
     TOOL_SURPRISE_COUNTEREXAMPLE_HUNTER,
     TOOL_TEMPLATES,
     TOOL_UNCERTAINTY_PRECISION_FOCUS,
+    build_strategy_synthesis_messages,
     select_code_templates_for_reasons,
     validate_code_artifact,
 )
@@ -158,6 +159,7 @@ __all__ = [
     "WorldView",
     "build_observed_lean_source",
     "build_pinned_baseline_bundle",
+    "build_strategy_synthesis_messages",
     "extract_counterexample_witnesses",
     "extract_descriptor",
     "load_harness",

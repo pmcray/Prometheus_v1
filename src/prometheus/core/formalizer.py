@@ -59,6 +59,10 @@ class ReconstructedModel:
     f_coverage: float
     op_agreement: float
     f_agreement: float
+    op_counts: tuple[tuple[int, ...], ...] = ()
+    f_counts: tuple[int, ...] = ()
+    op_cell_agreement: tuple[tuple[float, ...], ...] = ()
+    f_cell_agreement: tuple[float, ...] = ()
 
     @property
     def n(self) -> int:
@@ -104,33 +108,53 @@ def reconstruct_model(
                 f_votes.setdefault(a, Counter())[res_idx] += 1
 
     op_rows: list[tuple[int | None, ...]] = []
+    op_cnt_rows: list[tuple[int, ...]] = []
+    op_agr_rows: list[tuple[float, ...]] = []
     op_agreements: list[float] = []
     op_obs_count = 0
     for a in range(n):
         row: list[int | None] = []
+        cnt_row: list[int] = []
+        agr_row: list[float] = []
         for b in range(n):
             cnt = op_votes.get((a, b))
             if cnt:
                 top_val, top_n = cnt.most_common(1)[0]
+                tot = sum(cnt.values())
+                agr = top_n / tot
                 row.append(top_val)
+                cnt_row.append(tot)
+                agr_row.append(round(agr, 4))
                 op_obs_count += 1
-                op_agreements.append(top_n / sum(cnt.values()))
+                op_agreements.append(agr)
             else:
                 row.append(None)
+                cnt_row.append(0)
+                agr_row.append(0.0)
         op_rows.append(tuple(row))
+        op_cnt_rows.append(tuple(cnt_row))
+        op_agr_rows.append(tuple(agr_row))
 
     f_vals: list[int | None] = []
+    f_cnts: list[int] = []
+    f_agrs: list[float] = []
     f_agreements: list[float] = []
     f_obs_count = 0
     for a in range(n):
         cnt = f_votes.get(a)
         if cnt:
             top_val, top_n = cnt.most_common(1)[0]
+            tot = sum(cnt.values())
+            agr = top_n / tot
             f_vals.append(top_val)
+            f_cnts.append(tot)
+            f_agrs.append(round(agr, 4))
             f_obs_count += 1
-            f_agreements.append(top_n / sum(cnt.values()))
+            f_agreements.append(agr)
         else:
             f_vals.append(None)
+            f_cnts.append(0)
+            f_agrs.append(0.0)
 
     op_cov = op_obs_count / (n * n) if n > 0 else 0.0
     f_cov = f_obs_count / n if n > 0 else 0.0
@@ -147,6 +171,10 @@ def reconstruct_model(
         f_coverage=round(f_cov, 4),
         op_agreement=round(op_agr, 4),
         f_agreement=round(f_agr, 4),
+        op_counts=tuple(op_cnt_rows),
+        f_counts=tuple(f_cnts),
+        op_cell_agreement=tuple(op_agr_rows),
+        f_cell_agreement=tuple(f_agrs),
     )
 
 
@@ -878,3 +906,117 @@ class Formalizer:
                 },
             )
         return cert
+
+    def formalize_and_refine(
+        self,
+        *,
+        symbols: Sequence[str],
+        observations: Sequence[Observation],
+        claims: dict[str, bool],
+        seed: int | None = None,
+        verify: bool = True,
+        min_witness_count: int = 2,
+        min_witness_agreement: float = 0.75,
+    ) -> tuple[dict[str, bool], tuple[str, ...], FormalProofCertificate]:
+        """Blanket-clean claim refinement: flip contradicted positive claims only when
+        every witness cell has repeated high-agreement confirmation, then certify in Lean 4.
+
+        Returns ``(refined_claims, flipped_laws, certificate)``.
+        """
+        model = reconstruct_model(symbols, observations)
+        witnesses = extract_counterexample_witnesses(model)
+        refined = dict(claims)
+        flipped: list[str] = []
+
+        for law in LAW_NAMES:
+            if not bool(refined.get(law, False)) or law not in witnesses:
+                continue
+            if _witness_cells_confirmed(
+                model,
+                witnesses[law],
+                min_count=min_witness_count,
+                min_agreement=min_witness_agreement,
+            ):
+                refined[law] = False
+                flipped.append(law)
+
+        cert = self.formalize(
+            symbols=symbols,
+            observations=observations,
+            claims=refined,
+            seed=seed,
+            verify=verify,
+        )
+        # Only keep flips if the resulting Lean certificate verified (when verify=True)
+        if verify and flipped and not cert.verified:
+            return (dict(claims), (), cert)
+        return (refined, tuple(flipped), cert)
+
+
+def _witness_cells_confirmed(
+    model: ReconstructedModel,
+    witness: dict[str, Any],
+    *,
+    min_count: int = 2,
+    min_agreement: float = 0.75,
+) -> bool:
+    """Return True iff every observed cell referenced by *witness* meets count & agreement floors."""
+    if not model.op_counts or not model.f_counts:
+        return False
+
+    def _op_ok(a: int, b: int) -> bool:
+        return (
+            model.op_counts[a][b] >= min_count
+            and model.op_cell_agreement[a][b] >= min_agreement
+        )
+
+    def _f_ok(a: int) -> bool:
+        return (
+            model.f_counts[a] >= min_count
+            and model.f_cell_agreement[a] >= min_agreement
+        )
+
+    kind = witness.get("kind")
+    if kind == "not_commutative":
+        a, b = int(witness["a"]), int(witness["b"])
+        return _op_ok(a, b) and _op_ok(b, a)
+    if kind == "not_associative":
+        a, b, c = int(witness["a"]), int(witness["b"]), int(witness["c"])
+        ab = model.op_table[a][b]
+        bc = model.op_table[b][c]
+        if ab is None or bc is None:
+            return False
+        return _op_ok(a, b) and _op_ok(b, c) and _op_ok(ab, c) and _op_ok(a, bc)
+    if kind == "not_idempotent":
+        a = int(witness["a"])
+        return _op_ok(a, a)
+    if kind in ("not_has_identity", "not_has_inverses_no_identity"):
+        per_cand = witness.get("per_candidate") or {}
+        if len(per_cand) != model.n:
+            return False
+        for e_k, info in per_cand.items():
+            e = int(e_k)
+            a = int(info["a"])
+            if info["side"] == "left" and not _op_ok(e, a):
+                return False
+            if info["side"] == "right" and not _op_ok(a, e):
+                return False
+        return True
+    if kind == "not_has_inverses":
+        u = int(witness["uninvertible"])
+        return all(_op_ok(u, b) and _op_ok(b, u) for b in range(model.n))
+    if kind == "not_f_involution":
+        a, fa = int(witness["a"]), int(witness["fa"])
+        return _f_ok(a) and _f_ok(fa)
+    if kind == "not_f_homomorphism":
+        a, b = int(witness["a"]), int(witness["b"])
+        ab = model.op_table[a][b]
+        fa = model.f_table[a]
+        fb = model.f_table[b]
+        if ab is None or fa is None or fb is None:
+            return False
+        return _op_ok(a, b) and _f_ok(a) and _f_ok(b) and _f_ok(ab) and _op_ok(fa, fb)
+    if kind == "not_f_bijective_collision":
+        a, b = int(witness["a"]), int(witness["b"])
+        return _f_ok(a) and _f_ok(b)
+    return False

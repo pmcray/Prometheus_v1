@@ -8,7 +8,7 @@ self-improvement loop kept under control by a governor the agent cannot modify.
 
 Design document: *Prometheus v1 Demonstrator: Design and Roadmap* (Claude Docs).
 
-## Status: Phase 4 Foundations (`v0.5.0`, branch `phase4-foundations`); Phases 0–2 live-verified on Colab (`g3b` gen 3)
+## Status: Phase 4 Complete (`v0.5.0`, merged on `main`); Phases 0–2 live-verified on Colab (`g3b` gen 3); Colab GPU runbook ready (`COLAB_RUNBOOK.md`)
 
 | Component | State | Where |
 | --- | --- | --- |
@@ -21,8 +21,8 @@ Design document: *Prometheus v1 Demonstrator: Design and Roadmap* (Claude Docs).
 | Sandbox for agent-written code (AST + audit hook + rlimits + pipe IPC) | Done, tested | `src/prometheus/runtime/sandbox.py` |
 | Hidden-Law Lab world generator, 8 laws, law shift | Done, tested | `src/prometheus/lab/` |
 | Lean 4 ground-truth statement & `decide` proof layer + Lean 4.9 prover project | Done, **1,000 worlds verified** (`v4.34.1`) + isolated `v4.9.0` project | `src/prometheus/lab/lean_layer.py`, `lean/PrometheusProver49/` |
-| Resumable Colab runtime notebook (Phases 0–3: Cells 4–4g) | Done, tested on Colab GPU | `colab/prometheus_runtime.ipynb` |
-| Foundation-model & Lean 4.9 `pass@k` prover bake-off harness + runners | Done; `qwen3-8b` pinned (`b968826d…`), `goedel-prover-v2-8b` wired | `src/prometheus/harness/`, `src/prometheus/bakeoff/` |
+| Resumable Colab runtime notebook (Phases 0–4: Cells 4–4i, semantic wheel sort, Mathlib v4.9.0 setup) | Done, syntax & smoke-tested (`32` cells) | `colab/prometheus_runtime.ipynb`, `COLAB_RUNBOOK.md` |
+| Foundation-model & Lean 4.9 + Mathlib prover bake-off (`Goedel-Prover-V2-8B` proof-plan, `per_theorem`, `repair_rounds`) | Done; `qwen3-8b` pinned (`b968826d…`), `goedel-prover-v2-8b` wired | `src/prometheus/harness/prover.py`, `src/prometheus/bakeoff/` |
 | Observatory dashboard (read-only web UI + JSON API + Phase 1/2/3 cards) | Done, live-verified | `src/prometheus/observatory/` |
 | Phase 1 Cognitive core (Markov blanket, Friston EFE, Good MDL memory, hybrid LLM advisor, harness loader) | Done, **live-verified on Colab** (**99.69%** on 200 worlds; **100.0%** on audit `1000–1049`; `g2` approved) | `src/prometheus/core/` |
 | Phase 2 Hofstadter structural analogy transfer & Ashby ultrastability proposer | Done, **live-verified on Colab** (`g3` veto caught, `g3b` approved at gen 3, **2,601** hints) | `src/prometheus/core/transfer.py`, `src/prometheus/core/ashby.py` |
@@ -108,6 +108,9 @@ prometheus-verify-worlds --seeds 0-999 --workers 8 --out lean/verified_1000_worl
 
 # Reproducible offline multi-phase benchmark scorecard (Gen 0 -> Phase 4)
 prometheus-benchmark --quick --out-md scorecard.md --out-json scorecard.json
+
+# Read-only Colab & workstation pre-flight check (version, notebook, pins, Lean 4.34 & 4.9, rclone)
+prometheus-preflight
 ```
 
 For unattended operation use `deploy/prometheus-governor.service` (systemd 250+ for

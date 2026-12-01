@@ -25,6 +25,7 @@ prometheus-governor = "prometheus.governor.cli:main"
 prometheus-observatory = "prometheus.observatory.cli:main"
 prometheus-verify-worlds = "prometheus.lab.lean_layer:main"
 prometheus-benchmark = "prometheus.core.benchmark:main"
+prometheus-preflight = "prometheus.preflight:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

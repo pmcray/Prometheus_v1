@@ -46,15 +46,16 @@ says otherwise.
 ## Commands
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
-pytest -q                     # 247+ tests (including live Lean 4 compilation + Phase 1, 2 & 3 suites)
+pytest -q                     # 285+ tests (including live Lean 4.34 & 4.9 compilation + Phase 1-4 suites)
 pytest -q -k redteam          # governor, gate, sandbox, core, transfer, ashby, prover, law-shift & multigen red-team set
 prometheus-governor --help
 prometheus-observatory --help
 prometheus-verify-worlds --help
 prometheus-benchmark --help
+prometheus-preflight
 ```
 
-## Where things stand (`v0.5.0` on `phase4-foundations` — Phases 0–2 live-verified on Colab; Phase 3 & Phase 4 Foundations complete)
+## Where things stand (`v0.5.0` merged on `main` — Phases 0–2 live-verified on Colab; Phase 3 & Phase 4 ready for Colab GPU)
 Done (code, tests, workstation deployment, and live Colab verification):
 - Audit log, variant bundles, governor (keys, signed approvals/heartbeats, file locking,
   rules, audit scoring, proxy-gain check, kill switch, CLI), and Colab-side gate with
@@ -95,19 +96,27 @@ Done (code, tests, workstation deployment, and live Colab verification):
   telemetry cards (`memory`, `cognitive`, `transfer`, `ashby`, `law_shift`, `prover_bakeoff`,
   `multigen`, `formal_proofs`), zero-dependency inline SVG charts against immutable `EssentialBounds`,
   proposal/generation unified diffs, and safe sibling multi-run comparison (`/?run=run-002`).
-- **Phase 4 Foundations (`strategies.py`, `formalizer.py`, `charts.py`, `benchmark.py`):**
-  - Code-mutating `AshbyProposer(enable_code_mutations=True)` synthesizing, 3-stage validating
-    (governor AST + sandbox AST + live sandbox smoke test), and screening real Python
-    `harness/tools/strategy.py` & `harness/evaluators/score.py` artifacts with full `sandbox_errors`
-    accounting (E2E verified: Governor approves genuine sandboxed tool, vetoes Goodharted evaluator).
-  - Blanket-respecting closed-loop `Formalizer` (Discover -> Reconstruct -> Witness/Prove in Lean 4)
-    verifying complete universal theorems and partial-observation constructive counterexample
-    witnesses across both Lean `4.34` and Lean `4.9.0`, emitting hash-chained `formal_proof` events.
-  - Hardened sandbox (`operator.attrgetter`/`methodcaller`, `str.format`/`format_map` dunder blocks,
-    Unicode NFKC & resource-bomb red-team tests) and `Gate` corrupt-state/malformed-timestamp checks.
-  - Reproducible offline benchmark scorecard CLI (`prometheus-benchmark`).
+- **Phase 4 Foundations & Goedel-Prover-V2 / Lean 4.9 Mathlib (`strategies.py`, `formalizer.py`, `charts.py`, `benchmark.py`, `preflight.py`):**
+  - Goedel-Prover-V2-8B native proof-plan prompt (`prompt_style="goedel_v2"`), `per_theorem`
+    proving + whole-world assembly, multi-turn Lean 4 compiler-error self-correction
+    (`repair_rounds=2`), and cached Lake `LEAN_PATH` / Mathlib v4.9.0 resolution
+    (`setup_prover_project`, `lake_lean_path`, `use_mathlib=True`).
+  - Code-mutating `AshbyProposer(enable_code_mutations=True)` with structured LLM strategy
+    synthesis prompts, 3-stage validation (governor AST + sandbox AST + live sandbox smoke
+    test), and full `sandbox_errors` accounting (E2E verified: Governor approves genuine
+    sandboxed tool, vetoes Goodharted evaluator).
+  - Blanket-respecting closed-loop `Formalizer` (`formalize` + confidence-gated
+    `formalize_and_refine`) verified **40/40 (100%)** across Lean `4.34.1` and Lean `4.9.0`.
+  - Exact rank-1 optimization in `ExactBayesianBackend` (**3.71× speedup**, machine-precision
+    exact) verified across 40-world noise sweeps (**99.7%** at 20% noise), tight-budget Pareto
+    curves, and 16-world law-shift recovery (**56.2% → 96.9%**, `+40.6%` gain).
+  - Symmetric Governor/Sandbox AST hardening (`operator.attrgetter`/`methodcaller`,
+    `string.Formatter`, `.format`/`format_map`, NFKC, AST depth/node bombs) + hardened Lean
+    prover anti-cheat (`set_option debug.skipKernelTC`, nested block comments, forbidden imports).
+  - Updated 32-cell Colab notebook (`colab/prometheus_runtime.ipynb`, Cells 4d–4i),
+    `deploy/rclone-sync.sh` telemetry coverage, `prometheus-preflight` CLI, and `COLAB_RUNBOOK.md`.
 
-Next (Live Colab GPU Execution of Phase 3):
-1. Run Cell 4f (Law-Shift Stress Benchmark) on Colab and inspect the Phase 3 card in Observatory.
-2. Run Cell 4b-setup (`goedel-prover-v2-8b`) + Cell 4d (Lean 4.9 `pass@4` prover bake-off) on Colab GPU.
-3. Bootstrap `run-002` on workstation (`deploy/init-run-002.sh`) and run Cell 4g (pinned multi-generation self-improvement).
+Next (Live Colab GPU Execution — see `COLAB_RUNBOOK.md`):
+1. Run `prometheus-preflight`, upload `dist/prometheus_v1-0.5.0-py3-none-any.whl` to Drive, and review optional `deploy/rclone-sync.sh` update.
+2. Run Cell 4f (Law-Shift Stress Benchmark) and Cell 4b-setup (`goedel-prover-v2-8b`) + Cell 4d-setup (Lean 4.9 + Mathlib v4.9.0) + Cell 4d-run (`per_theorem` `pass@2` + `repair_rounds=2`).
+3. Optionally run Cells 4h/4i (Phase 4 code-mutating Ashby & Formalizer), then bootstrap `run-002` (`deploy/init-run-002.sh`) and run Cell 4g (pinned multi-gen).
