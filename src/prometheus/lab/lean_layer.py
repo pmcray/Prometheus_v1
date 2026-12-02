@@ -219,8 +219,7 @@ def setup_prover_project(
             import Lake
             open Lake DSL
 
-            package PrometheusProver49 where
-              name := "PrometheusProver49"
+            package PrometheusProver49
 
             require mathlib from git
               "https://github.com/leanprover-community/mathlib4.git" @ "v4.9.0"

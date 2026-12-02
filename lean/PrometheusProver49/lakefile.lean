@@ -10,8 +10,7 @@ open Lake DSL
 -- Kept strictly separate from `lean/PrometheusLaws/` (`v4.34.1`) so the 1,000-world
 -- ground-truth `decide` verification certificate is never disturbed.
 
-package PrometheusProver49 where
-  name := "PrometheusProver49"
+package PrometheusProver49
 
 require mathlib from git
   "https://github.com/leanprover-community/mathlib4.git" @ "v4.9.0"

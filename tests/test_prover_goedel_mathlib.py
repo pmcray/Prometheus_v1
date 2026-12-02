@@ -182,6 +182,18 @@ def test_setup_prover_project_without_mathlib_verifies_lean49(tmp_path):
     assert "4.9.0" in status["lean_version"]
     assert (dest / "lean-toolchain").read_text(encoding="utf-8").strip() == PROVER_LEAN_TOOLCHAIN
     assert (dest / "lakefile.lean").is_file()
+    # Regression check: lakefile.lean must typecheck cleanly in Lean 4.9.0 (no duplicate `name` field)
+    lean_bin = _lean_bin()
+    libdir = subprocess.check_output([lean_bin, "--print-libdir"], cwd=dest, text=True).strip()
+    lf_check = subprocess.run(
+        [lean_bin, "lakefile.lean"],
+        cwd=dest,
+        env={**dict(__import__("os").environ), "LEAN_PATH": libdir},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert lf_check.returncode == 0, lf_check.stderr or lf_check.stdout
 
 
 # ---------------------------------------------------------------------------
