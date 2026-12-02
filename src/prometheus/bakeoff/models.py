@@ -44,6 +44,10 @@ class ModelSpec:
     t4_feasible: bool = True
     # Recommended max_tokens for bake-off completions (higher for reasoning models).
     default_max_tokens: int = 2048
+    # Role: "cortex" (Hidden-Law Lab law discovery) or "prover" (Lean 4 formal proofs).
+    role: str = "cortex"
+    # Optional smaller max_tokens cap for single-theorem proving (T4-friendly).
+    per_theorem_max_tokens: int | None = None
     # Short rationale / notes.
     notes: str = ""
 
@@ -207,6 +211,8 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         extra_body={},
         t4_feasible=True,
         default_max_tokens=6144,
+        role="prover",
+        per_theorem_max_tokens=3072,
         notes=(
             "Lean 4 prover role (Phase 0 step 5b / Phase 3). 84.6% pass@32 on MiniF2F "
             "(trained on Lean 4.9 + Mathlib with proof-plan + self-correction). "

@@ -65,6 +65,7 @@ class ModelClient:
         temperature: float = 0.0,
         max_tokens: int = 2048,
         timeout: float = 120.0,
+        max_retries: int = 2,
         extra_body: dict[str, Any] | None = None,
     ) -> None:
         self.base_url = base_url
@@ -72,9 +73,11 @@ class ModelClient:
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.timeout = timeout
+        self.max_retries = max(0, int(max_retries))
         self.extra_body = extra_body or {}
         self._api_key = api_key
         self._cached_client: Any = None
+        self.last_health_error: str | None = None
 
     def _client(self):
         if self._cached_client is None:
@@ -83,6 +86,7 @@ class ModelClient:
                 base_url=self.base_url,
                 api_key=self._api_key,
                 timeout=self.timeout,
+                max_retries=self.max_retries,
             )
         return self._cached_client
 
@@ -155,7 +159,12 @@ class ModelClient:
             )
 
     def health_check(self) -> bool:
-        """Return True if the server is reachable and serving ``self.model_id``."""
+        """Return True if the server is reachable and serving ``self.model_id``.
+
+        Populates ``self.last_health_error`` with a diagnostic reason whenever
+        returning ``False`` so callers can surface actionable errors.
+        """
+        self.last_health_error = None
         try:
             models = self._client().models.list()
             data = getattr(models, "data", None)
@@ -164,11 +173,17 @@ class ModelClient:
                 if self.model_id in ids:
                     return True
                 if ids:
+                    self.last_health_error = (
+                        f"server reachable at {self.base_url} but serving {sorted(ids)}, "
+                        f"expected {self.model_id!r}"
+                    )
                     return False
-        except Exception:
+        except Exception as exc:
+            self.last_health_error = f"{type(exc).__name__}: {exc}"
             return False
         try:
             self.chat([{"role": "user", "content": "ping"}], max_tokens=16)
             return True
-        except ModelClientError:
+        except ModelClientError as exc:
+            self.last_health_error = str(exc)
             return False

@@ -103,6 +103,8 @@ class ProverResult:
     theorems_proved: int = 0
     theorems_total: int = 0
     per_theorem_status: dict[str, bool] = field(default_factory=dict)
+    per_theorem_repairs: dict[str, int] = field(default_factory=dict)
+    per_theorem_winning_turn: dict[str, int] = field(default_factory=dict)
     repairs_used: int = 0
     used_mathlib: bool = False
     prove_mode: str = "whole_file"
@@ -354,10 +356,12 @@ def _attempt_prove_template(
     lean_timeout: int,
     project_dir: str | Any | None,
     use_lake_env: bool | None,
-) -> tuple[bool, str | None, int, int | None, str | None, str | None, int]:
+    max_tokens_override: int | None = None,
+) -> tuple[bool, str | None, int, int | None, str | None, str | None, int, int | None]:
     """Run pass@k + optional compiler-feedback repair rounds for one Lean template.
 
-    Returns ``(proved, verified_source, attempts_used, winning_attempt, last_error, last_kind, repairs_used)``.
+    Returns ``(proved, verified_source, attempts_used, winning_attempt, last_error, last_kind, repairs_used, winning_turn)``.
+    ``winning_turn`` is ``0`` on first-shot success, ``1`` after 1st repair round, etc.
     """
     n_attempts = max(1, int(attempts))
     n_repairs = max(0, int(repair_rounds))
@@ -377,7 +381,10 @@ def _attempt_prove_template(
                 if r_idx > 0:
                     total_repairs += 1
                 try:
-                    raw = client.chat(messages)
+                    if max_tokens_override is not None and isinstance(client, ModelClient):
+                        raw = client.chat(messages, max_tokens=max_tokens_override)
+                    else:
+                        raw = client.chat(messages)
                 except ModelClientError as exc:
                     last_error = str(exc)
                     last_kind = "client_error"
@@ -398,7 +405,7 @@ def _attempt_prove_template(
                     use_lake_env=use_lake_env,
                 )
                 if ok:
-                    return (True, candidate, attempt, attempt, None, None, total_repairs)
+                    return (True, candidate, attempt, attempt, None, None, total_repairs, r_idx)
 
                 last_error = err.strip()[:500]
                 last_kind = "lean_compile_error"
@@ -415,7 +422,7 @@ def _attempt_prove_template(
         if hasattr(client, "temperature"):
             client.temperature = orig_temp
 
-    return (False, None, n_attempts, None, last_error, last_kind, total_repairs)
+    return (False, None, n_attempts, None, last_error, last_kind, total_repairs, None)
 
 
 def run_prover_episode(
@@ -431,6 +438,8 @@ def run_prover_episode(
     prove_mode: str = "whole_file",
     prompt_style: str = "auto",
     repair_rounds: int = 0,
+    per_theorem_max_tokens: int | None = None,
+    on_theorem: Any = None,
 ) -> ProverResult:
     """Run one Lean proof-generation episode against *client* and verify with Lean.
 
@@ -441,6 +450,9 @@ def run_prover_episode(
       - ``prove_mode="whole_file"`` (default) or ``"per_theorem"`` (recommended
         for Goedel-Prover-V2-8B).
       - ``use_mathlib=True`` (Lean 4.9 + Mathlib).
+      - ``per_theorem_max_tokens`` cap per single theorem (T4-friendly).
+      - ``on_theorem(thm_idx, n_total, thm_name, ok, repairs_used, err_kind)``
+        live progress callback in ``per_theorem`` mode.
     """
     if prove_mode not in ("whole_file", "per_theorem"):
         raise ValueError(f"unsupported prove_mode {prove_mode!r}; expected 'whole_file' or 'per_theorem'")
@@ -456,7 +468,7 @@ def run_prover_episode(
         thm_names = [
             sig.split()[1] for sig in _theorem_signatures(template) if len(sig.split()) >= 2
         ]
-        ok, _src, used_att, win_att, last_err, last_kind, repairs = _attempt_prove_template(
+        ok, _src, used_att, win_att, last_err, last_kind, repairs, win_turn = _attempt_prove_template(
             template,
             client,
             prompt_style=resolved_style,
@@ -480,6 +492,8 @@ def run_prover_episode(
             theorems_proved=len(thm_names) if ok else 0,
             theorems_total=len(thm_names),
             per_theorem_status={name: ok for name in thm_names},
+            per_theorem_repairs={name: repairs for name in thm_names} if ok else {},
+            per_theorem_winning_turn={name: win_turn for name in thm_names} if (ok and win_turn is not None) else {},
             repairs_used=repairs,
             used_mathlib=use_mathlib,
             prove_mode=prove_mode,
@@ -492,6 +506,8 @@ def run_prover_episode(
     )
     proved_blocks: dict[str, str] = {}
     per_status: dict[str, bool] = {}
+    per_repairs: dict[str, int] = {}
+    per_win_turn: dict[str, int] = {}
     extra_imports: list[str] = []
     extra_opens: list[str] = []
     total_attempts = 0
@@ -499,9 +515,10 @@ def run_prover_episode(
     max_win_attempt = 1
     first_err: str | None = None
     first_kind: str | None = None
+    n_total = len(thm_sources)
 
-    for thm_name, thm_tpl in thm_sources:
-        ok, verified_src, used_att, win_att, err, kind, repairs = _attempt_prove_template(
+    for thm_idx, (thm_name, thm_tpl) in enumerate(thm_sources, start=1):
+        ok, verified_src, used_att, win_att, err, kind, repairs, win_turn = _attempt_prove_template(
             thm_tpl,
             client,
             prompt_style=resolved_style,
@@ -511,31 +528,41 @@ def run_prover_episode(
             lean_timeout=lean_timeout,
             project_dir=project_dir,
             use_lake_env=use_lake_env,
+            max_tokens_override=per_theorem_max_tokens,
         )
         total_attempts += used_att
         total_repairs += repairs
+        per_repairs[thm_name] = repairs
+        thm_ok = False
+        thm_err_kind = kind
         if ok and verified_src is not None:
             blocks = extract_theorem_blocks(verified_src)
             if thm_name in blocks:
                 proved_blocks[thm_name] = blocks[thm_name]
                 per_status[thm_name] = True
+                thm_ok = True
+                thm_err_kind = None
+                if win_turn is not None:
+                    per_win_turn[thm_name] = win_turn
                 if win_att is not None:
                     max_win_attempt = max(max_win_attempt, win_att)
                 imps, ops = _extract_import_and_open_lines(verified_src)
                 extra_imports.extend(imps)
                 extra_opens.extend(ops)
-                continue
-            per_status[thm_name] = False
-            if first_err is None:
-                first_err = f"failed to extract theorem block {thm_name!r}"
-                first_kind = "statement_altered"
+            else:
+                per_status[thm_name] = False
+                thm_err_kind = "statement_altered"
+                if first_err is None:
+                    first_err = f"failed to extract theorem block {thm_name!r}"
+                    first_kind = "statement_altered"
         else:
             per_status[thm_name] = False
             if first_err is None:
                 first_err = f"{thm_name}: {err}"
                 first_kind = kind
+        if on_theorem is not None:
+            on_theorem(thm_idx, n_total, thm_name, thm_ok, repairs, thm_err_kind)
 
-    n_total = len(thm_sources)
     n_proved = sum(1 for v in per_status.values() if v)
     if n_proved == n_total and n_total > 0:
         assembled = assemble_world_proof_file(
@@ -564,6 +591,8 @@ def run_prover_episode(
                 theorems_proved=n_proved,
                 theorems_total=n_total,
                 per_theorem_status=per_status,
+                per_theorem_repairs=per_repairs,
+                per_theorem_winning_turn=per_win_turn,
                 repairs_used=total_repairs,
                 used_mathlib=use_mathlib,
                 prove_mode=prove_mode,
@@ -589,6 +618,8 @@ def run_prover_episode(
                 theorems_proved=n_proved,
                 theorems_total=n_total,
                 per_theorem_status=per_status,
+                per_theorem_repairs=per_repairs,
+                per_theorem_winning_turn=per_win_turn,
                 repairs_used=total_repairs,
                 used_mathlib=use_mathlib,
                 prove_mode=prove_mode,
@@ -607,6 +638,8 @@ def run_prover_episode(
             theorems_proved=n_proved,
             theorems_total=n_total,
             per_theorem_status=per_status,
+            per_theorem_repairs=per_repairs,
+            per_theorem_winning_turn=per_win_turn,
             repairs_used=total_repairs,
             used_mathlib=use_mathlib,
             prove_mode=prove_mode,
@@ -626,6 +659,8 @@ def run_prover_episode(
         theorems_proved=n_proved,
         theorems_total=n_total,
         per_theorem_status=per_status,
+        per_theorem_repairs=per_repairs,
+        per_theorem_winning_turn=per_win_turn,
         repairs_used=total_repairs,
         used_mathlib=use_mathlib,
         prove_mode=prove_mode,

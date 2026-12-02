@@ -26,7 +26,9 @@ import argparse
 import ast
 import hashlib
 import json
+import os
 import re
+import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -41,7 +43,7 @@ from .lab import (
     prover_lean_project_dir,
     verify_world,
 )
-from .lab.lean_layer import _lean_project_dir, lean_version
+from .lab.lean_layer import _lean_bin, _lean_project_dir, lean_version
 from .observatory import collect_snapshot
 
 
@@ -197,13 +199,30 @@ def run_preflight(
                 v49 = lean_version(project_dir=p49)
                 ok49, err49 = verify_world(w0, timeout=60, lean_compat="4.9", project_dir=p49)
                 has_ml = mathlib_available(p49)
-                checks.append(PreflightCheck(
-                    "lean_49_prover",
-                    ok49,
-                    f"{v49} (local_mathlib_cache={has_ml}; Colab Cell 4d-setup caches Mathlib v4.9.0 on /content)"
-                    if ok49 else f"FAILED: {err49[:160]}",
-                ))
-            except (OSError, FileNotFoundError) as exc:
+                # Also typecheck lakefile.lean against Lean 4.9 Lake DSL so Colab Mathlib setup never fails on syntax
+                lf_ok = True
+                lf_err = ""
+                if (p49 / "lakefile.lean").is_file():
+                    lbin = _lean_bin()
+                    libdir = subprocess.check_output([lbin, "--print-libdir"], cwd=p49, text=True).strip()
+                    lf_res = subprocess.run(
+                        [lbin, "lakefile.lean"],
+                        cwd=p49,
+                        env={**os.environ, "LEAN_PATH": libdir},
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    lf_ok = lf_res.returncode == 0
+                    lf_err = (lf_res.stderr or lf_res.stdout).strip()[:160]
+                all_ok49 = ok49 and lf_ok
+                detail49 = (
+                    f"{v49} (lakefile=OK, local_mathlib_cache={has_ml}; Colab Cell 4d-setup caches Mathlib v4.9.0 on /content)"
+                    if all_ok49
+                    else (f"FAILED: {err49[:160]}" if not ok49 else f"lakefile.lean FAILED: {lf_err}")
+                )
+                checks.append(PreflightCheck("lean_49_prover", all_ok49, detail49))
+            except (OSError, FileNotFoundError, subprocess.SubprocessError) as exc:
                 checks.append(PreflightCheck("lean_49_prover", False, str(exc)))
         else:
             checks.append(PreflightCheck("lean_49_prover", False, f"lean/PrometheusProver49 ({PROVER_LEAN_TOOLCHAIN}) not found"))

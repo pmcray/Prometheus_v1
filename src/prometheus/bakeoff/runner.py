@@ -82,6 +82,8 @@ class BakeoffConfig:
     checkpoint_path: str | None = None
     # Verify vLLM is reachable & serving this model before starting episodes
     check_health: bool = True
+    # Safety guard: reject prover-only models (e.g. goedel-prover-v2-8b) unless explicitly overridden
+    allow_prover_role: bool = False
 
     def __post_init__(self) -> None:
         if self.seeds is None:
@@ -173,6 +175,12 @@ class BakeoffRunner:
     def __init__(self, config: BakeoffConfig) -> None:
         self.config = config
         self.spec = config.model_spec()
+        if self.spec.role == "prover" and not config.allow_prover_role:
+            raise ValueError(
+                f"Model {self.spec.name!r} ({self.spec.hf_id}) has role='prover' and is not "
+                "intended for the cortex BakeoffRunner (Cell 4b-run). Use ProverBakeoffRunner "
+                "(Cell 4d-run) instead, or pass allow_prover_role=True to override."
+            )
 
     def _make_client(self) -> ModelClient:
         return ModelClient(
@@ -207,9 +215,10 @@ class BakeoffRunner:
         # Pre-flight server check so a down/wrong vLLM never poisons a checkpoint
         if cfg.check_health and state["next_episode"] < cfg.n_episodes:
             if not client.health_check():
+                detail = f" ({client.last_health_error})" if getattr(client, "last_health_error", None) else ""
                 raise ModelClientError(
                     f"vLLM server at {cfg.vllm_base_url} failed health check for "
-                    f"model {self.spec.hf_id!r}. Start vLLM and verify /v1/models "
+                    f"model {self.spec.hf_id!r}{detail}. Start vLLM and verify /v1/models "
                     "before running the bake-off."
                 )
 
