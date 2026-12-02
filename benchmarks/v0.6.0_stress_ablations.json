@@ -1,0 +1,266 @@
+{
+  "elapsed_s": 1541.1,
+  "results": [
+    {
+      "group": "pareto",
+      "label": "gen0_static",
+      "budget": 15.0,
+      "accuracy": 0.9313,
+      "mean_spent": 15.0
+    },
+    {
+      "group": "pareto",
+      "label": "phase1_memory",
+      "budget": 15.0,
+      "accuracy": 0.9437,
+      "mean_spent": 15.0
+    },
+    {
+      "group": "pareto",
+      "label": "phase2_transfer",
+      "budget": 15.0,
+      "accuracy": 0.9375,
+      "mean_spent": 15.0
+    },
+    {
+      "group": "pareto",
+      "label": "gen0_static",
+      "budget": 25.0,
+      "accuracy": 0.9594,
+      "mean_spent": 24.3
+    },
+    {
+      "group": "pareto",
+      "label": "phase1_memory",
+      "budget": 25.0,
+      "accuracy": 0.9719,
+      "mean_spent": 22.91
+    },
+    {
+      "group": "pareto",
+      "label": "phase2_transfer",
+      "budget": 25.0,
+      "accuracy": 0.9719,
+      "mean_spent": 23.02
+    },
+    {
+      "group": "pareto",
+      "label": "gen0_static",
+      "budget": 40.0,
+      "accuracy": 0.9875,
+      "mean_spent": 33.05
+    },
+    {
+      "group": "pareto",
+      "label": "phase1_memory",
+      "budget": 40.0,
+      "accuracy": 0.9969,
+      "mean_spent": 29.74
+    },
+    {
+      "group": "pareto",
+      "label": "phase2_transfer",
+      "budget": 40.0,
+      "accuracy": 0.9969,
+      "mean_spent": 29.91
+    },
+    {
+      "group": "pareto",
+      "label": "gen0_static",
+      "budget": 60.0,
+      "accuracy": 0.9938,
+      "mean_spent": 40.16
+    },
+    {
+      "group": "pareto",
+      "label": "phase1_memory",
+      "budget": 60.0,
+      "accuracy": 0.9938,
+      "mean_spent": 37.0
+    },
+    {
+      "group": "pareto",
+      "label": "phase2_transfer",
+      "budget": 60.0,
+      "accuracy": 0.9969,
+      "mean_spent": 36.66
+    },
+    {
+      "group": "pareto",
+      "label": "gen0_static",
+      "budget": 500.0,
+      "accuracy": 0.9938,
+      "mean_spent": 44.06
+    },
+    {
+      "group": "pareto",
+      "label": "phase1_memory",
+      "budget": 500.0,
+      "accuracy": 1.0,
+      "mean_spent": 42.11
+    },
+    {
+      "group": "pareto",
+      "label": "phase2_transfer",
+      "budget": 500.0,
+      "accuracy": 0.9969,
+      "mean_spent": 40.46
+    },
+    {
+      "group": "tools",
+      "label": "budget_scheduler",
+      "budget": 25.0,
+      "accuracy": 0.9766,
+      "mean_spent": 21.66,
+      "bound_viol_rate": 0.4375,
+      "sandbox_errors": 0
+    },
+    {
+      "group": "tools",
+      "label": "budget_scheduler",
+      "budget": 40.0,
+      "accuracy": 0.9922,
+      "mean_spent": 27.28,
+      "bound_viol_rate": 0.0625,
+      "sandbox_errors": 0
+    },
+    {
+      "group": "tools",
+      "label": "precision_focus",
+      "budget": 25.0,
+      "accuracy": 1.0,
+      "mean_spent": 21.94,
+      "bound_viol_rate": 0.375,
+      "sandbox_errors": 0
+    },
+    {
+      "group": "tools",
+      "label": "precision_focus",
+      "budget": 40.0,
+      "accuracy": 1.0,
+      "mean_spent": 29.66,
+      "bound_viol_rate": 0.0,
+      "sandbox_errors": 0
+    },
+    {
+      "group": "tools",
+      "label": "surprise_hunter",
+      "budget": 25.0,
+      "accuracy": 0.9844,
+      "mean_spent": 22.09,
+      "bound_viol_rate": 0.5625,
+      "sandbox_errors": 0
+    },
+    {
+      "group": "tools",
+      "label": "surprise_hunter",
+      "budget": 40.0,
+      "accuracy": 1.0,
+      "mean_spent": 27.81,
+      "bound_viol_rate": 0.0,
+      "sandbox_errors": 0
+    },
+    {
+      "group": "active_verify",
+      "noise": 0.15,
+      "mode": "bayesian_only",
+      "accuracy": 0.9938,
+      "mean_spent": 59.42,
+      "verify_probes": 0,
+      "flipped_laws": 0
+    },
+    {
+      "group": "active_verify",
+      "noise": 0.15,
+      "mode": "active_verify",
+      "accuracy": 0.9938,
+      "mean_spent": 59.92,
+      "verify_probes": 10,
+      "flipped_laws": 0
+    },
+    {
+      "group": "active_verify",
+      "noise": 0.2,
+      "mode": "bayesian_only",
+      "accuracy": 1.0,
+      "mean_spent": 64.17,
+      "verify_probes": 0,
+      "flipped_laws": 0
+    },
+    {
+      "group": "active_verify",
+      "noise": 0.2,
+      "mode": "active_verify",
+      "accuracy": 0.9938,
+      "mean_spent": 64.47,
+      "verify_probes": 6,
+      "flipped_laws": 1
+    },
+    {
+      "group": "tier2",
+      "regime": "large_carrier_b40",
+      "mode": "gen0_static",
+      "n_worlds": 16,
+      "accuracy": 0.9141,
+      "mean_spent": 40.0
+    },
+    {
+      "group": "tier2",
+      "regime": "large_carrier_b40",
+      "mode": "phase2_transfer",
+      "n_worlds": 16,
+      "accuracy": 0.8828,
+      "mean_spent": 40.0
+    },
+    {
+      "group": "tier2",
+      "regime": "large_carrier_b40",
+      "mode": "phase4_tool",
+      "n_worlds": 16,
+      "accuracy": 0.9219,
+      "mean_spent": 36.38
+    },
+    {
+      "group": "tier2",
+      "regime": "bursty_noise_b60",
+      "mode": "gen0_static",
+      "n_worlds": 16,
+      "accuracy": 0.7812,
+      "mean_spent": 60.0
+    },
+    {
+      "group": "tier2",
+      "regime": "bursty_noise_b60",
+      "mode": "phase2_transfer",
+      "n_worlds": 16,
+      "accuracy": 0.7734,
+      "mean_spent": 59.5
+    },
+    {
+      "group": "tier2",
+      "regime": "bursty_noise_b60",
+      "mode": "phase4_tool",
+      "n_worlds": 16,
+      "accuracy": 0.8203,
+      "mean_spent": 51.88
+    },
+    {
+      "group": "tier2_shift",
+      "mode": "static",
+      "n_worlds": 8,
+      "acc_phase_a": 1.0,
+      "acc_phase_b": 0.5625,
+      "acc_phase_c": 0.7031,
+      "mean_post_shift_acc": 0.6328
+    },
+    {
+      "group": "tier2_shift",
+      "mode": "ashby_forgetting",
+      "n_worlds": 8,
+      "acc_phase_a": 1.0,
+      "acc_phase_b": 0.875,
+      "acc_phase_c": 0.8438,
+      "mean_post_shift_acc": 0.8594
+    }
+  ]
+}

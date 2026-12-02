@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "prometheus-v1"
-version = "0.5.0"
+version = "0.6.0"
 description = "Prometheus v1: a small, inspectable demonstrator of I.J. Good's ultraintelligence principles"
 requires-python = ">=3.10"
 dependencies = [
@@ -26,6 +26,7 @@ prometheus-observatory = "prometheus.observatory.cli:main"
 prometheus-verify-worlds = "prometheus.lab.lean_layer:main"
 prometheus-benchmark = "prometheus.core.benchmark:main"
 prometheus-preflight = "prometheus.preflight:main"
+prometheus-report = "prometheus.observatory.report:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -8,7 +8,7 @@ self-improvement loop kept under control by a governor the agent cannot modify.
 
 Design document: *Prometheus v1 Demonstrator: Design and Roadmap* (Claude Docs).
 
-## Status: Phase 4 Complete (`v0.5.0`, merged on `main`); Phases 0–2 live-verified on Colab (`g3b` gen 3); Colab GPU runbook ready (`COLAB_RUNBOOK.md`)
+## Status: `v0.6.0` on `main` (Phases 0–2 live-verified on Colab `g3b` gen 3; Phases 3–5, Prover Diagnostics, Active Verification, Pareto Ashby & Tier-2 Stress Suite complete — see `COLAB_RUNBOOK.md`)
 
 | Component | State | Where |
 | --- | --- | --- |
@@ -109,8 +109,12 @@ prometheus-verify-worlds --seeds 0-999 --workers 8 --out lean/verified_1000_worl
 # Reproducible offline multi-phase benchmark scorecard (Gen 0 -> Phase 4)
 prometheus-benchmark --quick --out-md scorecard.md --out-json scorecard.json
 
-# Read-only Colab & workstation pre-flight check (version, notebook, pins, Lean 4.34 & 4.9, rclone)
+# Read-only Colab & workstation pre-flight check (version, notebook, pins, Lean 4.34 & 4.9 + lakefile, rclone)
 prometheus-preflight
+
+# Unified Markdown/HTML experiment report from a synced run folder
+prometheus-report --exchange <synced-run-folder> --governor-home ~/.prometheus-governor \
+    --out-md report.md --out-html report.html
 ```
 
 For unattended operation use `deploy/prometheus-governor.service` (systemd 250+ for

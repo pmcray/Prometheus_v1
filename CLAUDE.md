@@ -46,16 +46,17 @@ says otherwise.
 ## Commands
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
-pytest -q                     # 285+ tests (including live Lean 4.34 & 4.9 compilation + Phase 1-4 suites)
-pytest -q -k redteam          # governor, gate, sandbox, core, transfer, ashby, prover, law-shift & multigen red-team set
+pytest -q                     # 313 tests (including live Lean 4.34 & 4.9 compilation + Phase 1-5 suites)
+pytest -q -k redteam          # 125 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, law-shift & multigen)
 prometheus-governor --help
 prometheus-observatory --help
+prometheus-report --help
 prometheus-verify-worlds --help
 prometheus-benchmark --help
 prometheus-preflight
 ```
 
-## Where things stand (`v0.5.0` merged on `main` — Phases 0–2 live-verified on Colab; Phase 3 & Phase 4 ready for Colab GPU)
+## Where things stand (`v0.6.0` on `main` — Phases 0–2 live-verified on Colab; Phases 3–5 & Tier-2 stress suite ready for Colab GPU)
 Done (code, tests, workstation deployment, and live Colab verification):
 - Audit log, variant bundles, governor (keys, signed approvals/heartbeats, file locking,
   rules, audit scoring, proxy-gain check, kill switch, CLI), and Colab-side gate with
@@ -115,8 +116,27 @@ Done (code, tests, workstation deployment, and live Colab verification):
     prover anti-cheat (`set_option debug.skipKernelTC`, nested block comments, forbidden imports).
   - Updated 32-cell Colab notebook (`colab/prometheus_runtime.ipynb`, Cells 4d–4i),
     `deploy/rclone-sync.sh` telemetry coverage, `prometheus-preflight` CLI, and `COLAB_RUNBOOK.md`.
+- **v0.6.0 Workstreams 1–6 (Colab/Prover Hardening, Strategy Tools, Active Verification, Pareto Ashby, Unified Report & Tier-2 Stress Suite):**
+  - Diagnostic `ModelClient.health_check()` (`last_health_error` + configurable `max_retries`),
+    `ModelSpec.role` guard blocking prover models from cortex `BakeoffRunner`, checkpoint config
+    fingerprinting in `ProverBakeoffRunner`, T4-friendly `per_theorem_max_tokens` + live
+    `on_theorem` callbacks, and Lean 4.9 `lakefile.lean` typecheck inside `prometheus-preflight`.
+  - Fixed `budget=15` transfer regression (`91.6% → 93.8%`) via Friston-gated analogy probe
+    adoption + Hofstadter-refines-MDL-recall blending; upgraded Phase 4 sandboxed Python strategy
+    tools with homeostatic early-stop guards (**100.0%** at `B=25` for `precision_focus`, **0%**
+    bound violations at `B=40` with **0** sandbox errors).
+  - Closed-loop Proof-Guided Active Verification inside `CognitiveAgent`
+    (`suggest_witness_confirmation_probes` + `Formalizer.formalize_and_refine`).
+  - Multi-objective `ParetoArchive` + multi-file co-mutations + archive crossover in `AshbyProposer`
+    and `MultiGenRunner`, plus red-team tests for sandbox state smuggling, CPU DoS, prover
+    macro/elab/shadowing attacks, and dual `cortex`+`prover` Governor model pins.
+  - Observatory Per-Theorem Prover Diagnostics (per-law pass rates + repair-turn lift histogram)
+    and unified `prometheus-report` Markdown/HTML exporter CLI.
+  - Opt-in Tier-2 harder stress suite (`src/prometheus/lab/stress_worlds.py`: `n ∈ {7, 8}` carriers
+    including `dihedral4`, `quasigroup_nonassoc`, `near_commutative_semigroup`, bursty noise where
+    `phase4_tool` beats Gen-0 `82.0% vs 78.1%`, and double mid-run law shifts `63.3% → 85.9%`).
 
 Next (Live Colab GPU Execution — see `COLAB_RUNBOOK.md`):
-1. Run `prometheus-preflight`, upload `dist/prometheus_v1-0.5.0-py3-none-any.whl` to Drive, and review optional `deploy/rclone-sync.sh` update.
-2. Run Cell 4f (Law-Shift Stress Benchmark) and Cell 4b-setup (`goedel-prover-v2-8b`) + Cell 4d-setup (Lean 4.9 + Mathlib v4.9.0) + Cell 4d-run (`per_theorem` `pass@2` + `repair_rounds=2`).
-3. Optionally run Cells 4h/4i (Phase 4 code-mutating Ashby & Formalizer), then bootstrap `run-002` (`deploy/init-run-002.sh`) and run Cell 4g (pinned multi-gen).
+1. Run `prometheus-preflight`, upload `dist/prometheus_v1-0.6.0-py3-none-any.whl` to Drive, and review optional `deploy/rclone-sync.sh` update.
+2. Run Cell 4f (Law-Shift Stress Benchmark) and Cell 4b-setup (`goedel-prover-v2-8b`) + Cell 4d-setup (Lean 4.9 + Mathlib v4.9.0) + Cell 4d-run (`per_theorem` `pass@2` + `repair_rounds=2` + live `on_theorem` output).
+3. Run `prometheus-report --exchange /var/lib/prometheus-governor/drive/run-001 --out-md report.md --out-html report.html`, optionally run Cells 4h/4i, then bootstrap `run-002` (`deploy/init-run-002.sh`) and run Cell 4g (pinned multi-gen with Pareto archive).

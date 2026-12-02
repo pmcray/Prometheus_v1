@@ -1,4 +1,4 @@
-# Prometheus v1 (`v0.5.0`) — Morning Colab GPU Execution Runbook
+# Prometheus v1 (`v0.6.0`) — Morning Colab GPU Execution Runbook
 
 Everything below is ready to execute on Google Colab GPU (**L4 / A100 / G4** recommended for unquantized BF16; **T4** supported via 4-bit bitsandbytes). No `sudo` or live workstation changes were made overnight — review Step 1 before applying any optional `deploy/` updates.
 
@@ -12,15 +12,24 @@ cd /home/pmc/Prometheus_v1
 prometheus-preflight
 ```
 
-Expected: all 7 checks `[PASS]` (`Result: READY`), confirming `v0.5.0` package/notebook/wheel parity, Lean `4.34.1` + Lean `4.9.0` compilation, pinned `model_pins`, and `deploy/rclone-sync.sh` telemetry coverage.
+Expected: all 7 checks `[PASS]` (`Result: READY`), confirming `v0.6.0` package/notebook/wheel parity, Lean `4.34.1` + Lean `4.9.0` compilation & `lakefile.lean` typecheck, pinned `model_pins`, and `deploy/rclone-sync.sh` telemetry coverage.
 
 ---
 
-## 1. Upload `v0.5.0` Wheel & Updated Notebook to Google Drive
+## 1. Upload `v0.6.0` Wheel & Updated Notebook to Google Drive
 
 Upload these two files to `gdrive:prometheus/` (MyDrive → `prometheus/`):
-1. `dist/prometheus_v1-0.5.0-py3-none-any.whl`
-2. Open `colab/prometheus_runtime.ipynb` in Google Colab (32 cells; Cell 2 now uses semantic version sorting so `0.5.0` is automatically selected over `0.4.1`).
+1. `dist/prometheus_v1-0.6.0-py3-none-any.whl`
+2. Open `colab/prometheus_runtime.ipynb` in Google Colab (32 cells; Cell 2 uses semantic version sorting so `0.6.0` is automatically selected over `0.5.0` / `0.4.1`).
+
+### Generate a Unified Markdown/HTML Report Locally
+```bash
+prometheus-report \
+    --exchange /var/lib/prometheus-governor/drive/run-001 \
+    --governor-home /var/lib/prometheus-governor/home \
+    --out-md run-001-report.md \
+    --out-html run-001-report.html
+```
 
 ### Optional workstation `deploy/` updates (review before running `sudo`)
 - `deploy/rclone-sync.sh` was updated in-repo to also copy parent-level `prover_*.json` / `bakeoff_*.json` and per-run `formalizer_report.json` / `scorecard.json` / `prover_*.json` so Observatory sees live Phase 3 & Phase 4 telemetry without touching approvals or heartbeats.
@@ -46,7 +55,7 @@ Upload these two files to `gdrive:prometheus/` (MyDrive → `prometheus/`):
 
 ### Step A — Session Bootstrap (Cells 1 → 2 → 3)
 1. **Cell 1**: keep `RUN_ID = "run-001"`, `AUDIT_SEEDS = list(range(1000, 1050))`, `MODEL_PINS = {}`.
-2. **Cell 2**: mounts Drive, installs `prometheus_v1-0.5.0-py3-none-any.whl`, initializes persistent `Gate` (`INSTALL_ROOT = "/content/installed_harness"`).
+2. **Cell 2**: mounts Drive, installs `prometheus_v1-0.6.0-py3-none-any.whl`, initializes persistent `Gate` (`INSTALL_ROOT = "/content/installed_harness"`).
 3. **Cell 3**: verifies fresh signed workstation heartbeat (`Heartbeat OK`).
 
 ### Step B — Phase 3 Law-Shift Stress Benchmark (**Cell 4f**, ~1–2 min on CPU)
