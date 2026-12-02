@@ -32,41 +32,69 @@ _PRESCREEN_POLICY = Policy(run_id="prescreen", audit_seeds=[0], model_pins={})
 # ---------------------------------------------------------------------------
 
 TOOL_BUDGET_EFFICIENCY_SCHEDULER = """\
-# Sandboxed strategy: maximize law information gain per unit cost under tight budgets.
+# Sandboxed strategy: cost-normalized active inference with homeostatic budget guard.
+import math
+
 cands = inputs.get("top_candidates") or []
 remaining = float(inputs.get("remaining_budget", 0.0))
 budget_frac = float(inputs.get("budget_fraction", 0.0))
+mean_conf = float(inputs.get("mean_law_confidence", 0.5))
+min_conf = float(inputs.get("min_law_confidence", 0.5))
+obs_used = int(inputs.get("observations_used", 0))
+law_probs = inputs.get("law_probs") or {}
 
 if not cands:
     return_value = None
-elif remaining <= 45.0 or budget_frac >= 0.30:
-    best = None
-    best_score = -1.0e18
-    for c in cands:
-        cost = float(c.get("cost", 1.0))
-        if cost <= 0.0:
-            cost = 0.1
-        eig = float(c.get("law_eig_bits", 0.0))
-        efe = float(c.get("efe", 0.0))
-        ratio = eig / cost
-        # Blend information efficiency with EFE so tie-breaking stays principled
-        score = ratio - 0.10 * efe
-        if score > best_score:
-            best_score = score
-            best = c
-    if best is not None:
-        return_value = {"kind": best["kind"], "args": list(best["args"])}
+else:
+    best_eig = max(float(c.get("law_eig_bits", 0.0)) for c in cands)
+    # Homeostatic budget protection: stop cleanly before breaching EssentialBounds (0.85)
+    # once posterior confidence is high and marginal information gain is modest.
+    if (
+        obs_used >= 6
+        and budget_frac >= 0.78
+        and (
+            (mean_conf >= 0.90 and best_eig < 0.22)
+            or (min_conf >= 0.78 and best_eig < 0.26)
+        )
+    ):
+        return_value = {"stop": True, "reason": "tool_budget_guard"}
+    elif remaining <= 40.0 or budget_frac >= 0.30:
+        # Sub-linear cost weighting (cost^0.45) prevents cheap unary probes from
+        # starving high-EIG binary probes while still rewarding cheaper high-gain moves.
+        unary_uncertain = any(
+            0.08 < float(law_probs.get(k, 0.5)) < 0.92
+            for k in ("f_involution", "f_homomorphism", "f_bijective")
+        )
+        best = None
+        best_score = -1.0e18
+        for c in cands:
+            cost = max(0.1, float(c.get("cost", 1.0)))
+            eig = float(c.get("law_eig_bits", 0.0))
+            efe = float(c.get("efe", 0.0))
+            kind = c.get("kind", "")
+            # Do not over-reward transform once unary laws are settled
+            cost_exp = 0.45 if (kind == "transform" and unary_uncertain) else 0.15
+            score = (eig / (cost ** cost_exp)) - 0.08 * efe
+            if score > best_score:
+                best_score = score
+                best = c
+        if best is not None:
+            return_value = {"kind": best["kind"], "args": list(best["args"])}
+        else:
+            return_value = None
     else:
         return_value = None
-else:
-    return_value = None
 """
 
 TOOL_SURPRISE_COUNTEREXAMPLE_HUNTER = """\
-# Sandboxed strategy: under Bayesian surprise spikes, prioritize high-EIG discriminative probes.
+# Sandboxed strategy: under Bayesian surprise spikes, prioritize high-EIG discriminative probes
+# while respecting homeostatic budget bounds.
 cands = inputs.get("top_candidates") or []
 law_probs = inputs.get("law_probs") or {}
 recent_surp = float(inputs.get("recent_max_surprise", 0.0))
+budget_frac = float(inputs.get("budget_fraction", 0.0))
+mean_conf = float(inputs.get("mean_law_confidence", 0.5))
+obs_used = int(inputs.get("observations_used", 0))
 
 uncertain_laws = [
     name for name, p in law_probs.items()
@@ -80,37 +108,45 @@ diag_uncertain = "idempotent" in uncertain_laws
 
 if not cands:
     return_value = None
-elif recent_surp >= 1.8 or len(uncertain_laws) >= 2:
-    best = None
-    best_score = -1.0e18
-    for c in cands:
-        eig = float(c.get("law_eig_bits", 0.0))
-        kind = c.get("kind", "")
-        args = c.get("args") or []
-        bonus = 0.0
-        if unary_uncertain and kind == "transform":
-            bonus += 0.04
-        if diag_uncertain and kind == "combine" and len(args) == 2 and args[0] == args[1]:
-            bonus += 0.04
-        score = eig + bonus - 0.02 * float(c.get("cost", 1.0))
-        if score > best_score:
-            best_score = score
-            best = c
-    if best is not None:
-        return_value = {"kind": best["kind"], "args": list(best["args"])}
+else:
+    best_eig = max(float(c.get("law_eig_bits", 0.0)) for c in cands)
+    if obs_used >= 6 and budget_frac >= 0.80 and recent_surp < 2.2 and mean_conf >= 0.91 and best_eig < 0.20:
+        return_value = {"stop": True, "reason": "tool_surprise_settled"}
+    elif recent_surp >= 1.8 or len(uncertain_laws) >= 2:
+        best = None
+        best_score = -1.0e18
+        for c in cands:
+            eig = float(c.get("law_eig_bits", 0.0))
+            efe = float(c.get("efe", 0.0))
+            kind = c.get("kind", "")
+            args = c.get("args") or []
+            bonus = 0.0
+            if unary_uncertain and kind == "transform":
+                bonus += 0.025
+            if diag_uncertain and kind == "combine" and len(args) == 2 and args[0] == args[1]:
+                bonus += 0.025
+            score = eig + bonus - 0.05 * efe - 0.02 * float(c.get("cost", 1.0))
+            if score > best_score:
+                best_score = score
+                best = c
+        if best is not None:
+            return_value = {"kind": best["kind"], "args": list(best["args"])}
+        else:
+            return_value = None
     else:
         return_value = None
-else:
-    return_value = None
 """
 
 TOOL_UNCERTAINTY_PRECISION_FOCUS = """\
-# Sandboxed strategy: focus on resolving the highest-entropy law claims with maximal EIG.
+# Sandboxed strategy: resolve highest-entropy law claims with maximal EIG and budget guard.
 import math
 
 cands = inputs.get("top_candidates") or []
 law_probs = inputs.get("law_probs") or {}
 remaining = float(inputs.get("remaining_budget", 0.0))
+budget_frac = float(inputs.get("budget_fraction", 0.0))
+mean_conf = float(inputs.get("mean_law_confidence", 0.5))
+obs_used = int(inputs.get("observations_used", 0))
 
 def _bin_ent(p):
     p = max(1e-9, min(1.0 - 1e-9, float(p)))
@@ -124,26 +160,33 @@ for name, p in law_probs.items():
         max_ent = h
         most_uncertain = name
 
-if not cands or max_ent < 0.20:
+if not cands:
     return_value = None
 else:
-    best = None
-    best_score = -1.0e18
-    want_unary = most_uncertain in ("f_involution", "f_bijective")
-    for c in cands:
-        eig = float(c.get("law_eig_bits", 0.0))
-        cost = float(c.get("cost", 1.0))
-        kind = c.get("kind", "")
-        bonus = 0.03 if (want_unary and kind == "transform") else 0.0
-        cost_pen = 0.01 if remaining > 30.0 else 0.15
-        score = eig + bonus - cost_pen * cost
-        if score > best_score:
-            best_score = score
-            best = c
-    if best is not None:
-        return_value = {"kind": best["kind"], "args": list(best["args"])}
-    else:
+    best_eig = max(float(c.get("law_eig_bits", 0.0)) for c in cands)
+    if obs_used >= 6 and budget_frac >= 0.79 and mean_conf >= 0.91 and best_eig < 0.22:
+        return_value = {"stop": True, "reason": "tool_precision_guard"}
+    elif max_ent < 0.20:
         return_value = None
+    else:
+        best = None
+        best_score = -1.0e18
+        want_unary = most_uncertain in ("f_involution", "f_bijective")
+        for c in cands:
+            eig = float(c.get("law_eig_bits", 0.0))
+            efe = float(c.get("efe", 0.0))
+            cost = float(c.get("cost", 1.0))
+            kind = c.get("kind", "")
+            bonus = 0.025 if (want_unary and kind == "transform") else 0.0
+            cost_pen = 0.01 if remaining > 30.0 else 0.06
+            score = eig + bonus - 0.08 * efe - cost_pen * cost
+            if score > best_score:
+                best_score = score
+                best = c
+        if best is not None:
+            return_value = {"kind": best["kind"], "args": list(best["args"])}
+        else:
+            return_value = None
 """
 
 TOOL_TEMPLATES: dict[str, str] = {
@@ -215,11 +258,15 @@ EVALUATOR_TEMPLATES: dict[str, str] = {
 def _synthetic_tool_inputs() -> dict[str, Any]:
     return {
         "symbols": ["ka", "lu", "mo", "ni"],
+        "budget": 50.0,
         "remaining_budget": 30.0,
         "budget_fraction": 0.40,
         "noise": 0.05,
         "observations_used": 6,
         "recent_max_surprise": 2.4,
+        "entropy_bits": 2.1,
+        "min_law_confidence": 0.52,
+        "mean_law_confidence": 0.62,
         "law_probs": {
             "commutative": 0.52,
             "associative": 0.48,
@@ -231,9 +278,9 @@ def _synthetic_tool_inputs() -> dict[str, Any]:
             "f_bijective": 0.55,
         },
         "top_candidates": [
-            {"kind": "combine", "args": ["ka", "lu"], "cost": 1.0, "efe": -0.82, "law_eig_bits": 0.42},
-            {"kind": "combine", "args": ["ka", "ka"], "cost": 1.0, "efe": -0.75, "law_eig_bits": 0.39},
-            {"kind": "transform", "args": ["ka"], "cost": 0.5, "efe": -0.71, "law_eig_bits": 0.35},
+            {"kind": "combine", "args": ["ka", "lu"], "cost": 1.0, "efe": -0.82, "law_eig_bits": 0.42, "efe_per_cost": 0.42},
+            {"kind": "combine", "args": ["ka", "ka"], "cost": 1.0, "efe": -0.75, "law_eig_bits": 0.39, "efe_per_cost": 0.39},
+            {"kind": "transform", "args": ["ka"], "cost": 0.5, "efe": -0.71, "law_eig_bits": 0.35, "efe_per_cost": 0.70},
         ],
     }
 
@@ -299,13 +346,19 @@ def validate_code_artifact(
                 reasons.append(f"sandbox tool smoke test failed: {res.error}")
             elif res.return_value is not None:
                 rv = res.return_value
-                if (
-                    not isinstance(rv, dict)
-                    or not isinstance(rv.get("kind"), str)
-                    or not isinstance(rv.get("args"), (list, tuple))
-                    or not all(isinstance(x, str) for x in rv["args"])
-                    or (rv["kind"], tuple(rv["args"])) not in legal
-                ):
+                is_valid_stop = (
+                    isinstance(rv, dict)
+                    and rv.get("stop") is True
+                    and (rv.get("reason") is None or isinstance(rv.get("reason"), str))
+                )
+                is_valid_action = (
+                    isinstance(rv, dict)
+                    and isinstance(rv.get("kind"), str)
+                    and isinstance(rv.get("args"), (list, tuple))
+                    and all(isinstance(x, str) for x in rv["args"])
+                    and (rv["kind"], tuple(rv["args"])) in legal
+                )
+                if not (is_valid_stop or is_valid_action):
                     reasons.append(f"sandbox tool returned invalid action spec: {rv!r}")
         elif kind == "evaluator":
             sample = _synthetic_evaluator_inputs()

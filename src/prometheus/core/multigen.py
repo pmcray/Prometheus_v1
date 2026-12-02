@@ -38,7 +38,7 @@ from ..harness.client import ModelClient
 from ..lab.world import HiddenLawWorld
 from ..runtime.gate import Gate, InstallRefused
 from .agent import CognitiveAgent
-from .ashby import AshbyProposer, HomeostaticMonitor, StressDiagnosis
+from .ashby import AshbyProposer, HomeostaticMonitor, ParetoArchive, StressDiagnosis
 from .harness_loader import LoadedHarness, load_harness
 from .law_shift import run_law_shift_episode
 from .memory import AssemblyMemory
@@ -205,6 +205,7 @@ class MultiGenSummary:
     vetoes: int
     timeouts: int
     records: tuple[GenerationRecord, ...]
+    pareto_frontier: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -217,6 +218,7 @@ class MultiGenSummary:
             "vetoes": self.vetoes,
             "timeouts": self.timeouts,
             "records": [r.to_dict() for r in self.records],
+            "pareto_frontier": list(self.pareto_frontier),
         }
 
 
@@ -360,11 +362,14 @@ class MultiGenRunner:
         cfg = self.config
         start_gen = self.gate.generation
         records: list[GenerationRecord] = []
+        archive = ParetoArchive(max_entries=8)
 
         if self.checkpoint_path and self.checkpoint_path.is_file():
             prev = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
             if prev.get("run_id") == cfg.run_id:
                 start_gen = int(prev.get("start_generation", start_gen))
+                if isinstance(prev.get("pareto_archive"), dict):
+                    archive = ParetoArchive.from_dict(prev["pareto_archive"])
                 for raw in prev.get("records", []):
                     records.append(
                         GenerationRecord(
@@ -418,6 +423,7 @@ class MultiGenRunner:
                 audit_budget=cfg.audit_budget,
                 use_transfer=True,
                 include_proxy_score=cfg.include_proxy_score,
+                archive=archive,
                 rng_seed=300 + round_idx * 31,
             )
 
@@ -461,19 +467,25 @@ class MultiGenRunner:
             if self.event_log is not None:
                 self.event_log.append("multigen_round", rec.to_dict())
 
-            summary = self._make_summary(start_gen, records)
+            summary = self._make_summary(start_gen, records, archive=archive)
             if self.checkpoint_path is not None:
-                _save_json_atomic(self.checkpoint_path, summary.to_dict())
+                ckpt_payload = summary.to_dict()
+                ckpt_payload["pareto_archive"] = archive.to_dict()
+                _save_json_atomic(self.checkpoint_path, ckpt_payload)
             if on_round is not None:
                 on_round(rec)
 
             if not installed and retries_on_cur_gen > cfg.max_retries_per_gen:
                 break
 
-        return self._make_summary(start_gen, records)
+        return self._make_summary(start_gen, records, archive=archive)
 
     def _make_summary(
-        self, start_gen: int, records: Sequence[GenerationRecord]
+        self,
+        start_gen: int,
+        records: Sequence[GenerationRecord],
+        *,
+        archive: ParetoArchive | None = None,
     ) -> MultiGenSummary:
         return MultiGenSummary(
             run_id=self.config.run_id,
@@ -485,4 +497,5 @@ class MultiGenRunner:
             vetoes=sum(1 for r in records if r.decision == "veto"),
             timeouts=sum(1 for r in records if r.decision == "timeout"),
             records=tuple(records),
+            pareto_frontier=tuple(archive.to_summary_list()) if archive is not None else (),
         )

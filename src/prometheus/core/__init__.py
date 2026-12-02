@@ -12,6 +12,8 @@ from .ashby import (
     AshbyProposer,
     CandidateEvaluation,
     HomeostaticMonitor,
+    ParetoArchive,
+    ParetoEntry,
     ProposalOutcome,
     StressDiagnosis,
 )
@@ -34,6 +36,7 @@ from .formalizer import (
     build_observed_lean_source,
     extract_counterexample_witnesses,
     reconstruct_model,
+    suggest_witness_confirmation_probes,
 )
 from .harness_loader import (
     ALLOWED_SUBDIRS,
@@ -139,6 +142,8 @@ __all__ = [
     "MultiGenSummary",
     "NUM_VALID_PROFILES",
     "Observation",
+    "ParetoArchive",
+    "ParetoEntry",
     "ProposalOutcome",
     "RecallResult",
     "ReconstructedModel",
@@ -171,6 +176,7 @@ __all__ = [
     "run_offline_scorecard",
     "select_ashby_forgetting_harness",
     "select_code_templates_for_reasons",
+    "suggest_witness_confirmation_probes",
     "validate_code_artifact",
     "validate_model_pins",
 ]

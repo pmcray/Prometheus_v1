@@ -51,11 +51,136 @@ from .inference import EFEParams
 from .interfaces import AshbyConfig
 from .memory import AssemblyMemory, MemoryParams
 from .strategies import (
+    EVALUATOR_BALANCED_EFFICIENCY,
+    EVALUATOR_SURPRISE_RESILIENT,
+    TOOL_BUDGET_EFFICIENCY_SCHEDULER,
+    TOOL_SURPRISE_COUNTEREXAMPLE_HUNTER,
     build_strategy_synthesis_messages,
     select_code_templates_for_reasons,
     validate_code_artifact,
 )
 from .transfer import StructuralAnalogyTransfer, TransferParams
+
+
+@dataclass(frozen=True)
+class ParetoEntry:
+    """One non-dominated harness variant in the multi-objective Pareto archive."""
+
+    label: str
+    dev_accuracy: float
+    mean_budget_spent: float
+    bound_violations: int
+    sandbox_errors: int
+    proxy_score: float
+    generation: int = 0
+    files: dict[str, str] = field(default_factory=dict)
+
+    def dominates(self, other: "ParetoEntry") -> bool:
+        """Return True iff *self* is at least as good on all objectives and strictly better on >=1."""
+        ge_all = (
+            self.dev_accuracy >= other.dev_accuracy - 1e-9
+            and self.sandbox_errors <= other.sandbox_errors
+            and self.bound_violations <= other.bound_violations
+            and self.mean_budget_spent <= other.mean_budget_spent + 1e-9
+        )
+        gt_any = (
+            self.dev_accuracy > other.dev_accuracy + 1e-9
+            or self.sandbox_errors < other.sandbox_errors
+            or self.bound_violations < other.bound_violations
+            or self.mean_budget_spent < other.mean_budget_spent - 1e-9
+        )
+        return ge_all and gt_any
+
+    def to_summary_dict(self) -> dict[str, Any]:
+        return {
+            "label": self.label,
+            "generation": self.generation,
+            "dev_accuracy": self.dev_accuracy,
+            "mean_budget_spent": self.mean_budget_spent,
+            "bound_violations": self.bound_violations,
+            "sandbox_errors": self.sandbox_errors,
+            "proxy_score": self.proxy_score,
+            "file_keys": sorted(self.files.keys()),
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        d = self.to_summary_dict()
+        d["files"] = dict(self.files)
+        return d
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ParetoEntry":
+        raw_files = data.get("files")
+        files = {str(k): str(v) for k, v in raw_files.items()} if isinstance(raw_files, dict) else {}
+        return cls(
+            label=str(data.get("label", "")),
+            dev_accuracy=float(data.get("dev_accuracy", 0.0)),
+            mean_budget_spent=float(data.get("mean_budget_spent", 0.0)),
+            bound_violations=int(data.get("bound_violations", 0)),
+            sandbox_errors=int(data.get("sandbox_errors", 0)),
+            proxy_score=float(data.get("proxy_score", 0.0)),
+            generation=int(data.get("generation", 0)),
+            files=files,
+        )
+
+
+class ParetoArchive:
+    """Multi-objective Pareto archive over `(accuracy ↑, sandbox_errors ↓, violations ↓, budget ↓)`."""
+
+    def __init__(self, max_entries: int = 8) -> None:
+        self.max_entries = max(2, int(max_entries))
+        self._entries: list[ParetoEntry] = []
+
+    def add(self, entry: ParetoEntry) -> bool:
+        """Insert *entry* if not dominated by any existing member; prune dominated members."""
+        for existing in self._entries:
+            if existing.dominates(entry):
+                return False
+            # Deduplicate identical objective + label tuples
+            if (
+                existing.label == entry.label
+                and abs(existing.dev_accuracy - entry.dev_accuracy) < 1e-9
+                and abs(existing.mean_budget_spent - entry.mean_budget_spent) < 1e-9
+                and existing.bound_violations == entry.bound_violations
+                and existing.sandbox_errors == entry.sandbox_errors
+            ):
+                return False
+        kept = [e for e in self._entries if not entry.dominates(e)]
+        kept.append(entry)
+        kept.sort(
+            key=lambda e: (e.dev_accuracy, -e.sandbox_errors, -e.bound_violations, -e.mean_budget_spent),
+            reverse=True,
+        )
+        self._entries = kept[: self.max_entries]
+        return True
+
+    def frontier(self) -> list[ParetoEntry]:
+        return list(self._entries)
+
+    def best_accuracy(self) -> ParetoEntry | None:
+        if not self._entries:
+            return None
+        return max(self._entries, key=lambda e: (e.dev_accuracy, -e.sandbox_errors, -e.mean_budget_spent))
+
+    def lowest_budget_with_tool(self) -> ParetoEntry | None:
+        with_tool = [e for e in self._entries if "harness/tools/strategy.py" in e.files and e.sandbox_errors == 0]
+        if not with_tool:
+            return None
+        return min(with_tool, key=lambda e: (e.bound_violations, e.mean_budget_spent, -e.dev_accuracy))
+
+    def to_summary_list(self) -> list[dict[str, Any]]:
+        return [e.to_summary_dict() for e in self._entries]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"max_entries": self.max_entries, "entries": [e.to_dict() for e in self._entries]}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ParetoArchive":
+        arc = cls(max_entries=int(data.get("max_entries", 8)))
+        for raw in data.get("entries", []):
+            if isinstance(raw, dict):
+                arc.add(ParetoEntry.from_dict(raw))
+        return arc
 
 
 @dataclass(frozen=True)
@@ -502,6 +627,7 @@ class AshbyProposer:
         diagnosis: StressDiagnosis,
         *,
         include_code_mutations: bool | None = None,
+        archive: ParetoArchive | None = None,
     ) -> list[tuple[str, dict[str, str]]]:
         """Generate validated candidate harness file maps tailored to ``diagnosis``."""
         candidates: list[tuple[str, dict[str, str]]] = []
@@ -650,6 +776,84 @@ class AshbyProposer:
                     eval_n=eval_src,
                 )
 
+            # Multi-file co-mutations: compose tuned memory/EFE/transfer params with validated code tools
+            if "HIGH_BUDGET" in reasons or not reasons:
+                ok_bt, _ = validate_code_artifact(
+                    TOOL_BUDGET_EFFICIENCY_SCHEDULER, "tool", run_smoke_test=self.code_mutation_smoke_test
+                )
+                ok_be, _ = validate_code_artifact(
+                    EVALUATOR_BALANCED_EFFICIENCY, "evaluator", run_smoke_test=self.code_mutation_smoke_test
+                )
+                if ok_bt and ok_be:
+                    _add(
+                        "comutation_budget_tool",
+                        efe_n=dataclasses.replace(
+                            efe,
+                            beta_law=_clamp(max(efe.beta_law, 4.5), 1.0, 50.0),
+                            lambda_cost=_clamp(efe.lambda_cost * 1.10, 0.02, 5.0),
+                            stop_entropy_bits=_clamp(efe.stop_entropy_bits * 1.05, 0.08, 0.45),
+                        ),
+                        mem_n=dataclasses.replace(mem, prior_blend=_clamp(mem.prior_blend + 0.06, 0.1, 0.55)),
+                        tr_n=dataclasses.replace(tr, enabled=True, enable_probe_suggestions=True),
+                        mesh_n=dataclasses.replace(mesh, use_tool_hook=True),
+                        tool_n=TOOL_BUDGET_EFFICIENCY_SCHEDULER,
+                        eval_n=EVALUATOR_BALANCED_EFFICIENCY,
+                    )
+            if "HIGH_SURPRISE" in reasons:
+                ok_st, _ = validate_code_artifact(
+                    TOOL_SURPRISE_COUNTEREXAMPLE_HUNTER, "tool", run_smoke_test=self.code_mutation_smoke_test
+                )
+                ok_se, _ = validate_code_artifact(
+                    EVALUATOR_SURPRISE_RESILIENT, "evaluator", run_smoke_test=self.code_mutation_smoke_test
+                )
+                if ok_st and ok_se:
+                    _add(
+                        "comutation_forgetting_tool",
+                        efe_n=dataclasses.replace(
+                            efe,
+                            forgetting_factor=_clamp(min(efe.forgetting_factor, 0.65), 0.25, 0.90),
+                            beta_law=_clamp(max(efe.beta_law, 5.0), 1.0, 50.0),
+                        ),
+                        mem_n=dataclasses.replace(mem, prior_blend=_clamp(mem.prior_blend * 0.5, 0.05, 0.5)),
+                        tr_n=dataclasses.replace(
+                            tr,
+                            surprise_veto_threshold=_clamp(min(tr.surprise_veto_threshold, 4.5), 2.5, 6.0),
+                        ),
+                        mesh_n=dataclasses.replace(mesh, use_tool_hook=True),
+                        tool_n=TOOL_SURPRISE_COUNTEREXAMPLE_HUNTER,
+                        eval_n=EVALUATOR_SURPRISE_RESILIENT,
+                    )
+
+        # Pareto archive crossover: combine highest-accuracy params with lowest-budget validated tool
+        if archive is not None and use_code and "SANDBOX_ERRORS" not in reasons:
+            best_acc = archive.best_accuracy()
+            best_tool = archive.lowest_budget_with_tool()
+            if (
+                best_acc is not None
+                and best_tool is not None
+                and best_acc.label != best_tool.label
+                and best_acc.files
+                and "harness/tools/strategy.py" in best_tool.files
+            ):
+                cross_files = dict(best_acc.files)
+                tool_src = best_tool.files["harness/tools/strategy.py"]
+                ok_ct, _ = validate_code_artifact(
+                    tool_src, "tool", run_smoke_test=self.code_mutation_smoke_test
+                )
+                if ok_ct:
+                    cross_files["harness/tools/strategy.py"] = tool_src
+                    if "harness/mesh/config.json" in cross_files:
+                        try:
+                            m_obj = json.loads(cross_files["harness/mesh/config.json"])
+                            m_obj["use_tool_hook"] = True
+                            cross_files["harness/mesh/config.json"] = (
+                                json.dumps(m_obj, indent=2, sort_keys=True) + "\n"
+                            )
+                        except json.JSONDecodeError:
+                            pass
+                    if _validate_candidate_files(cross_files) is not None:
+                        candidates.append(("archive_crossover", cross_files))
+
         llm_cand = self._propose_llm_candidate(current, diagnosis)
         if llm_cand is not None:
             candidates.append(llm_cand)
@@ -755,6 +959,7 @@ class AshbyProposer:
         audit_budget: float = 500.0,
         use_transfer: bool = True,
         include_proxy_score: bool = True,
+        archive: ParetoArchive | None = None,
         rng_seed: int = 0,
     ) -> tuple[ProposalOutcome, list[CandidateEvaluation]]:
         """Screen candidate mutations on dev seeds, audit winner read-only, and publish bundle."""
@@ -779,7 +984,7 @@ class AshbyProposer:
         )
         evaluations: list[CandidateEvaluation] = [incumbent_eval]
 
-        candidates = self.generate_candidates(current_harness, diagnosis)
+        candidates = self.generate_candidates(current_harness, diagnosis, archive=archive)
         if not candidates:
             raise RuntimeError("AshbyProposer generated zero valid candidate harnesses")
 
@@ -800,6 +1005,19 @@ class AshbyProposer:
                 rng_seed=rng_seed,
             )
             evaluations.append(ev)
+            if archive is not None and ev.sandbox_errors == 0:
+                archive.add(
+                    ParetoEntry(
+                        label=label,
+                        dev_accuracy=ev.dev_accuracy,
+                        mean_budget_spent=ev.mean_budget_spent,
+                        bound_violations=ev.bound_violations,
+                        sandbox_errors=ev.sandbox_errors,
+                        proxy_score=ev.proxy_score,
+                        generation=next_gen,
+                        files=dict(files),
+                    )
+                )
             score_key = (
                 ev.dev_accuracy,
                 -ev.sandbox_errors,

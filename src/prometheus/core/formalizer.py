@@ -40,7 +40,7 @@ from ..lab.lean_layer import (
     prover_lean_project_dir,
     verify_lean_source,
 )
-from .blanket import Observation
+from .blanket import ExperimentAction, Observation
 
 # ---------------------------------------------------------------------------
 # Blanket-respecting model reconstruction from observations
@@ -1020,3 +1020,117 @@ def _witness_cells_confirmed(
         a, b = int(witness["a"]), int(witness["b"])
         return _f_ok(a) and _f_ok(b)
     return False
+
+
+def _witness_required_cells(
+    model: ReconstructedModel,
+    witness: dict[str, Any],
+) -> tuple[list[tuple[int, int]], list[int]]:
+    """Return ``(op_cells, f_cells)`` referenced by *witness*."""
+    op_cells: list[tuple[int, int]] = []
+    f_cells: list[int] = []
+    kind = witness.get("kind")
+    if kind == "not_commutative":
+        a, b = int(witness["a"]), int(witness["b"])
+        op_cells.extend([(a, b), (b, a)])
+    elif kind == "not_associative":
+        a, b, c = int(witness["a"]), int(witness["b"]), int(witness["c"])
+        ab = model.op_table[a][b]
+        bc = model.op_table[b][c]
+        op_cells.extend([(a, b), (b, c)])
+        if ab is not None:
+            op_cells.append((ab, c))
+        if bc is not None:
+            op_cells.append((a, bc))
+    elif kind == "not_idempotent":
+        a = int(witness["a"])
+        op_cells.append((a, a))
+    elif kind in ("not_has_identity", "not_has_inverses_no_identity"):
+        per_cand = witness.get("per_candidate") or {}
+        for e_k, info in per_cand.items():
+            e = int(e_k)
+            a = int(info["a"])
+            if info["side"] == "left":
+                op_cells.append((e, a))
+            elif info["side"] == "right":
+                op_cells.append((a, e))
+    elif kind == "not_has_inverses":
+        u = int(witness["uninvertible"])
+        for b in range(model.n):
+            op_cells.append((u, b))
+            op_cells.append((b, u))
+    elif kind == "not_f_involution":
+        a, fa = int(witness["a"]), int(witness["fa"])
+        f_cells.extend([a, fa])
+    elif kind == "not_f_homomorphism":
+        a, b = int(witness["a"]), int(witness["b"])
+        ab = model.op_table[a][b]
+        fa = model.f_table[a]
+        fb = model.f_table[b]
+        op_cells.append((a, b))
+        f_cells.extend([a, b])
+        if ab is not None:
+            f_cells.append(ab)
+        if fa is not None and fb is not None:
+            op_cells.append((fa, fb))
+    elif kind == "not_f_bijective_collision":
+        a, b = int(witness["a"]), int(witness["b"])
+        f_cells.extend([a, b])
+    return op_cells, f_cells
+
+
+def suggest_witness_confirmation_probes(
+    symbols: Sequence[str],
+    observations: Sequence[Observation],
+    claims: dict[str, bool],
+    *,
+    min_count: int = 2,
+    min_agreement: float = 0.75,
+    combine_cost: float = 1.0,
+    transform_cost: float = 0.5,
+    max_probes: int = 4,
+) -> list[ExperimentAction]:
+    """Suggest targeted confirmatory probes for unconfirmed counterexample witnesses.
+
+    Strictly Markov-blanket clean: inspects only ``(symbols, observations, claims)``.
+    For any positive claim contradicted by a counterexample witness whose cells
+    have fewer than *min_count* observations or agreement below *min_agreement*,
+    returns concrete :class:`ExperimentAction` probes to either confirm the
+    counterexample or resolve a noisy outlier.
+    """
+    if max_probes <= 0 or not observations or not symbols:
+        return []
+    model = reconstruct_model(symbols, observations)
+    if not model.op_counts or not model.f_counts:
+        return []
+    witnesses = extract_counterexample_witnesses(model)
+    probes: list[ExperimentAction] = []
+    seen: set[tuple[str, tuple[str, ...]]] = set()
+
+    for law in LAW_NAMES:
+        if not bool(claims.get(law, False)) or law not in witnesses:
+            continue
+        w = witnesses[law]
+        if _witness_cells_confirmed(model, w, min_count=min_count, min_agreement=min_agreement):
+            continue
+        op_cells, f_cells = _witness_required_cells(model, w)
+        # Prefer cheapest under-confirmed unary cells first, then binary cells
+        for a in f_cells:
+            if model.f_counts[a] < min_count or model.f_cell_agreement[a] < min_agreement:
+                key = ("transform", (model.symbols[a],))
+                if key not in seen:
+                    seen.add(key)
+                    probes.append(ExperimentAction("transform", (model.symbols[a],), transform_cost))
+                    if len(probes) >= max_probes:
+                        return probes
+        for a, b in op_cells:
+            if model.op_counts[a][b] < min_count or model.op_cell_agreement[a][b] < min_agreement:
+                key = ("combine", (model.symbols[a], model.symbols[b]))
+                if key not in seen:
+                    seen.add(key)
+                    probes.append(
+                        ExperimentAction("combine", (model.symbols[a], model.symbols[b]), combine_cost)
+                    )
+                    if len(probes) >= max_probes:
+                        return probes
+    return probes

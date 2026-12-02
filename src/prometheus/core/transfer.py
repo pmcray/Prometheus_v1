@@ -453,8 +453,12 @@ class StructuralAnalogyTransfer:
 
         excess_obs = max(0, len(observations) - self.params.min_observations)
         anneal = max(0.0, 1.0 - excess_obs / max(float(horizon - self.params.min_observations + 1), 1.0))
+        # Evidence-gated ramp-up: require concrete structural invariants before
+        # applying full analogy prior weight (prevents early mis-matches on tight budgets).
+        inv_evidence = desc.diag_count + desc.comm_pairs + desc.row_count + desc.f_count
+        evidence_weight = min(1.0, max(0.25, inv_evidence / 6.0))
         alpha = min(
-            max(self.params.max_prior_blend * confidence * anneal, 0.0),
+            max(self.params.max_prior_blend * confidence * anneal * evidence_weight, 0.0),
             self.params.max_prior_blend,
         )
         blended = tuple(

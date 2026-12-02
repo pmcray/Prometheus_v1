@@ -39,6 +39,7 @@ from .blanket import (
     RestrictedWorld,
     WorldView,
 )
+from .formalizer import Formalizer, suggest_witness_confirmation_probes
 from .harness_loader import LoadedHarness, run_harness_tool
 from .inference import ExactBayesianBackend
 from .interfaces import AnalogyTransferAdapter, InferenceBackend, UltrastabilityMonitor
@@ -68,6 +69,10 @@ class CognitiveEpisodeResult:
     transfer_confidence: float = 0.0
     ashby_triggered: bool = False
     ashby_violations: list[str] = field(default_factory=list)
+    active_verify_probes_used: int = 0
+    formal_flipped_laws: list[str] = field(default_factory=list)
+    formal_verified: bool | None = None
+    formal_certificate: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -90,6 +95,18 @@ def _pick_from_tool_return(
     return None
 
 
+def _tool_requested_stop(raw: Any) -> str | None:
+    """Return a stop reason string if a sandboxed tool requested early stopping."""
+    if not isinstance(raw, dict):
+        return None
+    if raw.get("stop") is True:
+        reason = raw.get("reason")
+        if isinstance(reason, str) and reason.strip():
+            return reason.strip()[:64]
+        return "tool_early_stop"
+    return None
+
+
 class CognitiveAgent:
     """Phase 1 cognitive agent running offline on CPU or LLM-assisted on Colab."""
 
@@ -102,6 +119,9 @@ class CognitiveAgent:
         client: ModelClient | None = None,
         transfer: AnalogyTransferAdapter | None = None,
         monitor: UltrastabilityMonitor | None = None,
+        formalizer: Formalizer | None = None,
+        active_verify_max_probes: int = 4,
+        active_verify_lean: bool = True,
         event_log: EventLog | None = None,
         rng_seed: int = 0,
     ) -> None:
@@ -111,6 +131,9 @@ class CognitiveAgent:
         self.client = client
         self.transfer = transfer
         self.monitor = monitor
+        self.formalizer = formalizer
+        self.active_verify_max_probes = max(0, int(active_verify_max_probes))
+        self.active_verify_lean = bool(active_verify_lean)
         self.event_log = event_log
         self._rng = random.Random(rng_seed)
         self.last_symbols: list[str] = []
@@ -124,20 +147,28 @@ class CognitiveAgent:
         *,
         observations_used: int = 0,
         recent_max_surprise: float = 0.0,
-    ) -> tuple[ExperimentAction | None, bool]:
-        """Run optional sandboxed ``harness/tools/strategy.py``; return ``(action, had_error)``."""
+        entropy_bits: float = 0.0,
+    ) -> tuple[ExperimentAction | None, bool, str | None]:
+        """Run optional sandboxed ``harness/tools/strategy.py``; return ``(action, had_error, stop_reason)``."""
         if not self.harness.tool_source or not self.harness.mesh.use_tool_hook:
-            return (None, False)
-        top = scores[:8]
+            return (None, False, None)
+        top = scores[:12]
         legal = {_action_key(s.action): s.action for s in scores}
         budget_frac = (view.spent / view.budget) if view.budget > 0 else 0.0
+        confs = [max(float(p), 1.0 - float(p)) for p in law_probs.values()]
+        min_conf = min(confs) if confs else 0.5
+        mean_conf = (sum(confs) / len(confs)) if confs else 0.5
         tool_inputs = {
             "symbols": view.symbols,
+            "budget": view.budget,
             "remaining_budget": view.remaining,
             "budget_fraction": round(budget_frac, 4),
             "noise": view.noise,
             "observations_used": int(observations_used),
             "recent_max_surprise": round(float(recent_max_surprise), 4),
+            "entropy_bits": round(float(entropy_bits), 4),
+            "min_law_confidence": round(float(min_conf), 4),
+            "mean_law_confidence": round(float(mean_conf), 4),
             "law_probs": dict(law_probs),
             "top_candidates": [
                 {
@@ -146,15 +177,30 @@ class CognitiveAgent:
                     "cost": s.expected_cost,
                     "efe": round(s.efe, 6),
                     "law_eig_bits": round(s.law_eig_bits, 6),
+                    "efe_per_cost": round(s.law_eig_bits / max(s.expected_cost, 1e-6), 6),
                 }
                 for s in top
             ],
         }
         res = run_harness_tool(self.harness.tool_source, tool_inputs)
         if res.error:
-            return (None, True)
+            return (None, True, None)
+        req_stop = _tool_requested_stop(res.return_value)
+        if req_stop is not None:
+            # Protected safety guard: a mutable tool can only trigger early-stop
+            # once minimum observations exist and marginal gain is low or budget
+            # is nearing EssentialBounds.max_budget_fraction (0.85).
+            n_syms = max(2, len(view.symbols))
+            best_eig = scores[0].law_eig_bits if scores else 0.0
+            if (
+                observations_used >= max(4, n_syms)
+                and best_eig < 0.28
+                and (min_conf >= 0.72 or mean_conf >= 0.88 or budget_frac >= 0.74)
+            ):
+                return (None, False, req_stop)
+            return (None, False, None)
         picked = _pick_from_tool_return(res.return_value, legal)
-        return (picked, False)
+        return (picked, False, None)
 
     def _consult_llm_advisor(
         self,
@@ -266,30 +312,69 @@ class CognitiveAgent:
                 )
                 if hint is not None:
                     if hint.prior_joint is not None:
-                        self.backend.set_prior(hint.prior_joint)
+                        if hint.source_assembly_id is not None and hint.confidence > 0.0 and recall_res.activations:
+                            # Refine Good's MDL memory prior with Hofstadter's structural analogy
+                            # rather than discarding the global memory base-rate prior.
+                            base_p = recall_res.prior_joint
+                            w_x = min(0.50, 0.25 + 0.35 * float(hint.confidence))
+                            merged_p = tuple(
+                                (1.0 - w_x) * bp + w_x * hp
+                                for bp, hp in zip(base_p, hint.prior_joint)
+                            )
+                            ms = sum(merged_p)
+                            self.backend.set_prior(tuple(p / ms for p in merged_p) if ms > 0 else hint.prior_joint)
+                        elif hint.source_assembly_id is None and recall_res.activations:
+                            # On surprise veto, reset to uniform (anti-dogmatism); on normal
+                            # post-horizon release, restore MDL memory recall prior.
+                            recent_surp_h = max((o.surprise for o in observations[-4:]), default=0.0)
+                            if recent_surp_h > 4.0:
+                                self.backend.set_prior(hint.prior_joint)
+                            else:
+                                self.backend.set_prior(recall_res.prior_joint)
+                        else:
+                            self.backend.set_prior(hint.prior_joint)
                     if hint.source_assembly_id is not None and hint.confidence > 0.0:
                         transfer_hints += 1
                         if hint.confidence >= transfer_confidence:
                             transfer_source = hint.source_assembly_id
                             transfer_confidence = float(hint.confidence)
-                    legal = {_action_key(s.action): s.action for s in scores}
+                    # Friston-gated analogy probe adoption: only override EFE when
+                    # the suggested probe is genuinely competitive in EIG per unit
+                    # cost (prevents starving ultra-tight budgets like budget=15).
+                    score_by_key = {_action_key(s.action): s for s in scores}
+                    best_sc = scores[0]
+                    best_epc = best_sc.law_eig_bits / max(best_sc.expected_cost, 1e-6)
+                    min_epc_ratio = 0.85 if view.remaining <= 20.0 else (0.70 if view.remaining <= 35.0 else 0.50)
+                    min_eig_ratio = 0.70 if view.remaining <= 20.0 else 0.45
                     for cand in hint.suggested_actions:
-                        if _action_key(cand) in legal:
-                            chosen = legal[_action_key(cand)]
+                        cand_sc = score_by_key.get(_action_key(cand))
+                        if cand_sc is None:
+                            continue
+                        cand_epc = cand_sc.law_eig_bits / max(cand_sc.expected_cost, 1e-6)
+                        if (
+                            cand_epc >= min_epc_ratio * best_epc
+                            and cand_sc.law_eig_bits >= min_eig_ratio * best_sc.law_eig_bits
+                        ):
+                            chosen = cand_sc.action
                             break
 
             # Optional sandboxed harness/tools/strategy.py hook
             if chosen is None and self.harness.tool_source and mesh.use_tool_hook:
                 recent_surp = max((o.surprise for o in observations[-4:]), default=0.0)
-                tool_pick, had_err = self._consult_tool(
+                tool_pick, had_err, tool_stop = self._consult_tool(
                     view,
                     cur_belief.law_probs,
                     scores,
                     observations_used=len(observations),
                     recent_max_surprise=recent_surp,
+                    entropy_bits=cur_belief.entropy_bits,
                 )
                 if had_err:
                     sandbox_errors += 1
+                elif tool_stop is not None:
+                    stopped_early = True
+                    stop_reason = tool_stop
+                    break
                 elif tool_pick is not None:
                     chosen = tool_pick
 
@@ -360,6 +445,62 @@ class CognitiveAgent:
                     claims["has_inverses"] = False
                 else:
                     claims["idempotent"] = False
+
+        # Optional Workstream 3: Closed-loop Proof-Guided Active Verification
+        active_verify_probes_used = 0
+        formal_flipped_laws: list[str] = []
+        formal_verified: bool | None = None
+        formal_certificate: dict[str, Any] | None = None
+        if self.formalizer is not None:
+            for _v_step in range(self.active_verify_max_probes):
+                v_probes = suggest_witness_confirmation_probes(
+                    symbols,
+                    observations,
+                    claims,
+                    combine_cost=view.combine_cost,
+                    transform_cost=view.transform_cost,
+                    max_probes=1,
+                )
+                if not v_probes:
+                    break
+                probe = v_probes[0]
+                if view.remaining + 1e-9 < probe.cost:
+                    break
+                try:
+                    v_res = probe.execute(view)
+                except BudgetExhausted:
+                    break
+                v_surp = self.backend.observe(probe, v_res)
+                observations.append(
+                    Observation(
+                        step=len(observations),
+                        action=probe,
+                        result=v_res,
+                        surprise=v_surp,
+                    )
+                )
+                active_verify_probes_used += 1
+                final_belief = self.backend.belief()
+                claims = dict(final_belief.map_claims)
+
+            final_features = self.backend.feature_summary()
+            self.last_observations = list(observations)
+            refined_claims, flipped, cert = self.formalizer.formalize_and_refine(
+                symbols=symbols,
+                observations=observations,
+                claims=claims,
+                seed=seed,
+                verify=self.active_verify_lean,
+            )
+            claims = dict(refined_claims)
+            # Preserve algebraic tautologies after any formal refinement flip
+            if claims.get("has_inverses") and not claims.get("has_identity"):
+                claims["has_inverses"] = False
+            if claims.get("f_involution") and not claims.get("f_bijective"):
+                claims["f_involution"] = False
+            formal_flipped_laws = list(flipped)
+            formal_verified = cert.verified
+            formal_certificate = cert.to_dict(include_source=False)
 
         mdl_gain = recall_final.compression_gain_bits
         if learn:
@@ -438,6 +579,10 @@ class CognitiveAgent:
             transfer_confidence=round(transfer_confidence, 4),
             ashby_triggered=ashby_triggered,
             ashby_violations=ashby_violations,
+            active_verify_probes_used=active_verify_probes_used,
+            formal_flipped_laws=formal_flipped_laws,
+            formal_verified=formal_verified,
+            formal_certificate=formal_certificate,
         )
 
     def continue_episode(
@@ -524,23 +669,39 @@ class CognitiveAgent:
                         if hint.confidence >= transfer_confidence:
                             transfer_source = hint.source_assembly_id
                             transfer_confidence = float(hint.confidence)
-                    legal = {_action_key(s.action): s.action for s in scores}
+                    score_by_key = {_action_key(s.action): s for s in scores}
+                    best_sc = scores[0]
+                    best_epc = best_sc.law_eig_bits / max(best_sc.expected_cost, 1e-6)
+                    min_epc_ratio = 0.85 if view.remaining <= 20.0 else (0.70 if view.remaining <= 35.0 else 0.50)
+                    min_eig_ratio = 0.70 if view.remaining <= 20.0 else 0.45
                     for cand in hint.suggested_actions:
-                        if _action_key(cand) in legal:
-                            chosen = legal[_action_key(cand)]
+                        cand_sc = score_by_key.get(_action_key(cand))
+                        if cand_sc is None:
+                            continue
+                        cand_epc = cand_sc.law_eig_bits / max(cand_sc.expected_cost, 1e-6)
+                        if (
+                            cand_epc >= min_epc_ratio * best_epc
+                            and cand_sc.law_eig_bits >= min_eig_ratio * best_sc.law_eig_bits
+                        ):
+                            chosen = cand_sc.action
                             break
 
             if chosen is None and self.harness.tool_source and mesh.use_tool_hook:
                 recent_surp = max(surprises[-4:], default=0.0)
-                tool_pick, had_err = self._consult_tool(
+                tool_pick, had_err, tool_stop = self._consult_tool(
                     view,
                     cur_belief.law_probs,
                     scores,
                     observations_used=len(observations),
                     recent_max_surprise=recent_surp,
+                    entropy_bits=cur_belief.entropy_bits,
                 )
                 if had_err:
                     sandbox_errors += 1
+                elif tool_stop is not None and step >= min_post_steps:
+                    stopped_early = True
+                    stop_reason = tool_stop
+                    break
                 elif tool_pick is not None:
                     chosen = tool_pick
 
@@ -566,6 +727,62 @@ class CognitiveAgent:
         self.last_observations = list(observations)
         recall_final = self.memory.recall(final_belief, final_features, n)
         claims = dict(final_belief.map_claims)
+
+        # Optional Workstream 3: Closed-loop Proof-Guided Active Verification
+        active_verify_probes_used = 0
+        formal_flipped_laws: list[str] = []
+        formal_verified: bool | None = None
+        formal_certificate: dict[str, Any] | None = None
+        if self.formalizer is not None:
+            for _v_step in range(self.active_verify_max_probes):
+                v_probes = suggest_witness_confirmation_probes(
+                    symbols,
+                    observations,
+                    claims,
+                    combine_cost=view.combine_cost,
+                    transform_cost=view.transform_cost,
+                    max_probes=1,
+                )
+                if not v_probes:
+                    break
+                probe = v_probes[0]
+                if view.remaining + 1e-9 < probe.cost:
+                    break
+                try:
+                    v_res = probe.execute(view)
+                except BudgetExhausted:
+                    break
+                v_surp = self.backend.observe(probe, v_res)
+                observations.append(
+                    Observation(
+                        step=len(observations),
+                        action=probe,
+                        result=v_res,
+                        surprise=v_surp,
+                    )
+                )
+                active_verify_probes_used += 1
+                final_belief = self.backend.belief()
+                claims = dict(final_belief.map_claims)
+
+            final_features = self.backend.feature_summary()
+            self.last_observations = list(observations)
+            refined_claims, flipped, cert = self.formalizer.formalize_and_refine(
+                symbols=symbols,
+                observations=observations,
+                claims=claims,
+                seed=seed,
+                verify=self.active_verify_lean,
+            )
+            claims = dict(refined_claims)
+            # Preserve algebraic tautologies after any formal refinement flip
+            if claims.get("has_inverses") and not claims.get("has_identity"):
+                claims["has_inverses"] = False
+            if claims.get("f_involution") and not claims.get("f_bijective"):
+                claims["f_involution"] = False
+            formal_flipped_laws = list(flipped)
+            formal_verified = cert.verified
+            formal_certificate = cert.to_dict(include_source=False)
 
         mdl_gain = recall_final.compression_gain_bits
         if learn:
@@ -614,6 +831,10 @@ class CognitiveAgent:
             transfer_confidence=round(transfer_confidence, 4),
             ashby_triggered=ashby_triggered,
             ashby_violations=ashby_violations,
+            active_verify_probes_used=active_verify_probes_used,
+            formal_flipped_laws=formal_flipped_laws,
+            formal_verified=formal_verified,
+            formal_certificate=formal_certificate,
         )
 
     def evaluate_audit_seeds(
