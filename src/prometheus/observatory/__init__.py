@@ -7,9 +7,12 @@ home and synced Google Drive exchange folder). No network exposure by default
 
 from .charts import collect_proposal_diffs, render_generation_chart, render_svg_line_chart
 from .collector import collect_snapshot
+from .report import build_run_report_html, build_run_report_markdown
 from .server import render_dashboard_html, serve
 
 __all__ = [
+    "build_run_report_html",
+    "build_run_report_markdown",
     "collect_proposal_diffs",
     "collect_snapshot",
     "render_dashboard_html",

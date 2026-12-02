@@ -188,6 +188,36 @@ def _collect_prover_bakeoffs(dirs: list[Path]) -> list[dict[str, Any]]:
                 if isinstance(r.get("theorems_total"), int) and r["theorems_total"] > 0
             ]
             total_repairs = sum(int(r.get("repairs_used", 0) or 0) for r in rows)
+            thm_totals: dict[str, list[bool]] = {}
+            turn_hist: dict[str, int] = {}
+            err_counts: dict[str, int] = {}
+            for r in rows:
+                if not r.get("proved"):
+                    ek = str(r.get("error_kind") or "unknown")
+                    err_counts[ek] = err_counts.get(ek, 0) + 1
+                pts = r.get("per_theorem_status")
+                if isinstance(pts, dict):
+                    for tname, ok in pts.items():
+                        base_law = str(tname)[4:] if str(tname).startswith("not_") else str(tname)
+                        thm_totals.setdefault(base_law, []).append(bool(ok))
+                pwt = r.get("per_theorem_winning_turn")
+                if isinstance(pwt, dict):
+                    for _tname, turn_idx in pwt.items():
+                        tk = f"turn_{int(turn_idx)}"
+                        turn_hist[tk] = turn_hist.get(tk, 0) + 1
+            summary_blk = data.get("summary") if isinstance(data.get("summary"), dict) else {}
+            per_theorem_pass_rate = (
+                {law: round(sum(v) / len(v), 4) for law, v in sorted(thm_totals.items())}
+                if thm_totals
+                else dict(summary_blk.get("per_theorem_pass_rate") or {})
+            )
+            if not turn_hist and isinstance(summary_blk.get("repair_turn_histogram"), dict):
+                turn_hist = {str(k): int(v) for k, v in summary_blk["repair_turn_histogram"].items()}
+            total_solved_turns = sum(turn_hist.values())
+            recovered_turns = sum(v for k, v in turn_hist.items() if k != "turn_0")
+            repair_recovery_rate = (
+                round(recovered_turns / total_solved_turns, 4) if total_solved_turns > 0 else None
+            )
             seen[model] = {
                 "model_name": model,
                 "file": str(p),
@@ -202,6 +232,10 @@ def _collect_prover_bakeoffs(dirs: list[Path]) -> list[dict[str, Any]]:
                 "pass_rate": (n_proved / n) if n else None,
                 "mean_theorem_pass_rate": (sum(thm_rates) / len(thm_rates)) if thm_rates else None,
                 "total_repairs_used": total_repairs,
+                "per_theorem_pass_rate": per_theorem_pass_rate,
+                "repair_turn_histogram": dict(sorted(turn_hist.items())),
+                "repair_recovery_rate": repair_recovery_rate,
+                "error_breakdown": dict(sorted(err_counts.items())),
                 "mean_latency_s": (sum(lats) / len(lats)) if lats else None,
             }
     out = list(seen.values())
@@ -542,6 +576,7 @@ def collect_snapshot(
             "vetoes": int(mg_raw.get("vetoes", 0)),
             "timeouts": int(mg_raw.get("timeouts", 0)),
             "rounds": len(mg_raw.get("records") or []),
+            "pareto_frontier": list(mg_raw.get("pareto_frontier") or []),
         }
 
     # Phase 4 optional closed-loop formalizer telemetry (formal_proof events)

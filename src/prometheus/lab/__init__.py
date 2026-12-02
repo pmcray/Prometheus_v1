@@ -18,6 +18,11 @@ from .lean_layer import (
     world_lean_source,
     world_lean_theorem_sources,
 )
+from .stress_worlds import (
+    TIER2_FAMILIES,
+    Tier2StressWorld,
+    run_double_law_shift_episode,
+)
 from .world import HiddenLawWorld
 
 __all__ = [
@@ -25,6 +30,8 @@ __all__ = [
     "HiddenLawWorld",
     "LAWS",
     "PROVER_LEAN_TOOLCHAIN",
+    "TIER2_FAMILIES",
+    "Tier2StressWorld",
     "assemble_world_proof_file",
     "batch_lean_source",
     "clear_lake_env_cache",
@@ -33,6 +40,7 @@ __all__ = [
     "lake_lean_path",
     "mathlib_available",
     "prover_lean_project_dir",
+    "run_double_law_shift_episode",
     "setup_prover_project",
     "verify_world",
     "verify_world_batch",

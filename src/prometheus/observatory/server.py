@@ -131,11 +131,12 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
     if not bakeoff_rows:
         bakeoff_rows.append('<tr><td colspan="5" class="muted">No bake-off checkpoints found.</td></tr>')
 
-    # Lean 4 prover bake-off leaderboard
+    # Lean 4 prover bake-off leaderboard + per-theorem & repair diagnostics
     prover_rows = []
+    prover_detail_blocks = []
     for p_entry in (snap.get("prover_bakeoff") or []):
         plat = f"{p_entry['mean_latency_s']:.2f}s" if p_entry.get("mean_latency_s") is not None else "—"
-        ml_tag = " +Mathlib" if p_entry.get("use_mathlib") else ""
+        ml_tag = " +Mathlib" if p_entry.get("use_mathlib") else " (stdlib)"
         mode_tag = f" [{p_entry.get('prove_mode')}]" if p_entry.get("prove_mode") and p_entry.get("prove_mode") != "whole_file" else ""
         thm_pct = (
             f" · thm {_fmt_pct(p_entry.get('mean_theorem_pass_rate'))}"
@@ -152,8 +153,38 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
             f"<td>{_esc(plat)}</td>"
             "</tr>"
         )
+        ptpr = p_entry.get("per_theorem_pass_rate") or {}
+        rhist = p_entry.get("repair_turn_histogram") or {}
+        if ptpr or rhist:
+            thm_trs = "".join(
+                f"<tr><td>{_esc(law)}</td><td>{_fmt_pct(rate)}</td><td>{_bar(rate)}</td></tr>"
+                for law, rate in sorted(ptpr.items())
+            )
+            turn_summary = (
+                ", ".join(f"{k}: {v}" for k, v in sorted(rhist.items()))
+                if rhist
+                else "no turn histogram recorded"
+            )
+            rec_pct = (
+                f" · repair lift {_fmt_pct(p_entry.get('repair_recovery_rate'))}"
+                if p_entry.get("repair_recovery_rate") is not None
+                else ""
+            )
+            prover_detail_blocks.append(
+                "<details class=\"diff-item\">"
+                f"<summary><strong>{_esc(p_entry['model_name'])}</strong> per-theorem breakdown "
+                f"<span class=\"muted\">({ _esc(turn_summary) }{_esc(rec_pct)})</span></summary>"
+                + (
+                    "<table><thead><tr><th>Law Theorem</th><th>Pass Rate</th><th>Bar</th></tr></thead>"
+                    f"<tbody>{thm_trs}</tbody></table>"
+                    if thm_trs
+                    else ""
+                )
+                + "</details>"
+            )
     if not prover_rows:
         prover_rows.append('<tr><td colspan="5" class="muted">No Lean 4 prover checkpoints found.</td></tr>')
+    prover_details_html = "".join(prover_detail_blocks)
 
     ls_gain = law_shift.get("recovery_gain")
     ls_gain_str = f"{ls_gain * 100:+.1f}%" if isinstance(ls_gain, (int, float)) else "—"
@@ -372,6 +403,7 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
       <div class="kv"><span class="muted">Surprise detection rate</span><span>{_fmt_pct(law_shift.get('surprise_detection_rate'))}</span></div>
       <div class="kv"><span class="muted">Multi-gen progress</span><span>{_esc(multigen.get('end_generation', '—'))} / {_esc(multigen.get('target_generations', '—'))}</span></div>
       <div class="kv"><span class="muted">Multi-gen approvals / vetoes</span><span>{_esc(multigen.get('approvals', '—'))} / {_esc(multigen.get('vetoes', '—'))}</span></div>
+      <div class="kv"><span class="muted">Pareto frontier</span><span>{_esc(len(multigen.get('pareto_frontier') or [])) if multigen else '—'}</span></div>
       <div class="kv"><span class="muted">Pinned models</span><span><code>{_esc(mg_pins_str)}</code></span></div>
     </div>
 
@@ -412,11 +444,12 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
     </div>
 
     <div class="card">
-      <h2>Lean 4 Prover Bake-off Leaderboard</h2>
+      <h2>Lean 4 Prover Bake-off Leaderboard &amp; Per-Theorem Diagnostics</h2>
       <table>
         <thead><tr><th>Prover</th><th>Toolchain</th><th>Proved</th><th>Pass Rate</th><th>Mean Latency</th></tr></thead>
         <tbody>{''.join(prover_rows)}</tbody>
       </table>
+      {prover_details_html}
     </div>
 
     <div class="card">
