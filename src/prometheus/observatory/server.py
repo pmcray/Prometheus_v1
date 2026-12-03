@@ -35,7 +35,20 @@ def _bar(val: float | None) -> str:
     return f'<div class="bar"><div class="bar-fill" style="width:{pct:.1f}%"></div></div>'
 
 
-def render_dashboard_html(snap: dict[str, Any]) -> str:
+def _parse_refresh_param(raw: str | None, default: int = 30) -> int:
+    """Parse ``?refresh=<sec>`` safely: ``0`` disables refresh, else clamp ``5..300``."""
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        val = int(str(raw).strip())
+    except ValueError:
+        return default
+    if val <= 0:
+        return 0
+    return max(5, min(300, val))
+
+
+def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -> str:
     """Render a self-contained HTML dashboard from a snapshot dict."""
     status = snap.get("overall_status", "UNKNOWN")
     badge_cls = {
@@ -57,6 +70,8 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
     law_shift = snap.get("law_shift") or {}
     multigen = snap.get("multigen") or {}
     formal = snap.get("formal_proofs") or {}
+    audit_int = snap.get("audit_integrity") or {}
+    tier2_stress = snap.get("tier2_stress") or {}
     ep_series = snap.get("episode_series") or {}
     cp_series = snap.get("checkpoint_series") or []
     prop_diffs = snap.get("proposal_diffs") or []
@@ -64,6 +79,32 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
     ashby_status = ashby.get("status", "—")
     ashby_cls = "ok" if ashby_status == "HOMEOSTATIC" else ("warn" if ashby_status == "STRESSED" else "muted")
     ashby_reasons = ", ".join(ashby.get("active_reasons") or []) or "none"
+
+    # Cryptographic Audit Integrity badge & check breakdown
+    ai_checks = audit_int.get("checks") or []
+    ai_errors = audit_int.get("errors") or []
+    ai_passed = sum(1 for c in ai_checks if c.get("ok"))
+    if not audit_int:
+        ai_badge, ai_cls = "UNCHECKED", "muted"
+    elif audit_int.get("ok"):
+        ai_badge, ai_cls = "VERIFIED", "ok"
+    else:
+        ai_badge, ai_cls = "FAILED", "danger"
+    ai_detail_rows = "".join(
+        f"<tr><td><code>{_esc(c.get('name'))}</code></td>"
+        f"<td><span class=\"pill {'ok' if c.get('ok') else 'danger'}\">{'PASS' if c.get('ok') else 'FAIL'}</span></td>"
+        f"<td>{_esc(c.get('detail'))}</td></tr>"
+        for c in ai_checks
+    )
+    ai_details_html = (
+        "<details class=\"diff-item\">"
+        f"<summary>Integrity checks ({ai_passed}/{len(ai_checks)} passed, {len(ai_errors)} errors)</summary>"
+        "<table><thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead>"
+        f"<tbody>{ai_detail_rows}</tbody></table>"
+        "</details>"
+        if ai_checks
+        else ""
+    )
 
     run_id = hb.get("run_id") or pol.get("run_id") or "—"
     gen_str = (
@@ -264,7 +305,10 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
     if not diff_blocks:
         diff_blocks.append('<p class="muted">No proposal bundles found to diff yet.</p>')
 
-    # Multi-run comparison rows
+    # Multi-run comparison rows (with delta vs active run)
+    active_run = next((r for r in multi_runs if r.get("active")), None)
+    active_acc = active_run.get("accuracy") if active_run else None
+    active_app = int(active_run.get("approvals", 0)) if active_run else 0
     multi_run_rows = []
     for r in multi_runs:
         rid = str(r.get("run_id", ""))
@@ -278,12 +322,23 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
             f"{r['multigen_end_gen']} / {r['multigen_target']}"
             if r.get("multigen_end_gen") is not None else "—"
         )
+        r_acc = r.get("accuracy")
+        if is_act:
+            delta_acc = "baseline"
+            delta_app = "0"
+        else:
+            if isinstance(r_acc, (int, float)) and isinstance(active_acc, (int, float)):
+                delta_acc = f"{(r_acc - active_acc) * 100:+.1f}%"
+            else:
+                delta_acc = "—"
+            delta_app = f"{int(r.get('approvals', 0)) - active_app:+d}"
         multi_run_rows.append(
             "<tr>"
             f"<td>{link}</td>"
             f"<td>{_esc(r.get('episodes', 0))}</td>"
-            f"<td>{_fmt_pct(r.get('accuracy'))}</td>"
-            f"<td>{_esc(r.get('approvals', 0))} / {_esc(r.get('vetoes', 0))}</td>"
+            f"<td>{_fmt_pct(r_acc)}</td>"
+            f"<td>{_esc(delta_acc)}</td>"
+            f"<td>{_esc(r.get('approvals', 0))} / {_esc(r.get('vetoes', 0))} ({_esc(delta_app)})</td>"
             f"<td>{_esc(r.get('ashby_status', '—'))}</td>"
             f"<td>{_esc(mg_str)}</td>"
             "</tr>"
@@ -292,12 +347,81 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
     if len(multi_run_rows) >= 2:
         multi_run_section = (
             '<div class="card">'
-            "<h2>Multi-Run Comparison</h2>"
+            "<h2>Multi-Run Comparison (Deltas vs Active)</h2>"
             "<table>"
-            "<thead><tr><th>Run</th><th>Episodes</th><th>Accuracy</th><th>Approvals / Vetoes</th><th>Ashby</th><th>Multi-Gen</th></tr></thead>"
+            "<thead><tr><th>Run</th><th>Episodes</th><th>Accuracy</th><th>&Delta; Acc</th><th>Approvals / Vetoes (&Delta;)</th><th>Ashby</th><th>Multi-Gen</th></tr></thead>"
             f"<tbody>{''.join(multi_run_rows)}</tbody>"
             "</table>"
             "</div>"
+        )
+
+    # Formal Proof Certificate viewer
+    cert_blocks = []
+    for cert in reversed(formal.get("recent_certificates") or []):
+        c_ok = bool(cert.get("verified"))
+        c_cls = "ok" if c_ok else "warn"
+        c_sha = str(cert.get("lean_source_sha256") or "—")[:16]
+        c_proved = ", ".join(cert.get("proved_laws") or []) or f"{cert.get('n_proved', 0)} laws"
+        c_refuted = ", ".join(cert.get("refuted_laws") or []) or f"{cert.get('n_refuted', 0)} laws"
+        c_src = cert.get("lean_source")
+        src_html = f"<pre class=\"diff-pre\">{_esc(c_src)}</pre>" if c_src else "<p class=\"muted\">Lean source omitted in compact log entry.</p>"
+        cert_blocks.append(
+            "<details class=\"diff-item\">"
+            f"<summary><strong>Seed {_esc(cert.get('seed', '—'))}</strong> (n={_esc(cert.get('n', '—'))}, "
+            f"Lean <code>{_esc(cert.get('lean_compat', '4.34'))}</code>) "
+            f"<span class=\"pill {c_cls}\">{'VERIFIED' if c_ok else 'UNVERIFIED'}</span> "
+            f"<span class=\"muted\">sha256={_esc(c_sha)}…</span></summary>"
+            f"<p class=\"muted\">Proved: <code>{_esc(c_proved)}</code> &middot; Refuted: <code>{_esc(c_refuted)}</code></p>"
+            f"{src_html}"
+            "</details>"
+        )
+    formal_certs_section = ""
+    if cert_blocks:
+        formal_certs_section = (
+            '<div class="card">'
+            "<h2>Formal Proof Certificates</h2>"
+            f"{''.join(cert_blocks)}"
+            "</div>"
+        )
+
+    # Optional Tier-2 Stress & Active Verification card
+    tier2_section = ""
+    if tier2_stress:
+        t2_trs = "".join(
+            f"<tr><td><code>{_esc(r.get('system'))}</code></td><td>{_esc(r.get('regime'))}</td>"
+            f"<td>{_fmt_pct(r.get('accuracy'))}</td><td>{_esc(r.get('mean_budget_spent'))}</td>"
+            f"<td>{_esc(r.get('sandbox_errors', 0))}</td></tr>"
+            for r in (tier2_stress.get("tier2_rows") or [])
+        )
+        t2_tbl = (
+            "<table><thead><tr><th>System</th><th>Regime</th><th>Accuracy</th><th>Mean Spent</th><th>Sandbox Errs</th></tr></thead>"
+            f"<tbody>{t2_trs}</tbody></table>"
+            if t2_trs else ""
+        )
+        dls = tier2_stress.get("double_law_shift") or {}
+        dls_p = (
+            f"<p class=\"muted\">Double Law Shift (A&rarr;B&rarr;C): static {_fmt_pct(dls.get('static_mean_post'))} "
+            f"&rarr; adapted <strong>{_fmt_pct(dls.get('adapted_mean_post'))}</strong></p>"
+            if dls else ""
+        )
+        tier2_section = (
+            '<div class="card">'
+            "<h2>Tier-2 Stress &amp; Active Verification Scorecard</h2>"
+            f"{t2_tbl}{dls_p}"
+            "</div>"
+        )
+
+    eff_refresh = 0 if (refresh_s is None or int(refresh_s) <= 0) else int(refresh_s)
+    refresh_meta = f'<meta http-equiv="refresh" content="{eff_refresh}">' if eff_refresh > 0 else ""
+    if eff_refresh > 0:
+        refresh_ctrl = (
+            f'Auto-refresh {eff_refresh}s '
+            f'(<a href="/?refresh=0" style="color:var(--accent)">pause</a>)'
+        )
+    else:
+        refresh_ctrl = (
+            'Auto-refresh paused '
+            '(<a href="/?refresh=30" style="color:var(--accent)">resume 30s</a>)'
         )
 
     hb_sig = (
@@ -311,7 +435,7 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="30">
+{refresh_meta}
 <title>Prometheus v1 Observatory — {_esc(run_id)}</title>
 <style>
   :root {{ --bg:#0e1117; --card:#161b22; --fg:#e6edf3; --muted:#8b949e; --border:#30363d;
@@ -346,8 +470,8 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
 </style>
 </head>
 <body>
-  <h1>Prometheus v1 Observatory <span class="pill {badge_cls}">{_esc(status)}</span></h1>
-  <p class="muted">Run: <strong>{_esc(run_id)}</strong> &middot; Exchange: <code>{_esc(snap.get('exchange'))}</code> &middot; Auto-refresh 30s &middot; <a href="/api/snapshot" style="color:var(--accent)">JSON</a></p>
+  <h1>Prometheus v1 Observatory <span class="pill {badge_cls}">{_esc(status)}</span> <span class="pill {ai_cls}">AUDIT: {_esc(ai_badge)}</span></h1>
+  <p class="muted">Run: <strong>{_esc(run_id)}</strong> &middot; Exchange: <code>{_esc(snap.get('exchange'))}</code> &middot; {refresh_ctrl} &middot; <a href="/api/snapshot" style="color:var(--accent)">JSON</a></p>
 
   <div class="grid">
     <div class="card">
@@ -416,10 +540,21 @@ def render_dashboard_html(snap: dict[str, Any]) -> str:
       <div class="kv"><span class="muted">Contradicted claims</span><span>{_esc(formal.get('total_contradictions', '—'))}</span></div>
       <div class="kv"><span class="muted">Mean coverage (op / f)</span><span>{_fmt_pct(formal.get('mean_op_coverage'))} / {_fmt_pct(formal.get('mean_f_coverage'))}</span></div>
     </div>
+
+    <div class="card">
+      <h2>Cryptographic Audit Integrity</h2>
+      <div class="kv"><span class="muted">Verdict</span><span class="pill {ai_cls}">{_esc(ai_badge)}</span></div>
+      <div class="kv"><span class="muted">Checks passed</span><span>{ai_passed} / {len(ai_checks)}</span></div>
+      <div class="kv"><span class="muted">Public key loaded</span><span>{'yes' if audit_int.get('public_key_loaded') else 'no'}</span></div>
+      <div class="kv"><span class="muted">Integrity errors</span><span>{len(ai_errors)}</span></div>
+      {ai_details_html}
+    </div>
   </div>
 
   <div class="stack">
     {multi_run_section}
+    {formal_certs_section}
+    {tier2_section}
     <div class="card">
       <h2>Offline Telemetry &amp; EssentialBounds Charts</h2>
       <div class="chart-grid">
@@ -540,7 +675,8 @@ def make_handler(
                 self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
                 return
             if path in ("/", "/index.html"):
-                body = render_dashboard_html(snap).encode("utf-8")
+                refresh_s = _parse_refresh_param(qs.get("refresh", [None])[0], default=30)
+                body = render_dashboard_html(snap, refresh_s=refresh_s).encode("utf-8")
                 self._send(HTTPStatus.OK, body, "text/html; charset=utf-8")
                 return
             self._send(HTTPStatus.NOT_FOUND, b"not found\n", "text/plain; charset=utf-8")

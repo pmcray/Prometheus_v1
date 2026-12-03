@@ -8,7 +8,7 @@ self-improvement loop kept under control by a governor the agent cannot modify.
 
 Design document: *Prometheus v1 Demonstrator: Design and Roadmap* (Claude Docs).
 
-## Status: `v0.6.0` on `main` (Phases 0–2 live-verified on Colab `g3b` gen 3; Phases 3–5, Prover Diagnostics, Active Verification, Pareto Ashby & Tier-2 Stress Suite complete — see `COLAB_RUNBOOK.md`)
+## Status: `v0.7.0` on `main` (Phases 0–2 live-verified on Colab `g3b` gen 3; Phases 3–5, Adaptive Noise/Burst Inference, Cross-Size Calibrated Transfer, Noise-Hardened Active Verification, Cryptographic Audit Verifier & Tier-2 Stress Suite complete — see `COLAB_RUNBOOK.md`)
 
 | Component | State | Where |
 | --- | --- | --- |
@@ -21,13 +21,14 @@ Design document: *Prometheus v1 Demonstrator: Design and Roadmap* (Claude Docs).
 | Sandbox for agent-written code (AST + audit hook + rlimits + pipe IPC) | Done, tested | `src/prometheus/runtime/sandbox.py` |
 | Hidden-Law Lab world generator, 8 laws, law shift | Done, tested | `src/prometheus/lab/` |
 | Lean 4 ground-truth statement & `decide` proof layer + Lean 4.9 prover project | Done, **1,000 worlds verified** (`v4.34.1`) + isolated `v4.9.0` project | `src/prometheus/lab/lean_layer.py`, `lean/PrometheusProver49/` |
-| Resumable Colab runtime notebook (Phases 0–4: Cells 4–4i, semantic wheel sort, Mathlib v4.9.0 setup) | Done, syntax & smoke-tested (`32` cells) | `colab/prometheus_runtime.ipynb`, `COLAB_RUNBOOK.md` |
+| Resumable Colab runtime notebook (Phases 0–4: Cells 4–4j, semantic wheel sort, Mathlib v4.9.0 setup, Tier-2 stress + audit check) | Done, syntax & smoke-tested (`34` cells) | `colab/prometheus_runtime.ipynb`, `COLAB_RUNBOOK.md` |
 | Foundation-model & Lean 4.9 + Mathlib prover bake-off (`Goedel-Prover-V2-8B` proof-plan, `per_theorem`, `repair_rounds`) | Done; `qwen3-8b` pinned (`b968826d…`), `goedel-prover-v2-8b` wired | `src/prometheus/harness/prover.py`, `src/prometheus/bakeoff/` |
 | Observatory dashboard (read-only web UI + JSON API + Phase 1/2/3 cards) | Done, live-verified | `src/prometheus/observatory/` |
 | Phase 1 Cognitive core (Markov blanket, Friston EFE, Good MDL memory, hybrid LLM advisor, harness loader) | Done, **live-verified on Colab** (**99.69%** on 200 worlds; **100.0%** on audit `1000–1049`; `g2` approved) | `src/prometheus/core/` |
 | Phase 2 Hofstadter structural analogy transfer & Ashby ultrastability proposer | Done, **live-verified on Colab** (`g3` veto caught, `g3b` approved at gen 3, **2,601** hints) | `src/prometheus/core/transfer.py`, `src/prometheus/core/ashby.py` |
 | Phase 3 Law-shift stress recovery, Lean 4.9 `pass@k` prover bake-off & pinned multi-gen (`run-002`) | Done, tested (**52.1% → 100.0%** law-shift recovery; pinned `run-002` E2E verified) | `src/prometheus/core/law_shift.py`, `src/prometheus/bakeoff/prover_runner.py`, `src/prometheus/core/multigen.py` |
 | Phase 4 Foundations: code-mutating Ashby (`tools/` & `evaluators/`), closed-loop Lean 4 Formalizer, offline Observatory SVG charts/diffs/multi-run, red-team hardening & offline benchmark scorecard | Done, tested (Lean 4.34 & 4.9.0 verified; Goodhart veto E2E verified) | `src/prometheus/core/strategies.py`, `src/prometheus/core/formalizer.py`, `src/prometheus/observatory/charts.py`, `src/prometheus/core/benchmark.py` |
+| `v0.7.0` Hardening & Tier-2 Mastery: online Bayesian noise/burst inference + changepoint separation, cross-size calibrated Hofstadter transfer, noise-hardened Active Verification + diagnostic Lean 4.9 prover repair, end-to-end cryptographic audit verifier (`prometheus-governor verify`), burst/large-carrier sandboxed strategy tools, Tier-2 multi-gen curriculum & Observatory integrity/certificate/delta cards | Done, offline-verified (`benchmarks/v0.7.0_stress_ablations.md`) | `src/prometheus/governor/verify.py`, `src/prometheus/core/inference.py`, `src/prometheus/core/transfer.py`, `src/prometheus/observatory/` |
 
 ### Phase 0 vs Phase 1 Benchmark (`seeds 0–199`, `noise=0.05`, `budget=500.0`)
 
@@ -98,6 +99,7 @@ prometheus-governor init   --home ~/.prometheus-governor --exchange <synced-run-
     --baseline <baseline-bundle>
 prometheus-governor run    --home ~/.prometheus-governor --exchange <synced-run-folder>
 prometheus-governor kill   --home ~/.prometheus-governor --exchange <synced-run-folder> --reason "..."
+prometheus-governor verify --home ~/.prometheus-governor --exchange <synced-run-folder>
 
 # Observatory dashboard (workstation only, read-only, binds 127.0.0.1)
 prometheus-observatory serve    --exchange <synced-run-folder> --governor-home ~/.prometheus-governor
@@ -106,15 +108,16 @@ prometheus-observatory snapshot --exchange <synced-run-folder> --governor-home ~
 # Batch Lean 4 verification of Hidden-Law Lab ground-truth proofs
 prometheus-verify-worlds --seeds 0-999 --workers 8 --out lean/verified_1000_worlds.json
 
-# Reproducible offline multi-phase benchmark scorecard (Gen 0 -> Phase 4)
-prometheus-benchmark --quick --out-md scorecard.md --out-json scorecard.json
+# Reproducible offline multi-phase + Tier-2 benchmark scorecard (Gen 0 -> Phase 5)
+prometheus-benchmark --quick --tier2 --active-verify --workers 4 --out-md scorecard.md --out-json scorecard.json
 
 # Read-only Colab & workstation pre-flight check (version, notebook, pins, Lean 4.34 & 4.9 + lakefile, rclone)
 prometheus-preflight
 
-# Unified Markdown/HTML experiment report from a synced run folder
+# Unified or side-by-side comparative Markdown/HTML experiment report
 prometheus-report --exchange <synced-run-folder> --governor-home ~/.prometheus-governor \
     --out-md report.md --out-html report.html
+prometheus-report --exchange <run-001-folder> --compare <run-002-folder> --out-md compare.md
 ```
 
 For unattended operation use `deploy/prometheus-governor.service` (systemd 250+ for

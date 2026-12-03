@@ -22,6 +22,7 @@ from typing import Any
 from ..common.eventlog import read_log, verify_log
 from ..governor.keys import load_public_key_hex
 from ..governor.tokens import TokenError, verify
+from ..governor.verify import verify_run_integrity
 from ..lab.laws import LAW_NAMES
 from .charts import collect_proposal_diffs
 
@@ -579,28 +580,103 @@ def collect_snapshot(
             "pareto_frontier": list(mg_raw.get("pareto_frontier") or []),
         }
 
-    # Phase 4 optional closed-loop formalizer telemetry (formal_proof events)
+    # Phase 4 optional closed-loop formalizer telemetry (formal_proof events + formalizer_report.json)
+    form_rep_raw = _safe_read_json(ex / "formalizer_report.json")
+    recent_certs: list[dict[str, Any]] = []
+    if isinstance(form_rep_raw, dict):
+        raw_list = form_rep_raw.get("certificates") or form_rep_raw.get("results") or []
+        if isinstance(raw_list, dict):
+            raw_list = list(raw_list.values())
+        if isinstance(raw_list, list):
+            for item in raw_list[-10:]:
+                if not isinstance(item, dict):
+                    continue
+                src = item.get("lean_source")
+                recent_certs.append({
+                    "seed": item.get("seed"),
+                    "n": item.get("n"),
+                    "verified": bool(item.get("verified", False)),
+                    "lean_compat": item.get("lean_compat", "4.34"),
+                    "proved_laws": list(item.get("proved_laws") or []),
+                    "refuted_laws": list(item.get("refuted_laws") or []),
+                    "n_proved": int(item.get("n_proved", len(item.get("proved_laws") or []))),
+                    "n_refuted": int(item.get("n_refuted", len(item.get("refuted_laws") or []))),
+                    "lean_source_sha256": item.get("lean_source_sha256"),
+                    "lean_source": (str(src)[:4000] if isinstance(src, str) and src else None),
+                })
+    for rec in formal_proof_records[-10:]:
+        sha = rec.get("lean_source_sha256")
+        if sha and any(c.get("lean_source_sha256") == sha for c in recent_certs):
+            continue
+        src = rec.get("lean_source")
+        recent_certs.append({
+            "seed": rec.get("seed"),
+            "n": rec.get("n"),
+            "verified": bool(rec.get("verified", False)),
+            "lean_compat": rec.get("lean_compat", "4.34"),
+            "proved_laws": list(rec.get("proved_laws") or []),
+            "refuted_laws": list(rec.get("refuted_laws") or []),
+            "n_proved": int(rec.get("n_proved", len(rec.get("proved_laws") or []))),
+            "n_refuted": int(rec.get("n_refuted", len(rec.get("refuted_laws") or []))),
+            "lean_source_sha256": sha,
+            "lean_source": (str(src)[:4000] if isinstance(src, str) and src else None),
+        })
+    recent_certs = recent_certs[-10:]
+
     formal_proofs_summary: dict[str, Any] | None = None
-    if formal_proof_records:
-        n_fp = len(formal_proof_records)
-        n_ver = sum(1 for r in formal_proof_records if r.get("verified"))
+    if formal_proof_records or recent_certs:
+        src_recs = formal_proof_records if formal_proof_records else recent_certs
+        n_fp = len(src_recs)
+        n_ver = sum(1 for r in src_recs if r.get("verified"))
         formal_proofs_summary = {
             "total_certificates": n_fp,
             "verified_certificates": n_ver,
             "verification_rate": round(n_ver / n_fp, 3),
-            "total_proved_laws": sum(int(r.get("n_proved", 0)) for r in formal_proof_records),
-            "total_refuted_laws": sum(int(r.get("n_refuted", 0)) for r in formal_proof_records),
-            "total_counterexamples": sum(int(r.get("n_counterexamples", 0)) for r in formal_proof_records),
+            "total_proved_laws": sum(int(r.get("n_proved", 0)) for r in src_recs),
+            "total_refuted_laws": sum(int(r.get("n_refuted", 0)) for r in src_recs),
+            "total_counterexamples": sum(int(r.get("n_counterexamples", 0)) for r in src_recs),
             "total_contradictions": sum(
-                len(r.get("contradicted_claims") or []) for r in formal_proof_records
+                len(r.get("contradicted_claims") or []) for r in src_recs
             ),
             "mean_op_coverage": round(
-                sum(float(r.get("op_coverage", 0.0)) for r in formal_proof_records) / n_fp, 3
+                sum(float(r.get("op_coverage", 0.0)) for r in src_recs) / n_fp, 3
             ),
             "mean_f_coverage": round(
-                sum(float(r.get("f_coverage", 0.0)) for r in formal_proof_records) / n_fp, 3
+                sum(float(r.get("f_coverage", 0.0)) for r in src_recs) / n_fp, 3
             ),
-            "last_certificate": formal_proof_records[-1],
+            "last_certificate": src_recs[-1],
+            "recent_certificates": recent_certs,
+        }
+
+    # Optional v0.7.0 Tier-2 stress & active-verification scorecard telemetry
+    sc_raw = _safe_read_json(ex / "scorecard.json")
+    tier2_stress: dict[str, Any] | None = None
+    if isinstance(sc_raw, dict) and (
+        sc_raw.get("tier2_rows") or sc_raw.get("double_law_shift") or sc_raw.get("active_verify_rows")
+    ):
+        tier2_stress = {
+            "tier2_rows": list(sc_raw.get("tier2_rows") or []),
+            "double_law_shift": sc_raw.get("double_law_shift"),
+            "active_verify_rows": list(sc_raw.get("active_verify_rows") or []),
+        }
+
+    # Read-only end-to-end cryptographic run integrity audit (v0.7.0 Workstream 4)
+    try:
+        audit_integrity = verify_run_integrity(
+            ex,
+            governor_home=gov,
+            prometheus_dir=prom,
+            require_public_key=False,
+        ).to_dict()
+    except OSError as exc:
+        audit_integrity = {
+            "ok": False,
+            "exchange": str(ex),
+            "governor_home": str(gov) if gov else None,
+            "public_key_loaded": pub is not None,
+            "checks": [],
+            "errors": [str(exc)],
+            "summary": {},
         }
 
     # Compact episode series (last 200) for offline SVG charts
@@ -701,6 +777,8 @@ def collect_snapshot(
         "law_shift": law_shift_summary,
         "multigen": multigen_summary,
         "formal_proofs": formal_proofs_summary,
+        "tier2_stress": tier2_stress,
+        "audit_integrity": audit_integrity,
         "episode_series": episode_series,
         "checkpoint_series": checkpoint_series,
         "proposal_diffs": proposal_diffs,

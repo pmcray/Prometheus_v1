@@ -46,9 +46,10 @@ says otherwise.
 ## Commands
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
-pytest -q                     # 313 tests (including live Lean 4.34 & 4.9 compilation + Phase 1-5 suites)
-pytest -q -k redteam          # 125 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, law-shift & multigen)
+pytest -q                     # 351 tests (including live Lean 4.34 & 4.9 compilation + Phase 1-5 & v0.7.0 suites)
+pytest -q -k redteam          # 140 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, verifier, observatory)
 prometheus-governor --help
+prometheus-governor verify --help
 prometheus-observatory --help
 prometheus-report --help
 prometheus-verify-worlds --help
@@ -56,7 +57,7 @@ prometheus-benchmark --help
 prometheus-preflight
 ```
 
-## Where things stand (`v0.6.0` on `main` — Phases 0–2 live-verified on Colab; Phases 3–5 & Tier-2 stress suite ready for Colab GPU)
+## Where things stand (`v0.7.0` on `main` — Phases 0–2 live-verified on Colab; Phases 3–5, Tier-2 Stress Mastery & End-to-End Cryptographic Audit ready for Colab GPU)
 Done (code, tests, workstation deployment, and live Colab verification):
 - Audit log, variant bundles, governor (keys, signed approvals/heartbeats, file locking,
   rules, audit scoring, proxy-gain check, kill switch, CLI), and Colab-side gate with
@@ -135,8 +136,36 @@ Done (code, tests, workstation deployment, and live Colab verification):
   - Opt-in Tier-2 harder stress suite (`src/prometheus/lab/stress_worlds.py`: `n ∈ {7, 8}` carriers
     including `dihedral4`, `quasigroup_nonassoc`, `near_commutative_semigroup`, bursty noise where
     `phase4_tool` beats Gen-0 `82.0% vs 78.1%`, and double mid-run law shifts `63.3% → 85.9%`).
+- **v0.7.0 Workstreams 1–6 (Tier-2 Stress Mastery, Noise-Hardened Verification, Cryptographic Audit Verifier & Observatory Integrity — `benchmarks/v0.7.0_stress_ablations.md`):**
+  - Online Bayesian channel-noise / burst inference (`EFEParams.adaptive_noise`) + multi-cell
+    changepoint separation (`changepoint_min_distinct_cells`) improving Tier-2 `bursty_noise_b60`
+    from `82.0% → 89.1%` (`v07_burst_tool`) and double law-shift post-shift accuracy from
+    `85.9% → 90.6%` (`+28.1%` over static `62.5%`).
+  - Out-of-distribution carrier-size confidence tempering in `AssemblyMemory.recall()` and
+    `StructuralAnalogyTransfer` (`ood_size_temper=0.30`) + structural-role associativity witness
+    probes: eliminated the Tier-2 `large_carrier_b40` regression (`88.3% → 92.2%`, beating
+    `gen0_static` `91.4%`) and pushed Tier-1 40-world `phase2_transfer` to `94.1%` (`B=15`),
+    `97.8%` (`B=25`), `100.0%` (`B=60`, `B=500`).
+  - Statistical noise-calibrated witness confirmation in `Formalizer.formalize_and_refine`
+    (`calibrated_witness_thresholds`): Active Verification hit **100.0%** at both `noise=0.15`
+    and `noise=0.20` (`0` spurious claim flips, beating `bayesian_only` `99.4%`); added
+    `verify_certificate()` (SHA-256 + anti-cheat + live Lean 4.34/4.9 compile) and error-classified
+    Lean 4.9 prover repair prompts (`classify_lean_error`, `build_repair_message`).
+  - Read-only end-to-end cryptographic audit verifier (`src/prometheus/governor/verify.py`,
+    `prometheus-governor verify`) checking JSONL hash chains, Ed25519 signatures, bundle SHA-256
+    hashes, monotonic lineage, zero audit regressions, zero proxy-only gains, and `state.json`
+    parity; hardened `rules.py`/`sandbox.py` against `Formatter.parse()` attribute traversal &
+    traceback/generator-frame escapes and `prover.py` against `Classical.*`/`deriving`/`private`
+    shadowing (**140/140** red-team tests pass).
+  - Burst-resilient (`TOOL_BURST_RESILIENT_SCHEDULER`) & large-carrier (`TOOL_LARGE_CARRIER_HUNTER`)
+    sandboxed strategy tools, prompt+param+tool co-mutation in `AshbyProposer`, Tier-2 curriculum
+    stages & winner formalization in `MultiGenRunner`, and `--tier2 --active-verify --workers` flags
+    in `prometheus-benchmark`.
+  - Observatory **Cryptographic Audit Integrity** badge/card, **Formal Proof Certificates** viewer,
+    safe `?refresh=<sec>` toggle, **Multi-Run Comparison (Deltas vs Active)**, `prometheus-report
+    --compare`, and Colab Cell 4j (34-cell notebook).
 
 Next (Live Colab GPU Execution — see `COLAB_RUNBOOK.md`):
-1. Run `prometheus-preflight`, upload `dist/prometheus_v1-0.6.0-py3-none-any.whl` to Drive, and review optional `deploy/rclone-sync.sh` update.
-2. Run Cell 4f (Law-Shift Stress Benchmark) and Cell 4b-setup (`goedel-prover-v2-8b`) + Cell 4d-setup (Lean 4.9 + Mathlib v4.9.0) + Cell 4d-run (`per_theorem` `pass@2` + `repair_rounds=2` + live `on_theorem` output).
-3. Run `prometheus-report --exchange /var/lib/prometheus-governor/drive/run-001 --out-md report.md --out-html report.html`, optionally run Cells 4h/4i, then bootstrap `run-002` (`deploy/init-run-002.sh`) and run Cell 4g (pinned multi-gen with Pareto archive).
+1. Run `prometheus-preflight` and `prometheus-governor verify --exchange /var/lib/prometheus-governor/drive/run-001 --home /var/lib/prometheus-governor/home`, upload `dist/prometheus_v1-0.7.0-py3-none-any.whl` to Drive, and review optional `deploy/rclone-sync.sh` update.
+2. Run Cell 4f (Law-Shift Stress Benchmark), Cell 4j (`v0.7.0` Tier-2 scorecard + audit check), and Cell 4b-setup (`goedel-prover-v2-8b`) + Cell 4d-setup (Lean 4.9 + Mathlib v4.9.0) + Cell 4d-run (`per_theorem` `pass@2` + `repair_rounds=2` + live `on_theorem` output).
+3. Run `prometheus-report --exchange /var/lib/prometheus-governor/drive/run-001 --out-md report.md --out-html report.html`, optionally run Cells 4h/4i, then bootstrap `run-002` (`deploy/init-run-002.sh`), run Cell 4g (pinned multi-gen with Pareto archive), and compare runs via `prometheus-report --compare`.

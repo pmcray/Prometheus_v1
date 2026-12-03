@@ -1,4 +1,4 @@
-# Prometheus v1 (`v0.6.0`) — Morning Colab GPU Execution Runbook
+# Prometheus v1 (`v0.7.0`) — Morning Colab GPU Execution Runbook
 
 Everything below is ready to execute on Google Colab GPU (**L4 / A100 / G4** recommended for unquantized BF16; **T4** supported via 4-bit bitsandbytes). No `sudo` or live workstation changes were made overnight — review Step 1 before applying any optional `deploy/` updates.
 
@@ -12,23 +12,36 @@ cd /home/pmc/Prometheus_v1
 prometheus-preflight
 ```
 
-Expected: all 7 checks `[PASS]` (`Result: READY`), confirming `v0.6.0` package/notebook/wheel parity, Lean `4.34.1` + Lean `4.9.0` compilation & `lakefile.lean` typecheck, pinned `model_pins`, and `deploy/rclone-sync.sh` telemetry coverage.
+Expected: all 7 checks `[PASS]` (`Result: READY`), confirming `v0.7.0` package/notebook/wheel parity, Lean `4.34.1` + Lean `4.9.0` compilation & `lakefile.lean` typecheck, pinned `model_pins`, and `deploy/rclone-sync.sh` telemetry coverage.
+
+### End-to-End Cryptographic Audit Verification (`v0.7.0`, read-only)
+```bash
+prometheus-governor verify \
+    --exchange /var/lib/prometheus-governor/drive/run-001 \
+    --governor-home /var/lib/prometheus-governor/home
+```
 
 ---
 
-## 1. Upload `v0.6.0` Wheel & Updated Notebook to Google Drive
+## 1. Upload `v0.7.0` Wheel & Updated Notebook to Google Drive
 
 Upload these two files to `gdrive:prometheus/` (MyDrive → `prometheus/`):
-1. `dist/prometheus_v1-0.6.0-py3-none-any.whl`
-2. Open `colab/prometheus_runtime.ipynb` in Google Colab (32 cells; Cell 2 uses semantic version sorting so `0.6.0` is automatically selected over `0.5.0` / `0.4.1`).
+1. `dist/prometheus_v1-0.7.0-py3-none-any.whl`
+2. Open `colab/prometheus_runtime.ipynb` in Google Colab (34 cells; Cell 2 uses semantic version sorting so `0.7.0` is automatically selected over `0.6.0` / `0.5.0` / `0.4.1`).
 
-### Generate a Unified Markdown/HTML Report Locally
+### Generate a Unified or Comparative Markdown/HTML Report Locally
 ```bash
 prometheus-report \
     --exchange /var/lib/prometheus-governor/drive/run-001 \
     --governor-home /var/lib/prometheus-governor/home \
     --out-md run-001-report.md \
     --out-html run-001-report.html
+
+# Side-by-side comparison once run-002 exists:
+prometheus-report \
+    --exchange /var/lib/prometheus-governor/drive/run-001 \
+    --compare /var/lib/prometheus-governor/drive/run-002 \
+    --out-md run-001-vs-002.md
 ```
 
 ### Optional workstation `deploy/` updates (review before running `sudo`)
@@ -55,7 +68,7 @@ prometheus-report \
 
 ### Step A — Session Bootstrap (Cells 1 → 2 → 3)
 1. **Cell 1**: keep `RUN_ID = "run-001"`, `AUDIT_SEEDS = list(range(1000, 1050))`, `MODEL_PINS = {}`.
-2. **Cell 2**: mounts Drive, installs `prometheus_v1-0.6.0-py3-none-any.whl`, initializes persistent `Gate` (`INSTALL_ROOT = "/content/installed_harness"`).
+2. **Cell 2**: mounts Drive, installs `prometheus_v1-0.7.0-py3-none-any.whl`, initializes persistent `Gate` (`INSTALL_ROOT = "/content/installed_harness"`).
 3. **Cell 3**: verifies fresh signed workstation heartbeat (`Heartbeat OK`).
 
 ### Step B — Phase 3 Law-Shift Stress Benchmark (**Cell 4f**, ~1–2 min on CPU)
@@ -88,7 +101,10 @@ prometheus-report \
 - Optionally set `USE_LLM_PROVER = True` while `goedel-prover-v2-8b` is still running in vLLM to test live LLM-proved blanket certificates with `repair_rounds=2`!
 
 ### Step E — Phase 4 Code-Mutating Ashby Demo (**Cell 4h** → **Cell 6**, optional)
-- Run **Cell 4h** to screen 3-stage validated sandboxed Python strategy tools (`harness/tools/strategy.py`) & evaluators (`harness/evaluators/score.py`), publish `g4-tool` to Drive, then run **Cell 6** (`VARIANT_TO_INSTALL = "g4-tool"`) to observe live workstation Governor approval & atomic install.
+- Run **Cell 4h** to screen 3-stage validated sandboxed Python strategy tools (`harness/tools/strategy.py`, including `v0.7.0` `burst_resilient_scheduler` & `large_carrier_hunter`) & evaluators (`harness/evaluators/score.py`), publish `g4-tool` to Drive, then run **Cell 6** (`VARIANT_TO_INSTALL = "g4-tool"`) to observe live workstation Governor approval & atomic install.
+
+### Step F — `v0.7.0` Tier-2 Stress Scorecard & Cryptographic Audit Integrity (**Cell 4j**, optional ~2–3 min)
+- Run **Cell 4j** to save `scorecard.json` (Tier-2 bursty-noise, large-carrier, double-shift, and noise-hardened Active Verification results) for Observatory and run `verify_run_integrity()` directly on the Drive exchange.
 
 ---
 

@@ -75,6 +75,8 @@ def test_colab_notebook_contains_phase3_and_phase4_cells_and_mathlib_wiring():
         "Cell 4i",
         "Formalizer(",
         "formalizer_report.json",
+        "Cell 4j",
+        "verify_run_integrity",
     ]
     for marker in required_markers:
         assert marker in full_text, f"missing expected notebook marker: {marker!r}"

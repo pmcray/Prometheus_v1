@@ -189,17 +189,155 @@ def build_run_report_markdown(snapshot: dict[str, Any]) -> str:
         lines.append("")
     if logs:
         for lg in logs:
-            st_lbl = "OK" if lg.get("ok") else f"CORRUPTED ({lg.get('error')})"
-            lines.append(f"- `{lg.get('name', 'log')}`: `{lg.get('records', 0)}` records — **{st_lbl}**")
+            st_lbl = "OK" if lg.get("ok") else f"CORRUPTED ({lg.get('reason') or lg.get('error')})"
+            lines.append(f"- `{lg.get('label') or lg.get('name', 'log')}`: `{lg.get('records', 0)}` records — **{st_lbl}**")
+        lines.append("")
+
+    # Cryptographic Audit Integrity (v0.7.0)
+    audit_int = snapshot.get("audit_integrity")
+    if isinstance(audit_int, dict) and audit_int.get("checks") is not None:
+        ai_checks = audit_int.get("checks") or []
+        ai_passed = sum(1 for c in ai_checks if c.get("ok"))
+        verdict = "VERIFIED" if audit_int.get("ok") else "FAILED"
+        lines.extend([
+            "## 7. Cryptographic Audit Integrity",
+            "",
+            f"- **Verdict:** **{verdict}** (`{ai_passed}/{len(ai_checks)}` checks passed, "
+            f"`public_key_loaded={audit_int.get('public_key_loaded')}`, `errors={len(audit_int.get('errors') or [])}`)",
+        ])
+        if ai_checks:
+            lines.extend([
+                "",
+                "| Check | Status | Detail |",
+                "| --- | --- | --- |",
+            ])
+            for c in ai_checks:
+                lines.append(f"| `{c.get('name')}` | `{'PASS' if c.get('ok') else 'FAIL'}` | {c.get('detail', '')} |")
         lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _fmt_delta(a: float | int | None, b: float | int | None, *, pct: bool = False) -> str:
+    if a is None or b is None:
+        return "—"
+    diff = float(b) - float(a)
+    if pct:
+        return f"{diff * 100:+.1f}%"
+    if isinstance(a, int) and isinstance(b, int):
+        return f"{int(b) - int(a):+d}"
+    return f"{diff:+.2f}"
+
+
+def build_comparison_report_markdown(
+    snap_a: dict[str, Any],
+    snap_b: dict[str, Any],
+) -> str:
+    """Render a side-by-side comparative delta Markdown report for two runs."""
+    def _run_id(snap: dict[str, Any]) -> str:
+        pol = snap.get("policy") or {}
+        hb = snap.get("heartbeat") or {}
+        return str(pol.get("run_id") or hb.get("run_id") or Path(str(snap.get("exchange", "run"))).name)
+
+    id_a = _run_id(snap_a)
+    id_b = _run_id(snap_b)
+    st_a, st_b = snap_a.get("state") or {}, snap_b.get("state") or {}
+    cp_a, cp_b = snap_a.get("checkpoint") or {}, snap_b.get("checkpoint") or {}
+    cog_a, cog_b = snap_a.get("cognitive") or {}, snap_b.get("cognitive") or {}
+    mem_a, mem_b = snap_a.get("memory") or {}, snap_b.get("memory") or {}
+    tr_a, tr_b = snap_a.get("transfer") or {}, snap_b.get("transfer") or {}
+    mg_a, mg_b = snap_a.get("multigen") or {}, snap_b.get("multigen") or {}
+    fp_a, fp_b = snap_a.get("formal_proofs") or {}, snap_b.get("formal_proofs") or {}
+    ai_a, ai_b = snap_a.get("audit_integrity") or {}, snap_b.get("audit_integrity") or {}
+
+    rows = [
+        ("Overall status", f"`{snap_a.get('overall_status', '—')}`", f"`{snap_b.get('overall_status', '—')}`", "—"),
+        (
+            "Cryptographic audit",
+            "**VERIFIED**" if ai_a.get("ok") else "**FAILED**",
+            "**VERIFIED**" if ai_b.get("ok") else "**FAILED**",
+            "—",
+        ),
+        (
+            "Generation",
+            _fmt(st_a.get("generation", mg_a.get("end_generation"))),
+            _fmt(st_b.get("generation", mg_b.get("end_generation"))),
+            _fmt_delta(st_a.get("generation", mg_a.get("end_generation")), st_b.get("generation", mg_b.get("end_generation"))),
+        ),
+        (
+            "Governor audit score",
+            _pct(st_a.get("audit_score")),
+            _pct(st_b.get("audit_score")),
+            _fmt_delta(st_a.get("audit_score"), st_b.get("audit_score"), pct=True),
+        ),
+        (
+            "Approvals",
+            _fmt(st_a.get("approvals", len(snap_a.get("approvals") or []))),
+            _fmt(st_b.get("approvals", len(snap_b.get("approvals") or []))),
+            _fmt_delta(
+                st_a.get("approvals", len(snap_a.get("approvals") or [])),
+                st_b.get("approvals", len(snap_b.get("approvals") or [])),
+            ),
+        ),
+        (
+            "Checkpoint episodes",
+            _fmt(cp_a.get("episodes")),
+            _fmt(cp_b.get("episodes")),
+            _fmt_delta(cp_a.get("episodes"), cp_b.get("episodes")),
+        ),
+        (
+            "Checkpoint accuracy",
+            _pct(cp_a.get("accuracy")),
+            _pct(cp_b.get("accuracy")),
+            _fmt_delta(cp_a.get("accuracy"), cp_b.get("accuracy"), pct=True),
+        ),
+        (
+            "Cognitive mean budget",
+            _fmt(cog_a.get("mean_budget_spent")),
+            _fmt(cog_b.get("mean_budget_spent")),
+            _fmt_delta(cog_a.get("mean_budget_spent"), cog_b.get("mean_budget_spent")),
+        ),
+        (
+            "Cognitive early-stop rate",
+            _pct(cog_a.get("early_stop_rate")),
+            _pct(cog_b.get("early_stop_rate")),
+            _fmt_delta(cog_a.get("early_stop_rate"), cog_b.get("early_stop_rate"), pct=True),
+        ),
+        (
+            "MDL assemblies",
+            _fmt(mem_a.get("n_assemblies")),
+            _fmt(mem_b.get("n_assemblies")),
+            _fmt_delta(mem_a.get("n_assemblies"), mem_b.get("n_assemblies")),
+        ),
+        (
+            "Analogy total hints",
+            _fmt(tr_a.get("total_hints")),
+            _fmt(tr_b.get("total_hints")),
+            _fmt_delta(tr_a.get("total_hints"), tr_b.get("total_hints")),
+        ),
+        (
+            "Verified formal certs",
+            _fmt(fp_a.get("verified_certificates")),
+            _fmt(fp_b.get("verified_certificates")),
+            _fmt_delta(fp_a.get("verified_certificates"), fp_b.get("verified_certificates")),
+        ),
+    ]
+
+    lines = [
+        f"# Prometheus v1 Comparative Run Report — `{id_a}` vs `{id_b}`",
+        "",
+        f"| Metric | `{id_a}` | `{id_b}` | Delta (`{id_b}` − `{id_a}`) |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for metric, va, vb, delta in rows:
+        lines.append(f"| {metric} | {va} | {vb} | {delta} |")
+    lines.append("")
+    return "\n".join(lines)
+
+
 def build_run_report_html(snapshot: dict[str, Any]) -> str:
     """Return a self-contained static HTML report (Observatory UI with auto-refresh removed)."""
-    html = render_dashboard_html(snapshot)
-    return re.sub(r'<meta\s+http-equiv="refresh"[^>]*>\s*', "", html, flags=re.IGNORECASE)
+    return render_dashboard_html(snapshot, refresh_s=0)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -210,6 +348,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--exchange", required=True, help="Synced run exchange folder (e.g. .../drive/run-001)")
     p.add_argument("--governor-home", default=None, help="Optional governor home folder")
     p.add_argument("--prometheus-dir", default=None, help="Optional parent prometheus folder")
+    p.add_argument("--compare", default=None, help="Optional second run exchange folder for side-by-side delta comparison")
+    p.add_argument("--compare-governor-home", default=None, help="Optional governor home folder for the --compare run")
     p.add_argument("--out-md", default=None, help="Write Markdown report to this path (default: stdout)")
     p.add_argument("--out-html", default=None, help="Optional static HTML report path")
     p.add_argument("--out-json", default=None, help="Optional raw snapshot JSON path")
@@ -221,6 +361,13 @@ def main(argv: list[str] | None = None) -> int:
         prometheus_dir=args.prometheus_dir,
     )
     md = build_run_report_markdown(snap)
+    if args.compare:
+        snap_b = collect_snapshot(
+            args.compare,
+            governor_home=args.compare_governor_home,
+            prometheus_dir=args.prometheus_dir,
+        )
+        md = build_comparison_report_markdown(snap, snap_b) + "\n---\n\n" + md
 
     if args.out_md:
         out_md = Path(args.out_md)
