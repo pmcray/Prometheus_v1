@@ -155,6 +155,16 @@ def _validate_efe_params(data: dict[str, Any]) -> EFEParams:
         forgetting_factor=_check_float(data, "forgetting_factor", d.forgetting_factor, lo=0.1, hi=1.0),
         max_assoc_triples=_check_int(data, "max_assoc_triples", d.max_assoc_triples, lo=1, hi=1000),
         max_homo_pairs=_check_int(data, "max_homo_pairs", d.max_homo_pairs, lo=1, hi=200),
+        adaptive_noise=_check_bool(data, "adaptive_noise", d.adaptive_noise),
+        adaptive_noise_prior_strength=_check_float(
+            data, "adaptive_noise_prior_strength", d.adaptive_noise_prior_strength, lo=1.0, hi=50.0
+        ),
+        adaptive_noise_max=_check_float(
+            data, "adaptive_noise_max", d.adaptive_noise_max, lo=0.05, hi=0.50
+        ),
+        changepoint_min_distinct_cells=_check_int(
+            data, "changepoint_min_distinct_cells", d.changepoint_min_distinct_cells, lo=1, hi=10
+        ),
     )
 
 

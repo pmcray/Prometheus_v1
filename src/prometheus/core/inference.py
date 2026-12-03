@@ -95,6 +95,10 @@ class EFEParams:
     forgetting_factor: float = 1.0
     max_assoc_triples: int = 343
     max_homo_pairs: int = 49
+    adaptive_noise: bool = False
+    adaptive_noise_prior_strength: float = 3.5
+    adaptive_noise_max: float = 0.45
+    changepoint_min_distinct_cells: int = 2
 
 
 def _logsumexp(values: Sequence[float]) -> float:
@@ -388,6 +392,8 @@ class ExactBayesianBackend:
         self._index: dict[str, int] = {}
         self._n: int = 0
         self._noise: float = 0.05
+        self._base_eff_noise: float = 0.05
+        self._eff_noise: float = 0.05
         self._p_hit: float = 0.96
         self._p_miss: float = 0.01
         self._delta: float = 0.0
@@ -404,9 +410,42 @@ class ExactBayesianBackend:
         self._surprises: list[float] = []
         self._obs_count: int = 0
         self._recent_confirmed_spikes: int = 0
+        self._recent_confirmed_agreements: int = 0
+        self._confirmed_mismatch_cells: set[tuple[str, tuple[int, ...]]] = set()
         self._last_global_decay_obs: int = -100
         self.shift_decay_count: int = 0
+        self._noise_alpha: float = 0.3
+        self._noise_beta: float = 5.7
+        self._repeat_probes: int = 0
+        self._repeat_disagreements: int = 0
+        self.noise_updates: int = 0
         self._cache: dict | None = None
+
+    @property
+    def effective_noise(self) -> float:
+        """Current effective observation noise rate used for Bayesian updates."""
+        return self._eff_noise
+
+    def _set_effective_noise(self, eff_noise: float, *, refresh_posteriors: bool = False) -> None:
+        eff = min(max(float(eff_noise), self.params.noise_floor), 1.0 - 1e-6)
+        self._eff_noise = eff
+        self._p_hit = (1.0 - eff) + eff / self._n
+        self._p_miss = eff / self._n
+        self._delta = math.log(self._p_hit / self._p_miss)
+        self._h_cond_bits = _entropy_bits([self._p_hit] + [self._p_miss] * (self._n - 1))
+        if refresh_posteriors:
+            n = self._n
+            for i in range(n):
+                for j in range(n):
+                    if self._op_totals[i][j] > 0.0:
+                        self._op_q[i][j] = self._cell_posterior_from_counts(
+                            self._op_counts[i][j], self._op_totals[i][j]
+                        )
+                if self._f_totals[i] > 0.0:
+                    self._f_q[i] = self._cell_posterior_from_counts(
+                        self._f_counts[i], self._f_totals[i]
+                    )
+            self._cache = None
 
     def reset(
         self,
@@ -425,11 +464,15 @@ class ExactBayesianBackend:
         if self._n < 2:
             raise ValueError(f"carrier size must be >= 2, got {self._n}")
         self._noise = float(noise)
-        eff_noise = min(max(self._noise, self.params.noise_floor), 1.0 - 1e-6)
-        self._p_hit = (1.0 - eff_noise) + eff_noise / self._n
-        self._p_miss = eff_noise / self._n
-        self._delta = math.log(self._p_hit / self._p_miss)
-        self._h_cond_bits = _entropy_bits([self._p_hit] + [self._p_miss] * (self._n - 1))
+        base_eff = min(max(self._noise, self.params.noise_floor), 1.0 - 1e-6)
+        self._base_eff_noise = base_eff
+        self._set_effective_noise(base_eff, refresh_posteriors=False)
+        strength = max(float(self.params.adaptive_noise_prior_strength), 0.5)
+        self._noise_alpha = base_eff * strength
+        self._noise_beta = (1.0 - base_eff) * strength
+        self._repeat_probes = 0
+        self._repeat_disagreements = 0
+        self.noise_updates = 0
         self._combine_cost = float(combine_cost)
         self._transform_cost = float(transform_cost)
 
@@ -443,6 +486,8 @@ class ExactBayesianBackend:
         self._surprises = []
         self._obs_count = 0
         self._recent_confirmed_spikes = 0
+        self._recent_confirmed_agreements = 0
+        self._confirmed_mismatch_cells = set()
         self._last_global_decay_obs = -100
         self.shift_decay_count = 0
         self._cache = None
@@ -514,28 +559,79 @@ class ExactBayesianBackend:
                 self._f_q[i] = self._cell_posterior_from_counts(fcounts, self._f_totals[i])
         self.set_prior(UNIFORM_JOINT_PRIOR)
 
-    def _maybe_global_shift_decay(self, gamma: float, prev_tot: float, surprise: float) -> None:
-        """Trigger a global belief decay only on repeated high-surprise mismatches.
+    def _maybe_global_shift_decay(
+        self,
+        gamma: float,
+        prev_tot: float,
+        surprise: float,
+        cell_key: tuple[str, tuple[int, ...]],
+        disagreed: bool,
+    ) -> bool:
+        """Trigger a global belief decay only on multi-cell confirmed shift evidence.
 
-        A single 5% observation noise flip on a previously observed cell gives
-        ``surprise ~ 3.7-4.9`` nats and should NOT wipe the table.  A genuine
-        mid-episode law shift produces consecutive high-surprise mismatches on
-        previously observed cells; detecting >= 2 within a short window resets
-        stale pre-shift evidence cleanly (with a cooldown so post-shift learning
-        converges rapidly).
+        Separates transient noise flips/bursts from genuine mid-episode law shifts:
+        - Unobserved cells (``prev_tot < 0.8``) never erase accumulated shift evidence
+          (critical on large ``n in {7, 8}`` carriers where sentinel probes visit
+          both observed and unobserved cells).
+        - Requires mismatches on ``>= changepoint_min_distinct_cells`` **distinct**
+          previously-confirmed cells without intervening confirmed agreements, so
+          repeated noise on a single cell or a brief burst does not wipe the table.
         """
-        if gamma >= 1.0:
-            return
-        if prev_tot >= 0.8 and surprise > 3.0:
-            self._recent_confirmed_spikes += 1
-        else:
-            self._recent_confirmed_spikes = max(0, self._recent_confirmed_spikes - 1)
+        if gamma >= 1.0 or prev_tot < 0.8:
+            return False
 
-        if self._recent_confirmed_spikes >= 2 and (self._obs_count - self._last_global_decay_obs) >= 12:
-            self.decay_beliefs(gamma ** 4)
+        surp_thresh = 2.2 if self.params.adaptive_noise else 3.0
+        if disagreed and surprise > surp_thresh:
+            self._confirmed_mismatch_cells.add(cell_key)
+            self._recent_confirmed_spikes += 1
+            self._recent_confirmed_agreements = 0
+        else:
+            self._recent_confirmed_agreements += 1
+            self._recent_confirmed_spikes = max(0, self._recent_confirmed_spikes - 1)
+            if self._recent_confirmed_agreements >= 2:
+                self._confirmed_mismatch_cells.clear()
+
+        min_cells = max(1, int(self.params.changepoint_min_distinct_cells))
+        if (
+            len(self._confirmed_mismatch_cells) >= min_cells
+            and (self._obs_count - self._last_global_decay_obs) >= 10
+        ):
+            self.decay_beliefs(min(gamma ** 4, 0.08))
             self.shift_decay_count += 1
             self._recent_confirmed_spikes = 0
+            self._recent_confirmed_agreements = 0
+            self._confirmed_mismatch_cells.clear()
             self._last_global_decay_obs = self._obs_count
+            if self.params.adaptive_noise:
+                strength = max(float(self.params.adaptive_noise_prior_strength), 0.5)
+                self._noise_alpha = self._base_eff_noise * strength
+                self._noise_beta = (1.0 - self._base_eff_noise) * strength
+                self._set_effective_noise(self._base_eff_noise, refresh_posteriors=True)
+            return True
+        return False
+
+    def _maybe_update_adaptive_noise(
+        self,
+        prev_tot: float,
+        q_max: float,
+        disagreed: bool,
+    ) -> None:
+        """Online Bayesian channel-noise estimator from repeat-probe agreement/disagreement."""
+        if not self.params.adaptive_noise or prev_tot < 0.8 or q_max < 0.60:
+            return
+        self._repeat_probes += 1
+        if disagreed:
+            self._repeat_disagreements += 1
+            # Unbiased adjustment: mismatch rate is ~r * (n - 1) / n (and first obs may be noisy)
+            self._noise_alpha += min(2.0, self._n / max(self._n - 1, 1))
+        else:
+            self._noise_beta += 1.0
+
+        r_hat = self._noise_alpha / max(self._noise_alpha + self._noise_beta, 1e-6)
+        r_hat = min(max(r_hat, self._base_eff_noise), float(self.params.adaptive_noise_max))
+        if abs(r_hat - self._eff_noise) >= 0.008:
+            self._set_effective_noise(r_hat, refresh_posteriors=True)
+            self.noise_updates += 1
 
     def observe(self, action: ExperimentAction, result: str) -> float:
         y = self._index[result]
@@ -543,9 +639,17 @@ class ExactBayesianBackend:
         if action.kind == "combine":
             i, j = self._index[action.args[0]], self._index[action.args[1]]
             prev_tot = self._op_totals[i][j]
-            pred = self._p_miss + (self._p_hit - self._p_miss) * self._op_q[i][j][y]
+            q_old = self._op_q[i][j]
+            y_map = max(range(self._n), key=lambda k: q_old[k])
+            q_max = q_old[y_map]
+            disagreed = prev_tot >= 0.8 and q_max >= 0.60 and y != y_map
+            pred = self._p_miss + (self._p_hit - self._p_miss) * q_old[y]
             surprise = -math.log(max(pred, 1e-15))
-            self._maybe_global_shift_decay(gamma, prev_tot, surprise)
+            shift_fired = self._maybe_global_shift_decay(
+                gamma, prev_tot, surprise, ("c", (i, j)), disagreed
+            )
+            if not shift_fired:
+                self._maybe_update_adaptive_noise(prev_tot, q_max, disagreed)
             counts = self._op_counts[i][j]
             if gamma < 1.0 and self._op_totals[i][j] > 0.0:
                 for k in range(self._n):
@@ -557,9 +661,17 @@ class ExactBayesianBackend:
         else:
             i = self._index[action.args[0]]
             prev_tot = self._f_totals[i]
-            pred = self._p_miss + (self._p_hit - self._p_miss) * self._f_q[i][y]
+            q_old = self._f_q[i]
+            y_map = max(range(self._n), key=lambda k: q_old[k])
+            q_max = q_old[y_map]
+            disagreed = prev_tot >= 0.8 and q_max >= 0.60 and y != y_map
+            pred = self._p_miss + (self._p_hit - self._p_miss) * q_old[y]
             surprise = -math.log(max(pred, 1e-15))
-            self._maybe_global_shift_decay(gamma, prev_tot, surprise)
+            shift_fired = self._maybe_global_shift_decay(
+                gamma, prev_tot, surprise, ("t", (i,)), disagreed
+            )
+            if not shift_fired:
+                self._maybe_update_adaptive_noise(prev_tot, q_max, disagreed)
             counts = self._f_counts[i]
             if gamma < 1.0 and self._f_totals[i] > 0.0:
                 for k in range(self._n):
@@ -1645,11 +1757,11 @@ class ExactBayesianBackend:
                         scored.append(ActionScore(action, efe, law_eig, cell_eig, action.cost))
                         continue
 
-                # For sharp observed cells (q_max >= 0.90), fold non-MAP noise outcomes into
-                # the most informative counter-outcome (symmetric partner / diag / fallback)
+                # For sharp observed cells (clear single mode, q_max >= 0.65), fold non-MAP
+                # noise outcomes into the most informative counter-outcome (symmetric partner / diag)
                 outcomes_w: list[tuple[int, float]]
                 q_max = max(q_old)
-                if old_tot >= 1.0 and q_max >= 0.90:
+                if old_tot >= 1.0 and q_max >= 0.65:
                     y_map = q_old.index(q_max)
                     y_alt = -1
                     if i == j and y_map != i:
@@ -1745,7 +1857,7 @@ class ExactBayesianBackend:
                         continue
 
                 q_max = max(q_old)
-                if old_tot >= 1.0 and q_max >= 0.90:
+                if old_tot >= 1.0 and q_max >= 0.65:
                     y_map = q_old.index(q_max)
                     y_alt = i if y_map != i else (y_map + 1) % n
                     p_map = pred[y_map]
