@@ -222,6 +222,7 @@ def _validate_transfer_params(data: dict[str, Any]) -> TransferParams:
             data, "enable_probe_suggestions", d.enable_probe_suggestions
         ),
         max_probe_steps=_check_int(data, "max_probe_steps", d.max_probe_steps, lo=0, hi=40),
+        ood_size_temper=_check_float(data, "ood_size_temper", d.ood_size_temper, lo=0.0, hi=1.0),
     )
 
 

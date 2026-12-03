@@ -239,7 +239,14 @@ class AssemblyMemory:
             for idx in range(NUM_VALID_PROFILES):
                 mix[idx] += w * ap[idx]
 
-        alpha = min(max(self.params.prior_blend, 0.0), 1.0)
+        # Out-of-distribution carrier-size tempering: when memory has never
+        # observed carrier size n_symbols (e.g., Tier-1 n=3..7 -> Tier-2 n=8),
+        # attenuate prior_blend so small-carrier motifs don't overwhelm sparse
+        # direct evidence on novel large-carrier families, while preserving full
+        # strength for in-distribution sizes (even when an assembly is sparse).
+        total_seen_n = sum(a.size_counts.get(str(n_symbols), 0.0) for a in self.assemblies)
+        size_scale = 1.0 if total_seen_n > 0.0 else 0.25
+        alpha = min(max(self.params.prior_blend * size_scale, 0.0), 1.0)
         blended = tuple(
             (1.0 - alpha) * UNIFORM_JOINT_PRIOR[i] + alpha * mix[i]
             for i in range(NUM_VALID_PROFILES)

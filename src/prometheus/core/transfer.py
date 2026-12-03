@@ -50,6 +50,7 @@ class TransferParams:
     surprise_veto_threshold: float = 5.0
     enable_probe_suggestions: bool = True
     max_probe_steps: int = 6
+    ood_size_temper: float = 0.30
 
 
 @dataclass(frozen=True)
@@ -265,10 +266,14 @@ class StructuralAnalogyTransfer:
         temp = max(self.params.temperature, 0.1)
         log_score = (belief_gain * _LN2 - 2.0 * mean_sq / (0.25 * 0.25)) / temp + size_bonus + sal_bonus
 
-        # Absolute fit combines structural feature similarity and belief agreement
+        # Absolute fit combines structural feature similarity and belief agreement,
+        # attenuated gently when the source assembly has never observed carrier size n_symbols.
         law_l1 = sum(abs(belief.law_probs[name] - lp[k]) for k, name in enumerate(LAW_NAMES)) / len(LAW_NAMES)
         law_sim = max(0.0, 1.0 - 2.0 * law_l1)
         abs_fit = 0.55 * feat_sim + 0.45 * law_sim
+        if s_tot > 0.0 and asm.size_counts.get(str(desc.n_symbols), 0.0) <= 0.0:
+            ood = min(max(float(self.params.ood_size_temper), 0.0), 1.0)
+            abs_fit *= 0.65 + 0.35 * ood
         return (log_score, max(0.0, min(1.0, abs_fit)))
 
     def _suggest_discriminative_probes(
@@ -338,10 +343,51 @@ class StructuralAnalogyTransfer:
                         _add("transform", (s,), t_cost)
                         break
             elif law == "commutative":
-                # Mirror an already-observed off-diagonal pair (a, b) -> test (b, a)
+                # Mirror an already-observed off-diagonal pair (a, b) -> test (b, a),
+                # preferring non-identity elements since e*x = x*e is trivially symmetric.
+                likely_id = (
+                    max(belief.identity_probs, key=lambda s: belief.identity_probs[s])
+                    if belief.identity_probs and max(belief.identity_probs.values()) >= 0.60
+                    else None
+                )
+                picked_comm = False
                 for (a, b) in sorted(op_map):
-                    if a != b and (b, a) not in op_map:
+                    if a != b and (b, a) not in op_map and a != likely_id and b != likely_id:
                         _add("combine", (b, a), c_cost)
+                        picked_comm = True
+                        break
+                if not picked_comm:
+                    for (a, b) in sorted(op_map):
+                        if a != b and (b, a) not in op_map:
+                            _add("combine", (b, a), c_cost)
+                            break
+            elif law == "associative":
+                # Complete a partial associativity triple (a*b)*c vs a*(b*c) using
+                # distinct non-identity elements to catch subtle non-associative loops.
+                likely_id = (
+                    max(belief.identity_probs, key=lambda s: belief.identity_probs[s])
+                    if belief.identity_probs and max(belief.identity_probs.values()) >= 0.60
+                    else None
+                )
+                picked_assoc = False
+                for (a, b), ab in sorted(op_map.items()):
+                    if a == likely_id or b == likely_id:
+                        continue
+                    for c in symbols:
+                        if c == likely_id or (a == b == c):
+                            continue
+                        bc = op_map.get((b, c))
+                        if bc is None:
+                            continue
+                        if (ab, c) not in op_map:
+                            _add("combine", (ab, c), c_cost)
+                            picked_assoc = True
+                            break
+                        if (a, bc) not in op_map:
+                            _add("combine", (a, bc), c_cost)
+                            picked_assoc = True
+                            break
+                    if picked_assoc:
                         break
             elif law == "idempotent":
                 for s in symbols:
@@ -453,12 +499,21 @@ class StructuralAnalogyTransfer:
 
         excess_obs = max(0, len(observations) - self.params.min_observations)
         anneal = max(0.0, 1.0 - excess_obs / max(float(horizon - self.params.min_observations + 1), 1.0))
-        # Evidence-gated ramp-up: require concrete structural invariants before
-        # applying full analogy prior weight (prevents early mis-matches on tight budgets).
+        # Evidence-gated ramp-up scaled to carrier size: larger carriers (n=7,8)
+        # require proportionally more structural invariants before full prior pull,
+        # and out-of-distribution carrier sizes are smoothly tempered by ood_size_temper.
         inv_evidence = desc.diag_count + desc.comm_pairs + desc.row_count + desc.f_count
-        evidence_weight = min(1.0, max(0.25, inv_evidence / 6.0))
+        inv_denom = 6.0 if desc.n_symbols <= 5 else max(6.0, float(desc.n_symbols) * 1.5)
+        evidence_weight = min(1.0, max(0.25, inv_evidence / inv_denom))
+        any_seen_n = any(a.size_counts.get(str(desc.n_symbols), 0.0) > 0.0 for a in valid_asms)
+        weighted_seen_n = sum(
+            w for a, w in zip(valid_asms, weights) if a.size_counts.get(str(desc.n_symbols), 0.0) > 0.0
+        )
+        ood = min(max(float(self.params.ood_size_temper), 0.0), 1.0)
+        size_fam = (0.75 + 0.25 * weighted_seen_n) if any_seen_n else 0.0
+        size_temper = ood + (1.0 - ood) * size_fam
         alpha = min(
-            max(self.params.max_prior_blend * confidence * anneal * evidence_weight, 0.0),
+            max(self.params.max_prior_blend * confidence * anneal * evidence_weight * size_temper, 0.0),
             self.params.max_prior_blend,
         )
         blended = tuple(
