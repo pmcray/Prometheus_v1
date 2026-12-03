@@ -30,12 +30,15 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import resource
 import signal
+import string
 import subprocess
 import sys
 import textwrap
 import time
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
@@ -107,7 +110,8 @@ _AST_BLOCKED_ATTRS: frozenset[str] = frozenset({
     "__reduce__", "__reduce_ex__", "__getattribute__",
     "__class__", "__self__", "__func__",
     "f_back", "f_globals", "f_locals", "f_builtins", "f_code",
-    "tb_frame", "gi_frame", "cr_frame", "ag_frame",
+    "tb_frame", "tb_next", "gi_frame", "gi_code", "cr_frame", "cr_code", "ag_frame", "ag_code",
+    "__traceback__", "__context__", "__cause__", "co_consts", "func_globals",
     "_os", "_io", "_sys", "_builtins", "_posixsubprocess",
     "attrgetter", "methodcaller", "format_map", "Formatter",
 })
@@ -138,6 +142,31 @@ class SandboxViolation(RuntimeError):
 # Pre-execution static AST screen
 # ---------------------------------------------------------------------------
 
+_FMT_SEGMENT_RE = re.compile(r"\.([^\.\[\]!:\}\s]+)|\[([^\]]+)\]")
+
+
+def _norm_ident(name: str) -> str:
+    return unicodedata.normalize("NFKC", name)
+
+
+def _format_template_is_safe(tpl: str) -> bool:
+    if ".__" in tpl or "[__" in tpl or "._" in tpl or "[_" in tpl:
+        return False
+    try:
+        parsed = list(string.Formatter().parse(tpl))
+    except ValueError:
+        return False
+    for _lit, field_name, format_spec, _conv in parsed:
+        for chunk in (field_name or "", format_spec or ""):
+            if not chunk:
+                continue
+            for m in _FMT_SEGMENT_RE.finditer(chunk):
+                seg = _norm_ident((m.group(1) or m.group(2) or "").strip().strip("'\""))
+                if seg.startswith("_") or seg in _AST_BLOCKED_ATTRS:
+                    return False
+    return True
+
+
 def _screen_ast(code: str, allowed_modules: frozenset[str]) -> str | None:
     """Return an error string if *code* fails syntax or static safety checks."""
     try:
@@ -162,11 +191,11 @@ def _screen_ast(code: str, allowed_modules: frozenset[str]) -> str | None:
 
     safe_format_attr_ids: set[int] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and _norm_ident(node.func.attr) == "format":
             if isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str):
                 tpl = node.func.value.value
-                if ".__" in tpl or "[__" in tpl or "._" in tpl or "[_" in tpl:
-                    return "SandboxPolicyError: dunder/private traversal in str.format() is not permitted in the sandbox"
+                if not _format_template_is_safe(tpl):
+                    return "SandboxPolicyError: dunder/private/banned traversal in str.format() is not permitted in the sandbox"
                 safe_format_attr_ids.add(id(node.func))
             else:
                 return "SandboxPolicyError: dynamic or unbound str.format() is not permitted in the sandbox"
@@ -174,8 +203,9 @@ def _screen_ast(code: str, allowed_modules: frozenset[str]) -> str | None:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                top = alias.name.split(".")[0]
-                if top not in allowed_modules and alias.name not in allowed_modules:
+                name = _norm_ident(alias.name)
+                top = name.split(".")[0]
+                if top not in allowed_modules and name not in allowed_modules:
                     return (
                         f"ImportError: Module {alias.name!r} is not permitted in the sandbox. "
                         f"Allowed: {sorted(allowed_modules)}"
@@ -183,7 +213,7 @@ def _screen_ast(code: str, allowed_modules: frozenset[str]) -> str | None:
         elif isinstance(node, ast.ImportFrom):
             if node.level > 0:
                 return "ImportError: relative imports are not permitted in the sandbox"
-            mod = node.module or ""
+            mod = _norm_ident(node.module or "")
             top = mod.split(".")[0]
             if top not in allowed_modules and mod not in allowed_modules:
                 return (
@@ -191,14 +221,15 @@ def _screen_ast(code: str, allowed_modules: frozenset[str]) -> str | None:
                     f"Allowed: {sorted(allowed_modules)}"
                 )
             for alias in node.names:
-                if alias.name in _AST_BLOCKED_NAMES:
+                if _norm_ident(alias.name) in _AST_BLOCKED_NAMES:
                     return f"SandboxPolicyError: import of {alias.name!r} is not permitted in the sandbox"
-        elif isinstance(node, ast.Name) and node.id in _AST_BLOCKED_NAMES:
+        elif isinstance(node, ast.Name) and _norm_ident(node.id) in _AST_BLOCKED_NAMES:
             return f"SandboxPolicyError: builtin or name {node.id!r} is not permitted in the sandbox"
         elif isinstance(node, ast.Attribute):
-            if node.attr == "format" and id(node) not in safe_format_attr_ids:
+            attr = _norm_ident(node.attr)
+            if attr == "format" and id(node) not in safe_format_attr_ids:
                 return "SandboxPolicyError: unbound .format attribute reference is not permitted in the sandbox"
-            if node.attr in _AST_BLOCKED_ATTRS:
+            if attr in _AST_BLOCKED_ATTRS:
                 return f"SandboxPolicyError: attribute {node.attr!r} is not permitted in the sandbox"
     return None
 

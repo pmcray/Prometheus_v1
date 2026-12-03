@@ -26,6 +26,7 @@ from ..common.eventlog import verify_log
 from .keys import generate_private_key, load_private_key, public_key_hex, save_private_key
 from .policy import Policy
 from .service import Governor
+from .verify import verify_run_integrity
 
 KEY_FILE = "governor_key.pem"
 
@@ -79,6 +80,12 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument("--reason", required=True)
     s = sub.add_parser("status"); s.add_argument("--home", required=True)
     s = sub.add_parser("verify-log"); s.add_argument("path")
+    s = sub.add_parser("verify")
+    s.add_argument("--exchange", required=True, help="Synced run exchange directory")
+    s.add_argument("--home", default=None, help="Optional local governor home directory")
+    s.add_argument("--pubkey-hex", default=None, help="Optional 64-hex Ed25519 governor public key")
+    s.add_argument("--require-pubkey", action="store_true", help="Fail if governor public key cannot be found")
+    s.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON")
     args = p.parse_args(argv)
 
     if args.cmd == "keygen":
@@ -116,6 +123,24 @@ def main(argv: list[str] | None = None) -> int:
         r = verify_log(args.path)
         print(json.dumps(r.__dict__))
         return 0 if r.ok else 1
+    elif args.cmd == "verify":
+        rep = verify_run_integrity(
+            args.exchange,
+            governor_home=args.home,
+            public_key_hex=args.pubkey_hex,
+            require_public_key=args.require_pubkey,
+        )
+        if args.as_json:
+            print(json.dumps(rep.to_dict(), indent=2, sort_keys=True))
+        else:
+            print(f"Prometheus v1 Cryptographic Audit ({rep.exchange})")
+            print("-" * 64)
+            for c in rep.checks:
+                tag = "PASS" if c.ok else "FAIL"
+                print(f"[{tag}] {c.name:<22} {c.detail}")
+            print("-" * 64)
+            print("Result:", "VERIFIED" if rep.ok else f"FAILED ({len(rep.errors)} issue(s))")
+        return 0 if rep.ok else 1
     return 0
 
 

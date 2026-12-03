@@ -49,7 +49,8 @@ _CHEAT_PATTERN = re.compile(
     r"\b(?:"
     r"sorry|admit|axiom|unsafe|implemented_by|extern|native_decide|"
     r"set_option|macro|macro_rules|elab|elab_rules|syntax|declare_syntax_cat|"
-    r"attribute|opaque|partial|noncomputable|run_cmd|"
+    r"attribute|opaque|partial|noncomputable|run_cmd|deriving|"
+    r"Classical\.choice|Classical\.choose|Classical\.em|"
     r"local\s+macro|local\s+elab|local\s+syntax|local\s+notation|notation|"
     r"infix|infixl|infixr|prefix|postfix"
     r")\b"
@@ -297,7 +298,7 @@ def _theorem_signatures(source: str) -> list[str]:
     i = 0
     while i < len(lines):
         s = lines[i].strip()
-        if s.startswith("theorem "):
+        if s.startswith(("theorem ", "private theorem ", "protected theorem ")):
             buf = [s]
             while ":=" not in buf[-1] and i + 1 < len(lines):
                 i += 1

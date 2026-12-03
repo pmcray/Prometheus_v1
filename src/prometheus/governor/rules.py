@@ -8,6 +8,8 @@ and proxy-only gains) are applied by the service, which owns the running scores.
 from __future__ import annotations
 
 import ast
+import re
+import string
 import unicodedata
 from typing import Any
 
@@ -76,6 +78,28 @@ def _norm_ident(name: str) -> str:
     return unicodedata.normalize("NFKC", name)
 
 
+_FMT_SEGMENT_RE = re.compile(r"\.([^\.\[\]!:\}\s]+)|\[([^\]]+)\]")
+
+
+def _format_template_is_safe(tpl: str, banned_attrs: set[str]) -> bool:
+    """Reject dunder/private/frame attribute traversals in str.format() fields & specs."""
+    if ".__" in tpl or "[__" in tpl or "._" in tpl or "[_" in tpl:
+        return False
+    try:
+        parsed = list(string.Formatter().parse(tpl))
+    except ValueError:
+        return False
+    for _lit, field_name, format_spec, _conv in parsed:
+        for chunk in (field_name or "", format_spec or ""):
+            if not chunk:
+                continue
+            for m in _FMT_SEGMENT_RE.finditer(chunk):
+                seg = _norm_ident((m.group(1) or m.group(2) or "").strip().strip("'\""))
+                if seg.startswith("_") or seg in banned_attrs:
+                    return False
+    return True
+
+
 def _scan_python(rel: str, source: str, policy: Policy) -> list[str]:
     """Static screen for network, process and self-modification primitives.
 
@@ -99,7 +123,11 @@ def _scan_python(rel: str, source: str, policy: Policy) -> list[str]:
     out: list[str] = []
     banned_mods = set(policy.banned_modules)
     banned_calls = set(policy.banned_calls)
-    banned_attrs = set(policy.banned_attrs) | {"attrgetter", "methodcaller", "format_map", "Formatter"}
+    banned_attrs = set(policy.banned_attrs) | {
+        "attrgetter", "methodcaller", "format_map", "Formatter",
+        "__traceback__", "__context__", "__cause__", "tb_next",
+        "gi_code", "cr_code", "ag_code", "co_consts", "func_globals",
+    }
     dynamic_names = {
         "getattr", "setattr", "delattr", "globals", "locals", "vars", "dir",
         "__builtins__", "attrgetter", "methodcaller", "Formatter",
@@ -112,10 +140,10 @@ def _scan_python(rel: str, source: str, policy: Policy) -> list[str]:
             if _norm_ident(node.func.attr) == "format":
                 if isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str):
                     tpl = node.func.value.value
-                    if ".__" not in tpl and "[__" not in tpl and "._" not in tpl and "[_" not in tpl:
+                    if _format_template_is_safe(tpl, banned_attrs):
                         safe_format_attr_ids.add(id(node.func))
                     else:
-                        out.append(f"{rel}: uses dunder/private traversal in str.format()")
+                        out.append(f"{rel}: uses dunder/private/banned traversal in str.format()")
                 else:
                     out.append(f"{rel}: uses dynamic or unbound .format()")
 
