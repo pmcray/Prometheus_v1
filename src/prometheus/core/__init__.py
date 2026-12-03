@@ -34,9 +34,11 @@ from .formalizer import (
     Formalizer,
     ReconstructedModel,
     build_observed_lean_source,
+    calibrated_witness_thresholds,
     extract_counterexample_witnesses,
     reconstruct_model,
     suggest_witness_confirmation_probes,
+    verify_certificate,
 )
 from .harness_loader import (
     ALLOWED_SUBDIRS,
@@ -165,6 +167,7 @@ __all__ = [
     "build_observed_lean_source",
     "build_pinned_baseline_bundle",
     "build_strategy_synthesis_messages",
+    "calibrated_witness_thresholds",
     "extract_counterexample_witnesses",
     "extract_descriptor",
     "load_harness",
@@ -179,4 +182,5 @@ __all__ = [
     "suggest_witness_confirmation_probes",
     "validate_code_artifact",
     "validate_model_pins",
+    "verify_certificate",
 ]

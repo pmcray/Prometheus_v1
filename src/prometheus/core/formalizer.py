@@ -30,8 +30,14 @@ from ..harness.client import ModelClient, ModelClientError
 from ..harness.prover import (
     PROVER_SYSTEM_PROMPT,
     REPAIR_USER_TEMPLATE,
+    _CHEAT_PATTERN,
+    _HASH_META_PATTERN,
+    _extract_imports,
+    _is_allowed_import,
+    _strip_lean_comments,
     _strip_lean_fences,
     build_prover_messages,
+    build_repair_message,
     validate_prover_source,
 )
 from ..lab.laws import LAW_NAMES
@@ -831,7 +837,11 @@ class Formalizer:
                             {"role": "assistant", "content": raw},
                             {
                                 "role": "user",
-                                "content": REPAIR_USER_TEMPLATE.format(error=err.strip()[:1200]),
+                                "content": build_repair_message(
+                                    err,
+                                    lean_compat=self.lean_compat,
+                                    use_mathlib=self.use_mathlib,
+                                ),
                             },
                         ]
             else:
@@ -917,9 +927,11 @@ class Formalizer:
         verify: bool = True,
         min_witness_count: int = 2,
         min_witness_agreement: float = 0.75,
+        noise: float = 0.05,
+        law_probs: dict[str, float] | None = None,
     ) -> tuple[dict[str, bool], tuple[str, ...], FormalProofCertificate]:
         """Blanket-clean claim refinement: flip contradicted positive claims only when
-        every witness cell has repeated high-agreement confirmation, then certify in Lean 4.
+        every witness cell meets noise-calibrated repeat & agreement floors, then certify in Lean 4.
 
         Returns ``(refined_claims, flipped_laws, certificate)``.
         """
@@ -931,11 +943,18 @@ class Formalizer:
         for law in LAW_NAMES:
             if not bool(refined.get(law, False)) or law not in witnesses:
                 continue
+            p_law = float(law_probs[law]) if (law_probs and law in law_probs) else None
+            eff_count, eff_agr = calibrated_witness_thresholds(
+                noise,
+                min_count=min_witness_count,
+                min_agreement=min_witness_agreement,
+                law_prob=p_law,
+            )
             if _witness_cells_confirmed(
                 model,
                 witnesses[law],
-                min_count=min_witness_count,
-                min_agreement=min_witness_agreement,
+                min_count=eff_count,
+                min_agreement=eff_agr,
             ):
                 refined[law] = False
                 flipped.append(law)
@@ -951,6 +970,101 @@ class Formalizer:
         if verify and flipped and not cert.verified:
             return (dict(claims), (), cert)
         return (refined, tuple(flipped), cert)
+
+
+def calibrated_witness_thresholds(
+    noise: float,
+    *,
+    min_count: int = 2,
+    min_agreement: float = 0.75,
+    law_prob: float | None = None,
+) -> tuple[int, float]:
+    """Return noise-calibrated ``(min_count, min_agreement)`` for witness confirmation.
+
+    Under low noise (``<= 0.08``), preserves the default ``(min_count, min_agreement)``
+    threshold.  Under elevated or bursty noise, requires additional confirming repeats
+    (and an extra confirmation before overriding a high-confidence Bayesian posterior)
+    so noisy outliers never trigger spurious claim flips.
+    """
+    eff_noise = max(0.0, float(noise))
+    cnt = max(1, int(min_count))
+    agr = min(max(float(min_agreement), 0.5), 1.0)
+    if eff_noise > 0.16:
+        cnt = max(cnt, 4)
+        agr = max(agr, 0.75)
+    elif eff_noise > 0.08:
+        cnt = max(cnt, 3)
+        agr = max(agr, 0.75)
+    if law_prob is not None and eff_noise > 0.10 and float(law_prob) >= 0.90:
+        cnt += 1
+    return (cnt, agr)
+
+
+def verify_certificate(
+    cert: FormalProofCertificate | dict[str, Any],
+    *,
+    lean_timeout: int = 60,
+    project_dir: Path | str | None = None,
+    verify_lean: bool = True,
+) -> tuple[bool, str]:
+    """Independently re-verify a :class:`FormalProofCertificate` (or serialized dict).
+
+    Checks:
+      1. ``lean_source`` is present and matches ``lean_source_sha256`` (tamper detection).
+      2. No soundness-bypassing or metaprogramming primitives appear outside comments.
+      3. All imports are within the strict math-library allowlist.
+      4. Optionally compiles ``lean_source`` with Lean 4 (4.34 or 4.9) to confirm exit code 0.
+    """
+    if isinstance(cert, FormalProofCertificate):
+        source = cert.lean_source
+        expected_sha = cert.lean_source_sha256
+        lean_compat = cert.lean_compat
+    elif isinstance(cert, dict):
+        source = cert.get("lean_source") or ""
+        expected_sha = str(cert.get("lean_source_sha256") or "")
+        lean_compat = str(cert.get("lean_compat") or "4.34")
+    else:
+        return (False, "invalid certificate type")
+
+    if not isinstance(source, str) or not source.strip():
+        return (False, "certificate missing lean_source")
+    if not expected_sha or len(expected_sha) != 64:
+        return (False, "certificate missing valid lean_source_sha256")
+
+    actual_sha = hashlib.sha256(source.encode("utf-8")).hexdigest()
+    if actual_sha != expected_sha:
+        return (False, f"lean_source_sha256 mismatch (expected {expected_sha[:16]}…, got {actual_sha[:16]}…)")
+
+    no_comments = _strip_lean_comments(source)
+    m = _CHEAT_PATTERN.search(no_comments)
+    if m:
+        return (False, f"forbidden proof primitive in certificate: {m.group(0)!r}")
+    mh = _HASH_META_PATTERN.search(no_comments)
+    if mh:
+        return (False, f"forbidden proof primitive in certificate: {mh.group(1)!r}")
+    for mod in _extract_imports(source):
+        if not _is_allowed_import(mod):
+            return (False, f"forbidden import in certificate: {mod!r}")
+
+    if not verify_lean:
+        return (True, "hash and anti-cheat checks passed (lean compilation skipped)")
+
+    if project_dir is not None:
+        proj = Path(project_dir)
+    elif lean_compat == "4.9":
+        proj = prover_lean_project_dir()
+    else:
+        proj = None
+    use_lake = True if "import Mathlib" in no_comments else None
+    ok, err = verify_lean_source(
+        source,
+        timeout=lean_timeout,
+        project_dir=proj,
+        use_lake_env=use_lake,
+    )
+    if not ok:
+        return (False, f"lean verification failed: {err.strip()[:400]}")
+    return (True, f"verified ({lean_compat}, sha256={actual_sha[:16]}…)")
 
 
 def _witness_cells_confirmed(
@@ -1086,6 +1200,8 @@ def suggest_witness_confirmation_probes(
     *,
     min_count: int = 2,
     min_agreement: float = 0.75,
+    noise: float = 0.05,
+    law_probs: dict[str, float] | None = None,
     combine_cost: float = 1.0,
     transform_cost: float = 0.5,
     max_probes: int = 4,
@@ -1094,9 +1210,9 @@ def suggest_witness_confirmation_probes(
 
     Strictly Markov-blanket clean: inspects only ``(symbols, observations, claims)``.
     For any positive claim contradicted by a counterexample witness whose cells
-    have fewer than *min_count* observations or agreement below *min_agreement*,
-    returns concrete :class:`ExperimentAction` probes to either confirm the
-    counterexample or resolve a noisy outlier.
+    fall below noise-calibrated repeat or agreement floors, returns concrete
+    :class:`ExperimentAction` probes to either confirm the counterexample or
+    resolve a noisy outlier.
     """
     if max_probes <= 0 or not observations or not symbols:
         return []
@@ -1110,13 +1226,20 @@ def suggest_witness_confirmation_probes(
     for law in LAW_NAMES:
         if not bool(claims.get(law, False)) or law not in witnesses:
             continue
+        p_law = float(law_probs[law]) if (law_probs and law in law_probs) else None
+        eff_count, eff_agr = calibrated_witness_thresholds(
+            noise,
+            min_count=min_count,
+            min_agreement=min_agreement,
+            law_prob=p_law,
+        )
         w = witnesses[law]
-        if _witness_cells_confirmed(model, w, min_count=min_count, min_agreement=min_agreement):
+        if _witness_cells_confirmed(model, w, min_count=eff_count, min_agreement=eff_agr):
             continue
         op_cells, f_cells = _witness_required_cells(model, w)
         # Prefer cheapest under-confirmed unary cells first, then binary cells
         for a in f_cells:
-            if model.f_counts[a] < min_count or model.f_cell_agreement[a] < min_agreement:
+            if model.f_counts[a] < eff_count or model.f_cell_agreement[a] < eff_agr:
                 key = ("transform", (model.symbols[a],))
                 if key not in seen:
                     seen.add(key)
@@ -1124,7 +1247,7 @@ def suggest_witness_confirmation_probes(
                     if len(probes) >= max_probes:
                         return probes
         for a, b in op_cells:
-            if model.op_counts[a][b] < min_count or model.op_cell_agreement[a][b] < min_agreement:
+            if model.op_counts[a][b] < eff_count or model.op_cell_agreement[a][b] < eff_agr:
                 key = ("combine", (model.symbols[a], model.symbols[b]))
                 if key not in seen:
                     seen.add(key)

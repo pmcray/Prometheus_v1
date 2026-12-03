@@ -86,7 +86,61 @@ The previous proof attempt failed with the following Lean 4 compiler error:
 ```error
 {error}
 ```
-Please analyze the error, diagnose the issue, and provide the complete, revised Lean 4 code inside a single ```lean4 ... ``` block. Keep every `abbrev`, `def`, and `theorem` statement identical and do not use `sorry`, `admit`, `axiom`, `unsafe`, `set_option`, or `native_decide`."""
+{hint}Please analyze the error, diagnose the issue, and provide the complete, revised Lean 4 code inside a single ```lean4 ... ``` block. Keep every `abbrev`, `def`, and `theorem` statement identical and do not use `sorry`, `admit`, `axiom`, `unsafe`, `set_option`, or `native_decide`."""
+
+_REPAIR_HINTS: dict[str, str] = {
+    "tactic_timeout": (
+        "Diagnostic hint (tactic_timeout): avoid slow recursive `simp [*]` or `omega` loops on `Fin N`. "
+        "For finite algebraic tables, prefer `decide`, explicit witnesses `⟨⟨k, by decide⟩, ...⟩`, "
+        "or `intro`/`fin_cases` with `decide`.\n"
+    ),
+    "type_mismatch": (
+        "Diagnostic hint (type_mismatch): check `Fin N` coercions (`⟨k, by decide⟩` vs `Nat`) "
+        "and ensure existential witnesses match the exact goal shape.\n"
+    ),
+    "unknown_identifier": (
+        "Diagnostic hint (unknown_identifier): ensure all tactics and lemma names exist in the "
+        "active Lean {lean_compat}{ml_tag} environment (do not import `Lean` or `Lake`).\n"
+    ),
+    "unsolved_goals": (
+        "Diagnostic hint (unsolved_goals): close all remaining subgoals explicitly (e.g. `by decide`, "
+        "or `constructor <;> decide` for conjunctions, or explicit witnesses for `∃`).\n"
+    ),
+    "syntax_error": (
+        "Diagnostic hint (syntax_error): verify balanced parentheses/brackets/chevrons `⟨...⟩` "
+        "and ensure the complete Lean 4 file is inside a single ```lean4 ... ``` block.\n"
+    ),
+    "lean_compile_error": "",
+}
+
+
+def classify_lean_error(error: str) -> str:
+    """Classify Lean 4 compiler stderr into a diagnostic repair category."""
+    low = (error or "").lower()
+    if any(k in low for k in ("deterministic timeout", "maximum recursion depth", "heartbeat", "timed out")):
+        return "tactic_timeout"
+    if any(k in low for k in ("type mismatch", "application type mismatch", "has type", "expected type")):
+        return "type_mismatch"
+    if any(k in low for k in ("unknown identifier", "unknown constant", "unknown tactic", "unknown namespace")):
+        return "unknown_identifier"
+    if any(k in low for k in ("unsolved goals", "tactic 'decide' failed", "goals accomplished")):
+        return "unsolved_goals"
+    if any(k in low for k in ("expected token", "unexpected token", "unexpected end of input", "expected '")):
+        return "syntax_error"
+    return "lean_compile_error"
+
+
+def build_repair_message(
+    error: str,
+    *,
+    lean_compat: str = "4.9",
+    use_mathlib: bool = False,
+) -> str:
+    """Build an error-classified diagnostic repair prompt for Lean 4 self-correction."""
+    err_cls = classify_lean_error(error)
+    ml_tag = " + Mathlib" if use_mathlib else " stdlib"
+    hint = _REPAIR_HINTS.get(err_cls, "").format(lean_compat=lean_compat, ml_tag=ml_tag)
+    return REPAIR_USER_TEMPLATE.format(error=(error or "").strip()[:1200], hint=hint)
 
 
 @dataclass
@@ -99,6 +153,7 @@ class ProverResult:
     attempts: int = 1
     winning_attempt: int | None = None
     error_kind: str | None = None
+    lean_error_class: str | None = None
     lean_compat: str = "4.34"
     theorems_proved: int = 0
     theorems_total: int = 0
@@ -415,7 +470,11 @@ def _attempt_prove_template(
                         {"role": "assistant", "content": raw},
                         {
                             "role": "user",
-                            "content": REPAIR_USER_TEMPLATE.format(error=err.strip()[:1200]),
+                            "content": build_repair_message(
+                                err,
+                                lean_compat="4.9" if project_dir is not None else "4.34",
+                                use_mathlib=bool(use_lake_env),
+                            ),
                         },
                     ]
     finally:
@@ -488,6 +547,7 @@ def run_prover_episode(
             attempts=used_att,
             winning_attempt=win_att,
             error_kind=None if ok else last_kind,
+            lean_error_class=None if ok else (classify_lean_error(last_err or "") if last_kind == "lean_compile_error" else None),
             lean_compat=lean_compat,
             theorems_proved=len(thm_names) if ok else 0,
             theorems_total=len(thm_names),
@@ -655,6 +715,7 @@ def run_prover_episode(
         attempts=total_attempts,
         winning_attempt=None,
         error_kind=first_kind,
+        lean_error_class=classify_lean_error(first_err or "") if first_kind == "lean_compile_error" else None,
         lean_compat=lean_compat,
         theorems_proved=n_proved,
         theorems_total=n_total,

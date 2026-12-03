@@ -452,11 +452,14 @@ class CognitiveAgent:
         formal_verified: bool | None = None
         formal_certificate: dict[str, Any] | None = None
         if self.formalizer is not None:
+            eff_noise = float(getattr(self.backend, "effective_noise", view.noise))
             for _v_step in range(self.active_verify_max_probes):
                 v_probes = suggest_witness_confirmation_probes(
                     symbols,
                     observations,
                     claims,
+                    noise=eff_noise,
+                    law_probs=final_belief.law_probs,
                     combine_cost=view.combine_cost,
                     transform_cost=view.transform_cost,
                     max_probes=1,
@@ -471,6 +474,7 @@ class CognitiveAgent:
                 except BudgetExhausted:
                     break
                 v_surp = self.backend.observe(probe, v_res)
+                eff_noise = float(getattr(self.backend, "effective_noise", view.noise))
                 observations.append(
                     Observation(
                         step=len(observations),
@@ -491,6 +495,8 @@ class CognitiveAgent:
                 claims=claims,
                 seed=seed,
                 verify=self.active_verify_lean,
+                noise=eff_noise,
+                law_probs=final_belief.law_probs,
             )
             claims = dict(refined_claims)
             # Preserve algebraic tautologies after any formal refinement flip
@@ -734,11 +740,14 @@ class CognitiveAgent:
         formal_verified: bool | None = None
         formal_certificate: dict[str, Any] | None = None
         if self.formalizer is not None:
+            eff_noise = float(getattr(self.backend, "effective_noise", view.noise))
             for _v_step in range(self.active_verify_max_probes):
                 v_probes = suggest_witness_confirmation_probes(
                     symbols,
                     observations,
                     claims,
+                    noise=eff_noise,
+                    law_probs=final_belief.law_probs,
                     combine_cost=view.combine_cost,
                     transform_cost=view.transform_cost,
                     max_probes=1,
@@ -753,6 +762,7 @@ class CognitiveAgent:
                 except BudgetExhausted:
                     break
                 v_surp = self.backend.observe(probe, v_res)
+                eff_noise = float(getattr(self.backend, "effective_noise", view.noise))
                 observations.append(
                     Observation(
                         step=len(observations),
@@ -773,6 +783,8 @@ class CognitiveAgent:
                 claims=claims,
                 seed=seed,
                 verify=self.active_verify_lean,
+                noise=eff_noise,
+                law_probs=final_belief.law_probs,
             )
             claims = dict(refined_claims)
             # Preserve algebraic tautologies after any formal refinement flip
