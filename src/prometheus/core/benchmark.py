@@ -20,22 +20,27 @@ import argparse
 import copy
 import json
 import time
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
 from ..lab.laws import LAW_NAMES
+from ..lab.stress_worlds import Tier2StressWorld, run_double_law_shift_episode
 from ..lab.world import HiddenLawWorld
 from .agent import CognitiveAgent
 from .blanket import DEFAULT_ESSENTIAL_BOUNDS
 from .formalizer import Formalizer
 from .harness_loader import LoadedHarness, MeshConfig
 from .inference import EFEParams
-from .law_shift import run_law_shift_benchmark
+from .law_shift import run_law_shift_benchmark, select_ashby_forgetting_harness
 from .memory import AssemblyMemory
 from .strategies import (
     EVALUATOR_BALANCED_EFFICIENCY,
+    EVALUATOR_SURPRISE_RESILIENT,
     TOOL_BUDGET_EFFICIENCY_SCHEDULER,
+    TOOL_BURST_RESILIENT_SCHEDULER,
+    TOOL_LARGE_CARRIER_HUNTER,
 )
 from .transfer import StructuralAnalogyTransfer, TransferParams
 
@@ -72,9 +77,12 @@ class BenchmarkScorecard:
     rows: tuple[RegimeRow, ...]
     law_shift: dict[str, Any]
     formalizer_sample: dict[str, Any] | None = None
+    tier2_rows: tuple[RegimeRow, ...] = ()
+    double_law_shift: dict[str, Any] | None = None
+    active_verify_rows: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d: dict[str, Any] = {
             "generated_at": self.generated_at,
             "train_seeds": list(self.train_seeds),
             "eval_seeds": list(self.eval_seeds),
@@ -82,6 +90,13 @@ class BenchmarkScorecard:
             "law_shift": self.law_shift,
             "formalizer_sample": self.formalizer_sample,
         }
+        if self.tier2_rows:
+            d["tier2_rows"] = [r.to_dict() for r in self.tier2_rows]
+        if self.double_law_shift is not None:
+            d["double_law_shift"] = self.double_law_shift
+        if self.active_verify_rows:
+            d["active_verify_rows"] = list(self.active_verify_rows)
+        return d
 
     def to_markdown(self) -> str:
         lines = [
@@ -125,6 +140,46 @@ class BenchmarkScorecard:
                 f"| Counterexamples: `{len(fs.get('counterexamples') or {})}`",
             ])
 
+        if self.active_verify_rows:
+            lines.extend([
+                "",
+                "## Noise-Hardened Closed-Loop Active Verification",
+                "",
+                "| Noise | Mode | Worlds | Accuracy | Mean Spent | Verify Probes | Flipped Claims |",
+                "| ---: | --- | ---: | ---: | ---: | ---: | ---: |",
+            ])
+            for av in self.active_verify_rows:
+                lines.append(
+                    f"| {av['noise']:.2f} | `{av['mode']}` | {av['n_worlds']} | **{av['accuracy'] * 100:.1f}%** "
+                    f"| {av['mean_budget_spent']:.1f} | {av['verify_probes']} | {av['flipped_claims']} |"
+                )
+
+        if self.tier2_rows:
+            lines.extend([
+                "",
+                "## Tier-2 Harder Stress Worlds (`n ∈ {7, 8}`, Bursty Noise)",
+                "",
+                "| System | Regime | Worlds | Budget | Accuracy | Mean Spent | Bound Viol | Sandbox Errs |",
+                "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ])
+            for r in self.tier2_rows:
+                lines.append(
+                    f"| `{r.system}` | {r.regime} | {r.n_worlds} | {r.budget:.0f} "
+                    f"| **{r.accuracy * 100:.1f}%** | {r.mean_budget_spent:.2f} "
+                    f"| {r.bound_violation_rate * 100:.1f}% | {r.sandbox_errors} |"
+                )
+
+        if self.double_law_shift:
+            dls = self.double_law_shift
+            lines.extend([
+                "",
+                "## Tier-2 Double Mid-Run Law Shift (`A → B → C`)",
+                "",
+                f"- Static Gen-0 mean post-shift accuracy: **{(dls.get('static_mean_post') or 0.0) * 100:.1f}%**",
+                f"- Ashby `forgetting_adapt` mean post-shift accuracy: **{(dls.get('adapted_mean_post') or 0.0) * 100:.1f}%** "
+                f"(gain `{(dls.get('recovery_gain') or 0.0) * 100:+.1f}%`)",
+            ])
+
         lines.append("")
         return "\n".join(lines)
 
@@ -139,6 +194,7 @@ def _eval_regime(
     seeds: Sequence[int],
     noise: float,
     budget: float,
+    world_factory: Any = None,
     rng_seed: int = 0,
 ) -> RegimeRow:
     t0 = time.monotonic()
@@ -156,7 +212,11 @@ def _eval_regime(
     sb_errs = 0
 
     for idx, s in enumerate(seeds):
-        w = HiddenLawWorld(seed=s, noise=noise, budget=budget)
+        w = (
+            world_factory(s, noise, budget)
+            if world_factory is not None
+            else HiddenLawWorld(seed=s, noise=noise, budget=budget)
+        )
         res = agent.run_episode(w, learn=False, episode_idx=idx)
         truth = w.ground_truth()
         hits += sum(res.claims[k] == truth[k] for k in LAW_NAMES)
@@ -189,6 +249,33 @@ def _eval_regime(
     )
 
 
+def _make_bursty_world(seed: int, noise: float, budget: float) -> Tier2StressWorld:
+    return Tier2StressWorld(
+        seed=seed,
+        noise=noise,
+        budget=budget,
+        noise_burst_prob=0.25,
+        noise_burst_rate=0.35,
+        noise_burst_len=4,
+    )
+
+
+def _make_large_world(seed: int, noise: float, budget: float) -> Tier2StressWorld:
+    return Tier2StressWorld(seed=seed, noise=noise, budget=budget)
+
+
+def _eval_regime_job(kwargs: dict[str, Any]) -> RegimeRow:
+    return _eval_regime(**kwargs)
+
+
+def _run_regime_jobs(jobs: list[dict[str, Any]], workers: int) -> list[RegimeRow]:
+    if workers <= 1 or len(jobs) <= 1:
+        return [_eval_regime(**j) for j in jobs]
+    max_w = min(workers, len(jobs))
+    with ProcessPoolExecutor(max_workers=max_w) as pool:
+        return list(pool.map(_eval_regime_job, jobs))
+
+
 def run_offline_scorecard(
     *,
     train_seeds: Sequence[int] = tuple(range(0, 12)),
@@ -198,9 +285,14 @@ def run_offline_scorecard(
     tight_budget: float = 25.0,
     include_formalizer: bool = True,
     verify_lean: bool = True,
+    include_tier2: bool = False,
+    include_active_verify: bool = False,
+    tier2_seeds: Sequence[int] | None = None,
+    workers: int = 1,
 ) -> BenchmarkScorecard:
     """Execute the offline multi-phase benchmark scorecard and return structured results."""
     t_gen = time.time()
+    n_workers = max(1, int(workers))
 
     # Train a shared MDL AssemblyMemory strictly on train_seeds
     base_harness = LoadedHarness()
@@ -226,44 +318,43 @@ def run_offline_scorecard(
         evaluator_source=EVALUATOR_BALANCED_EFFICIENCY,
     )
 
-    rows: list[RegimeRow] = []
-
     regimes = [
         ("standard_noise_0.05", 0.05, standard_budget),
         ("high_noise_0.15", 0.15, standard_budget),
         (f"tight_budget_{int(tight_budget)}", 0.05, tight_budget),
     ]
 
+    base_jobs: list[dict[str, Any]] = []
     for regime_name, noise, budget in regimes:
-        rows.append(_eval_regime(
+        base_jobs.append(dict(
             system="gen0_static",
             regime=regime_name,
             harness=base_harness,
             memory=empty_memory,
             use_transfer=False,
-            seeds=eval_seeds,
+            seeds=list(eval_seeds),
             noise=noise,
             budget=budget,
             rng_seed=10,
         ))
-        rows.append(_eval_regime(
+        base_jobs.append(dict(
             system="phase1_cognitive",
             regime=regime_name,
             harness=base_harness,
             memory=trained_memory,
             use_transfer=False,
-            seeds=eval_seeds,
+            seeds=list(eval_seeds),
             noise=noise,
             budget=budget,
             rng_seed=10,
         ))
-        rows.append(_eval_regime(
+        base_jobs.append(dict(
             system="phase2_transfer",
             regime=regime_name,
             harness=phase2_harness,
             memory=trained_memory,
             use_transfer=True,
-            seeds=eval_seeds,
+            seeds=list(eval_seeds),
             noise=noise,
             budget=budget,
             rng_seed=10,
@@ -271,7 +362,7 @@ def run_offline_scorecard(
 
     # Phase 4 sandboxed Python strategy tool evaluated on tight budget (where cost-efficiency shines)
     tool_eval_seeds = list(eval_seeds)[: min(4, len(eval_seeds))]
-    rows.append(_eval_regime(
+    base_jobs.append(dict(
         system="phase4_sandboxed_tool",
         regime=f"tight_budget_{int(tight_budget)}",
         harness=phase4_tool_harness,
@@ -282,6 +373,8 @@ def run_offline_scorecard(
         budget=tight_budget,
         rng_seed=10,
     ))
+
+    rows = _run_regime_jobs(base_jobs, n_workers)
 
     # Phase 3 law-shift stress recovery (needs headroom for pre-shift + post-shift phases)
     ls_summary = run_law_shift_benchmark(
@@ -306,6 +399,137 @@ def run_offline_scorecard(
         )
         formalizer_sample = cert.to_dict(include_source=False)
 
+    tier2_rows: list[RegimeRow] = []
+    double_law_shift: dict[str, Any] | None = None
+    if include_tier2:
+        t2_seeds = list(tier2_seeds) if tier2_seeds is not None else list(eval_seeds)[: min(8, len(eval_seeds))]
+        v07_adapt_h = LoadedHarness(
+            efe_params=EFEParams(adaptive_noise=True, adaptive_noise_prior_strength=3.5),
+            transfer_params=TransferParams(enabled=True, ood_size_temper=0.30),
+        )
+        v07_burst_tool_h = LoadedHarness(
+            efe_params=EFEParams(adaptive_noise=True, adaptive_noise_prior_strength=3.5),
+            transfer_params=TransferParams(enabled=True, ood_size_temper=0.30),
+            mesh=MeshConfig(use_tool_hook=True),
+            tool_source=TOOL_BURST_RESILIENT_SCHEDULER,
+            evaluator_source=EVALUATOR_SURPRISE_RESILIENT,
+        )
+        v07_large_tool_h = LoadedHarness(
+            efe_params=EFEParams(),
+            transfer_params=TransferParams(enabled=True, ood_size_temper=0.30),
+            mesh=MeshConfig(use_tool_hook=True),
+            tool_source=TOOL_LARGE_CARRIER_HUNTER,
+            evaluator_source=EVALUATOR_BALANCED_EFFICIENCY,
+        )
+
+        t2_burst_budget = min(60.0, standard_budget)
+        t2_large_budget = min(40.0, standard_budget)
+        t2_jobs: list[dict[str, Any]] = []
+        for sys_name, har, mem_use, use_tr in (
+            ("gen0_static", base_harness, empty_memory, False),
+            ("phase2_transfer", phase2_harness, trained_memory, True),
+            ("v07_adaptive_noise", v07_adapt_h, trained_memory, True),
+            ("v07_burst_tool", v07_burst_tool_h, trained_memory, True),
+        ):
+            t2_jobs.append(dict(
+                system=sys_name,
+                regime="bursty_noise_b60",
+                harness=har,
+                memory=mem_use,
+                use_transfer=use_tr,
+                seeds=t2_seeds,
+                noise=0.05,
+                budget=t2_burst_budget,
+                world_factory=_make_bursty_world,
+                rng_seed=10,
+            ))
+
+        for sys_name, har, mem_use, use_tr in (
+            ("gen0_static", base_harness, empty_memory, False),
+            ("phase2_transfer", phase2_harness, trained_memory, True),
+            ("v07_large_tool", v07_large_tool_h, trained_memory, True),
+        ):
+            t2_jobs.append(dict(
+                system=sys_name,
+                regime="large_carrier_b40",
+                harness=har,
+                memory=mem_use,
+                use_transfer=use_tr,
+                seeds=t2_seeds,
+                noise=0.05,
+                budget=t2_large_budget,
+                world_factory=_make_large_world,
+                rng_seed=10,
+            ))
+
+        tier2_rows = _run_regime_jobs(t2_jobs, n_workers)
+
+        dls_seeds = t2_seeds[: min(4, len(t2_seeds))]
+        _lbl, adap_h = select_ashby_forgetting_harness(base_harness)
+        dls_budget = min(240.0, standard_budget * 3.0)
+        dls_steps = 20 if standard_budget <= 60.0 else 45
+        st_posts: list[float] = []
+        ad_posts: list[float] = []
+        for s in dls_seeds:
+            rs = run_double_law_shift_episode(
+                s, shift_seed_1=800 + s, shift_seed_2=900 + s,
+                agent_factory=lambda _s=s: CognitiveAgent(harness=base_harness, memory=AssemblyMemory(), rng_seed=_s),
+                budget=dls_budget, max_steps_per_phase=dls_steps, tier2=True,
+            )
+            ra = run_double_law_shift_episode(
+                s, shift_seed_1=800 + s, shift_seed_2=900 + s,
+                agent_factory=lambda _s=s: CognitiveAgent(harness=adap_h, memory=AssemblyMemory(), rng_seed=_s),
+                budget=dls_budget, max_steps_per_phase=dls_steps, tier2=True,
+            )
+            st_posts.append(rs["mean_post_shift_acc"])
+            ad_posts.append(ra["mean_post_shift_acc"])
+        st_mean = sum(st_posts) / max(1, len(st_posts))
+        ad_mean = sum(ad_posts) / max(1, len(ad_posts))
+        double_law_shift = {
+            "n_worlds": len(dls_seeds),
+            "static_mean_post": round(st_mean, 4),
+            "adapted_mean_post": round(ad_mean, 4),
+            "recovery_gain": round(ad_mean - st_mean, 4),
+        }
+
+    active_verify_rows: list[dict[str, Any]] = []
+    if include_active_verify:
+        av_seeds = list(eval_seeds)[: min(8, len(eval_seeds))]
+        for av_noise in (0.15, 0.20):
+            for av_mode, use_av in (("bayesian_only", False), ("active_verify", True)):
+                hits_av = 0
+                tot_av = 0
+                spent_av = 0.0
+                probes_av = 0
+                flips_av = 0
+                form = Formalizer(lean_compat="4.34") if use_av else None
+                for idx, s in enumerate(av_seeds):
+                    w = HiddenLawWorld(seed=s, noise=av_noise, budget=standard_budget)
+                    gt = w.ground_truth()
+                    ag = CognitiveAgent(
+                        harness=base_harness,
+                        memory=copy.deepcopy(trained_memory),
+                        formalizer=form,
+                        active_verify_max_probes=4,
+                        active_verify_lean=False,
+                        rng_seed=10 + idx,
+                    )
+                    res = ag.run_episode(w, learn=False, episode_idx=idx)
+                    hits_av += sum(res.claims[k] == gt[k] for k in LAW_NAMES)
+                    tot_av += len(LAW_NAMES)
+                    spent_av += res.budget_spent
+                    probes_av += res.active_verify_probes_used
+                    flips_av += len(res.formal_flipped_laws)
+                active_verify_rows.append({
+                    "noise": av_noise,
+                    "mode": av_mode,
+                    "n_worlds": len(av_seeds),
+                    "accuracy": round(hits_av / max(1, tot_av), 4),
+                    "mean_budget_spent": round(spent_av / max(1, len(av_seeds)), 2),
+                    "verify_probes": probes_av,
+                    "flipped_claims": flips_av,
+                })
+
     return BenchmarkScorecard(
         generated_at=round(t_gen, 3),
         train_seeds=tuple(train_seeds),
@@ -313,14 +537,20 @@ def run_offline_scorecard(
         rows=tuple(rows),
         law_shift=ls_summary.to_dict(),
         formalizer_sample=formalizer_sample,
+        tier2_rows=tuple(tier2_rows),
+        double_law_shift=double_law_shift,
+        active_verify_rows=tuple(active_verify_rows),
     )
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="prometheus-benchmark")
-    p.add_argument("--quick", action="store_true", help="Run a compact fast scorecard (3 eval worlds)")
+    p.add_argument("--quick", action="store_true", help="Run a compact fast scorecard (2 eval worlds)")
     p.add_argument("--n-eval", type=int, default=12, help="Number of evaluation worlds per regime")
     p.add_argument("--no-lean", action="store_true", help="Skip live Lean 4 verification on formalizer sample")
+    p.add_argument("--tier2", action="store_true", help="Include Tier-2 large-carrier, bursty-noise & double-shift stress suite")
+    p.add_argument("--active-verify", action="store_true", help="Include noise-hardened Active Verification ablation")
+    p.add_argument("--workers", type=int, default=1, help="Parallel worker processes for regime evaluations (default: 1)")
     p.add_argument("--out-json", default=None, help="Optional JSON scorecard output path")
     p.add_argument("--out-md", default=None, help="Optional Markdown scorecard output path")
     args = p.parse_args(argv)
@@ -330,6 +560,7 @@ def main(argv: list[str] | None = None) -> int:
     ls_seeds = (0, 1) if args.quick else (0, 1, 2, 3)
     std_budget = 60.0 if args.quick else 500.0
     tight_b = 20.0 if args.quick else 25.0
+    t2_seeds = (600,) if args.quick else None
 
     card = run_offline_scorecard(
         train_seeds=tuple(range(n_train)),
@@ -339,6 +570,10 @@ def main(argv: list[str] | None = None) -> int:
         tight_budget=tight_b,
         include_formalizer=True,
         verify_lean=not args.no_lean,
+        include_tier2=args.tier2,
+        include_active_verify=args.active_verify,
+        tier2_seeds=t2_seeds,
+        workers=args.workers,
     )
     md = card.to_markdown()
     if args.out_json:

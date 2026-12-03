@@ -35,10 +35,12 @@ from ..common.eventlog import EventLog
 from ..common.variant import Bundle, write_bundle
 from ..governor.service import GENESIS_PARENT
 from ..harness.client import ModelClient
+from ..lab.stress_worlds import Tier2StressWorld, run_double_law_shift_episode
 from ..lab.world import HiddenLawWorld
 from ..runtime.gate import Gate, InstallRefused
 from .agent import CognitiveAgent
 from .ashby import AshbyProposer, HomeostaticMonitor, ParetoArchive, StressDiagnosis
+from .formalizer import Formalizer
 from .harness_loader import LoadedHarness, load_harness
 from .law_shift import run_law_shift_episode
 from .memory import AssemblyMemory
@@ -145,6 +147,8 @@ class MultiGenConfig:
     stress_modes: tuple[str, ...] = ("tight_budget", "law_shift", "tight_budget")
     include_proxy_score: bool = False
     enable_code_mutations: bool = False
+    formalize_winners: bool = False
+    formalize_lean: bool = False
     max_retries_per_gen: int = 2
     wait_timeout_s: float = 420.0
     poll_interval_s: float = 15.0
@@ -284,6 +288,24 @@ class MultiGenRunner:
         hdir = self.install_root / "current" / "harness"
         return load_harness(hdir if hdir.is_dir() else None)
 
+    def _world_factory_for_mode(self, mode: str) -> Callable[[int, float, float], HiddenLawWorld] | None:
+        if mode == "bursty_noise":
+            return lambda s, noise, budget: Tier2StressWorld(
+                seed=s,
+                noise=noise,
+                budget=budget,
+                noise_burst_prob=0.25,
+                noise_burst_rate=0.35,
+                noise_burst_len=4,
+            )
+        if mode == "large_carrier":
+            return lambda s, noise, budget: Tier2StressWorld(
+                seed=s,
+                noise=noise,
+                budget=budget,
+            )
+        return None
+
     def _run_stress_probe(
         self,
         mode: str,
@@ -292,6 +314,63 @@ class MultiGenRunner:
         round_idx: int,
     ) -> StressDiagnosis:
         """Run a real stress probe across the Markov blanket to obtain a StressDiagnosis."""
+        if mode == "double_shift":
+            for idx, s in enumerate(dev_seeds[:2]):
+                self.gate.check_heartbeat()
+                run_double_law_shift_episode(
+                    s,
+                    shift_seed_1=700 + round_idx * 19 + idx,
+                    shift_seed_2=850 + round_idx * 23 + idx,
+                    agent_factory=lambda _i=idx: CognitiveAgent(
+                        harness=harness,
+                        memory=self.memory,
+                        transfer=StructuralAnalogyTransfer(harness.transfer_params),
+                        monitor=self.monitor,
+                        rng_seed=round_idx * 100 + _i,
+                    ),
+                    noise=self.config.noise,
+                    budget=max(200.0, self.config.audit_budget),
+                    max_steps_per_phase=35,
+                    tier2=True,
+                )
+            diag = self.monitor.last_diagnosis
+            if "HIGH_SURPRISE" in diag.reasons:
+                return diag
+            return StressDiagnosis(
+                triggered=True,
+                reasons=tuple(dict.fromkeys((*diag.reasons, "HIGH_SURPRISE"))),
+                violations=diag.violations or ("scheduled Tier-2 double law-shift stress probe",),
+                rolling_metrics=self.monitor.status_summary().get("rolling_metrics", {}),
+            )
+
+        if mode in ("bursty_noise", "large_carrier"):
+            wf = self._world_factory_for_mode(mode)
+            probe_agent = CognitiveAgent(
+                harness=harness,
+                memory=self.memory,
+                transfer=StructuralAnalogyTransfer(harness.transfer_params),
+                monitor=self.monitor,
+                rng_seed=round_idx * 100,
+            )
+            for idx, s in enumerate(dev_seeds[:3]):
+                self.gate.check_heartbeat()
+                assert wf is not None
+                probe_agent.run_episode(
+                    wf(s, self.config.noise, self.config.dev_budget),
+                    learn=False,
+                    episode_idx=idx,
+                )
+            diag = self.monitor.last_diagnosis
+            default_reason = "HIGH_SURPRISE" if mode == "bursty_noise" else "LOW_CONFIDENCE"
+            if default_reason in diag.reasons:
+                return diag
+            return StressDiagnosis(
+                triggered=True,
+                reasons=tuple(dict.fromkeys((*diag.reasons, default_reason))),
+                violations=diag.violations or (f"scheduled Tier-2 {mode} stress probe",),
+                rolling_metrics=self.monitor.status_summary().get("rolling_metrics", {}),
+            )
+
         if mode == "law_shift":
             for idx, s in enumerate(dev_seeds[:4]):
                 self.gate.check_heartbeat()
@@ -408,6 +487,7 @@ class MultiGenRunner:
             current_harness = self._load_current_harness()
 
             diagnosis = self._run_stress_probe(stress_mode, current_harness, dev_seeds, round_idx)
+            world_factory = self._world_factory_for_mode(stress_mode)
             outcome, _evals = proposer.screen_and_publish(
                 variant_name=variant_name,
                 current_harness=current_harness,
@@ -424,6 +504,7 @@ class MultiGenRunner:
                 use_transfer=True,
                 include_proxy_score=cfg.include_proxy_score,
                 archive=archive,
+                world_factory=world_factory,
                 rng_seed=300 + round_idx * 31,
             )
 
@@ -439,6 +520,23 @@ class MultiGenRunner:
                     decision = "approve"
                     decision_reasons = ("installed",)
                     retries_on_cur_gen = 0
+                    if cfg.formalize_winners and dev_seeds:
+                        win_h = self._load_current_harness()
+                        win_ag = CognitiveAgent(
+                            harness=win_h,
+                            memory=self.memory,
+                            transfer=StructuralAnalogyTransfer(win_h.transfer_params),
+                            rng_seed=round_idx,
+                        )
+                        win_w = HiddenLawWorld(seed=dev_seeds[0], noise=0.0, budget=cfg.audit_budget)
+                        win_ep = win_ag.run_episode(win_w, learn=False)
+                        Formalizer(lean_compat="4.34", event_log=self.event_log).formalize(
+                            symbols=win_ag.last_symbols,
+                            observations=win_ag.last_observations,
+                            claims=win_ep.claims,
+                            seed=win_w.seed,
+                            verify=cfg.formalize_lean,
+                        )
                 except InstallRefused as exc:
                     decision = "veto"
                     decision_reasons = (str(exc),)

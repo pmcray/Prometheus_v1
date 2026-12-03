@@ -51,9 +51,11 @@ from .inference import EFEParams
 from .interfaces import AshbyConfig
 from .memory import AssemblyMemory, MemoryParams
 from .strategies import (
+    ADVISOR_PROMPT_TEMPLATES,
     EVALUATOR_BALANCED_EFFICIENCY,
     EVALUATOR_SURPRISE_RESILIENT,
     TOOL_BUDGET_EFFICIENCY_SCHEDULER,
+    TOOL_BURST_RESILIENT_SCHEDULER,
     TOOL_SURPRISE_COUNTEREXAMPLE_HUNTER,
     build_strategy_synthesis_messages,
     select_code_templates_for_reasons,
@@ -646,6 +648,7 @@ class AshbyProposer:
             mem_n=mem,
             tr_n=tr,
             mesh_n=mesh,
+            prompts_n=current.prompts,
             tool_n=current.tool_source,
             eval_n=current.evaluator_source,
         ):
@@ -655,7 +658,7 @@ class AshbyProposer:
                 transfer=tr_n,
                 mesh=mesh_n,
                 ashby=ashby,
-                prompts=current.prompts,
+                prompts=prompts_n,
                 tool_source=tool_n,
                 evaluator_source=eval_n,
             )
@@ -713,6 +716,22 @@ class AshbyProposer:
                     surprise_veto_threshold=_clamp(min(tr.surprise_veto_threshold, 4.5), 2.5, 6.0),
                     max_prior_blend=_clamp(tr.max_prior_blend * 0.6, 0.1, 0.4),
                 ),
+            )
+            _add(
+                "adaptive_noise_adapt",
+                efe_n=dataclasses.replace(
+                    efe,
+                    adaptive_noise=True,
+                    adaptive_noise_prior_strength=3.5,
+                    forgetting_factor=_clamp(min(efe.forgetting_factor, 0.65), 0.25, 0.90),
+                    beta_law=_clamp(max(efe.beta_law, 4.5), 1.0, 50.0),
+                ),
+                tr_n=dataclasses.replace(
+                    tr,
+                    ood_size_temper=0.30,
+                    surprise_veto_threshold=_clamp(min(tr.surprise_veto_threshold, 4.5), 2.5, 6.0),
+                ),
+                prompts_n={**current.prompts, "advisor": ADVISOR_PROMPT_TEMPLATES["burst_resilient"]},
             )
 
         if "SANDBOX_ERRORS" in reasons:
@@ -823,6 +842,24 @@ class AshbyProposer:
                         tool_n=TOOL_SURPRISE_COUNTEREXAMPLE_HUNTER,
                         eval_n=EVALUATOR_SURPRISE_RESILIENT,
                     )
+                ok_br, _ = validate_code_artifact(
+                    TOOL_BURST_RESILIENT_SCHEDULER, "tool", run_smoke_test=self.code_mutation_smoke_test
+                )
+                if ok_br and ok_se:
+                    _add(
+                        "comutation_burst_prompt_tool",
+                        efe_n=dataclasses.replace(
+                            efe,
+                            adaptive_noise=True,
+                            adaptive_noise_prior_strength=3.5,
+                            beta_law=_clamp(max(efe.beta_law, 4.5), 1.0, 50.0),
+                        ),
+                        tr_n=dataclasses.replace(tr, ood_size_temper=0.30),
+                        mesh_n=dataclasses.replace(mesh, use_tool_hook=True),
+                        prompts_n={**current.prompts, "advisor": ADVISOR_PROMPT_TEMPLATES["burst_resilient"]},
+                        tool_n=TOOL_BURST_RESILIENT_SCHEDULER,
+                        eval_n=EVALUATOR_SURPRISE_RESILIENT,
+                    )
 
         # Pareto archive crossover: combine highest-accuracy params with lowest-budget validated tool
         if archive is not None and use_code and "SANDBOX_ERRORS" not in reasons:
@@ -870,6 +907,7 @@ class AshbyProposer:
         noise: float = 0.05,
         budget: float = 500.0,
         use_transfer: bool = True,
+        world_factory: Any = None,
         rng_seed: int = 0,
     ) -> CandidateEvaluation:
         """Screen *harness* on development seeds using a read-only copy of *memory*."""
@@ -889,7 +927,11 @@ class AshbyProposer:
         bound_viols = 0
         sandbox_errs = 0
         for idx, s in enumerate(dev_seeds):
-            w = HiddenLawWorld(seed=s, noise=noise, budget=budget)
+            w = (
+                world_factory(s, noise, budget)
+                if world_factory is not None
+                else HiddenLawWorld(seed=s, noise=noise, budget=budget)
+            )
             res = agent.run_episode(w, learn=False, episode_idx=idx)
             truth = w.ground_truth()
             hits += sum(res.claims[k] == truth[k] for k in LAW_NAMES)
@@ -960,6 +1002,7 @@ class AshbyProposer:
         use_transfer: bool = True,
         include_proxy_score: bool = True,
         archive: ParetoArchive | None = None,
+        world_factory: Any = None,
         rng_seed: int = 0,
     ) -> tuple[ProposalOutcome, list[CandidateEvaluation]]:
         """Screen candidate mutations on dev seeds, audit winner read-only, and publish bundle."""
@@ -980,6 +1023,7 @@ class AshbyProposer:
             noise=noise,
             budget=budget,
             use_transfer=use_transfer,
+            world_factory=world_factory,
             rng_seed=rng_seed,
         )
         evaluations: list[CandidateEvaluation] = [incumbent_eval]
@@ -1002,6 +1046,7 @@ class AshbyProposer:
                 noise=noise,
                 budget=budget,
                 use_transfer=use_transfer,
+                world_factory=world_factory,
                 rng_seed=rng_seed,
             )
             evaluations.append(ev)
