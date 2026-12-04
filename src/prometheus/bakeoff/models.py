@@ -77,6 +77,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         extra_body={"chat_template_kwargs": {"enable_thinking": False}},
         t4_feasible=True,
         default_max_tokens=2048,
+        per_theorem_max_tokens=2048,
         notes=(
             "Primary cortex candidate. 8B dense, ~16.4 GB BF16 / ~5.5 GB 4-bit. "
             "Runs unquantized BF16 on L4/A100/G4; 4-bit bitsandbytes on T4. "
@@ -104,6 +105,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         extra_body={},
         t4_feasible=True,
         default_max_tokens=4096,
+        per_theorem_max_tokens=2048,
         notes=(
             "20B MoE (~13.8 GB native MXFP4 weights). Recommended on L4/A100/G4 "
             "(tight on T4 15 GB). Uses Harmony reasoning parser. Apache 2.0."
@@ -132,6 +134,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         extra_body={},
         t4_feasible=True,
         default_max_tokens=4096,
+        per_theorem_max_tokens=2048,
         notes=(
             "Gemma 4 E4B instruction-tuned (~8B total with per-layer embeddings). "
             "Fits T4/L4/A100/G4. Note: gated on HF (set HF_TOKEN in Colab Secrets)."
@@ -223,6 +226,19 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
 
 # Ordered list for the baseline T4-feasible cortex bake-off.
 BAKEOFF_MODELS: tuple[str, ...] = ("qwen3-8b", "gpt-oss-20b", "gemma4-4b")
+
+
+def spec_min_max_model_len(spec: ModelSpec) -> int | None:
+    """Return the smallest configured ``--max-model-len`` across a spec's vLLM flag sets."""
+    lengths: list[int] = []
+    for flag_set in (spec.vllm_flags, spec.bf16_vllm_flags):
+        for i, tok in enumerate(flag_set):
+            if tok == "--max-model-len" and i + 1 < len(flag_set):
+                try:
+                    lengths.append(int(flag_set[i + 1]))
+                except ValueError:
+                    pass
+    return min(lengths) if lengths else None
 
 
 def vllm_flags_for_gpu(

@@ -623,6 +623,19 @@ def run_prover_episode(
                 first_kind = kind
         if on_theorem is not None:
             on_theorem(thm_idx, n_total, thm_name, thm_ok, repairs, thm_err_kind)
+        if (
+            not thm_ok
+            and kind == "client_error"
+            and err
+            and (
+                "error code: 400" in err.lower()
+                or "badrequesterror" in err.lower()
+                or "maximum context length" in err.lower()
+            )
+        ):
+            # Fatal client configuration error (e.g. max_tokens > max_model_len):
+            # abort remaining theorems for this world rather than repeating doomed 400s.
+            break
 
     n_proved = sum(1 for v in per_status.values() if v)
     if n_proved == n_total and n_total > 0:

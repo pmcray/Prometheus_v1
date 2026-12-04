@@ -27,7 +27,7 @@ from ..harness.prover import ProverResult, run_prover_episode
 from ..lab.lean_layer import PROVER_LEAN_TOOLCHAIN, prover_lean_project_dir
 from ..lab.world import HiddenLawWorld
 from ..runtime.gate import Gate
-from .models import MODEL_REGISTRY, ModelSpec
+from .models import MODEL_REGISTRY, ModelSpec, spec_min_max_model_len
 
 PROVER_BAKEOFF_MODELS: tuple[str, ...] = ("goedel-prover-v2-8b", "qwen3-8b")
 
@@ -42,8 +42,9 @@ class ProverBakeoffConfig:
     attempts_per_world: int = 1
     temperature: float = 0.0
     sample_temperature: float = 0.6
-    max_tokens: int = 6144
+    max_tokens: int | None = None
     per_theorem_max_tokens: int | None = None
+    fail_fast_on_400: bool = True
     client_timeout: float = 240.0
     client_max_retries: int = 1
     lean_compat: str = "4.9"
@@ -147,6 +148,17 @@ class ProverBakeoffSummary:
             "repair_turn_histogram": self.repair_turn_histogram,
             "error_breakdown": self.error_breakdown,
         }
+
+
+def _is_fatal_http_400(error: str | None) -> bool:
+    if not error:
+        return False
+    low = error.lower()
+    return (
+        "error code: 400" in low
+        or "badrequesterror" in low
+        or "maximum context length" in low
+    )
 
 
 def _save_atomic(path: Path, state: dict[str, Any]) -> None:
@@ -269,11 +281,20 @@ class ProverBakeoffRunner:
     def _make_client(self) -> ModelClient:
         if self._client is not None:
             return self._client
+        if self.config.max_tokens is not None:
+            max_tokens = int(self.config.max_tokens)
+        else:
+            max_tokens = int(self.spec.default_max_tokens)
+            min_ctx = spec_min_max_model_len(self.spec)
+            if min_ctx is not None:
+                # Leave room for system/user prompt tokens so vLLM never returns HTTP 400.
+                safe_cap = max(512, min_ctx - 1024)
+                max_tokens = min(max_tokens, safe_cap)
         return ModelClient(
             base_url=self.config.vllm_base_url,
             model_id=self.spec.hf_id,
             temperature=self.config.temperature,
-            max_tokens=max(self.config.max_tokens, self.spec.default_max_tokens),
+            max_tokens=max_tokens,
             timeout=self.config.client_timeout,
             max_retries=self.config.client_max_retries,
             extra_body=dict(self.spec.extra_body),
@@ -303,6 +324,8 @@ class ProverBakeoffRunner:
         client = self._make_client()
         proj_dir = self._resolve_project_dir()
         per_thm_max = cfg.per_theorem_max_tokens or self.spec.per_theorem_max_tokens
+        if per_thm_max is None:
+            per_thm_max = min(int(getattr(client, "max_tokens", 2048)), 2048)
 
         ckpt_path = Path(cfg.checkpoint_path) if cfg.checkpoint_path else None
         if ckpt_path and ckpt_path.is_file():
@@ -366,6 +389,19 @@ class ProverBakeoffRunner:
                 per_theorem_max_tokens=per_thm_max,
                 on_theorem=on_theorem,
             )
+            if (
+                cfg.fail_fast_on_400
+                and not res.proved
+                and res.error_kind == "client_error"
+                and res.theorems_proved == 0
+                and _is_fatal_http_400(res.error)
+            ):
+                raise ModelClientError(
+                    f"Fatal HTTP 400 from vLLM on seed {seed} for model "
+                    f"{self.spec.name!r} ({self.spec.hf_id}): {res.error} "
+                    f"(checkpoint not written; check --max-model-len vs max_tokens "
+                    f"and ensure MODEL_NAME matches the running vLLM server)."
+                )
             state["results"][key] = res.to_dict()
             if ckpt_path is not None:
                 _save_atomic(ckpt_path, state)

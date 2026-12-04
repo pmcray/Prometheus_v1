@@ -176,3 +176,54 @@ def test_preflight_checks_lean49_lakefile_validity():
     checks = {c.name: c for c in run_preflight()}
     assert checks["lean_49_prover"].ok is True
     assert "lakefile=OK" in checks["lean_49_prover"].detail
+
+
+def test_prover_runner_respects_model_context_window_for_max_tokens():
+    qwen_runner = ProverBakeoffRunner(ProverBakeoffConfig(model_name="qwen3-8b", n_worlds=1))
+    qwen_client = qwen_runner._make_client()
+    # qwen3-8b has --max-model-len 4096; never request 6144 tokens!
+    assert qwen_client.max_tokens == 2048
+    assert MODEL_REGISTRY["qwen3-8b"].per_theorem_max_tokens == 2048
+
+    goedel_runner = ProverBakeoffRunner(ProverBakeoffConfig(model_name="goedel-prover-v2-8b", n_worlds=1))
+    goedel_client = goedel_runner._make_client()
+    assert goedel_client.max_tokens == 6144
+    assert MODEL_REGISTRY["goedel-prover-v2-8b"].per_theorem_max_tokens == 3072
+
+
+def test_prover_runner_fails_fast_on_http_400_without_poisoning_checkpoint(tmp_path: Path):
+    calls = 0
+
+    class _Http400Client:
+        model_id = "Qwen/Qwen3-8B"
+        temperature = 0.0
+        max_tokens = 2048
+
+        def health_check(self) -> bool:
+            return True
+
+        def chat(self, messages: list[dict[str, str]], **kwargs) -> str:
+            nonlocal calls
+            calls += 1
+            raise ModelClientError(
+                "vLLM API call failed: Error code: 400 - "
+                "{'message': \"'max_tokens' is too large: maximum context length is 4096\"}"
+            )
+
+    ckpt = tmp_path / "prover_qwen3-8b.json"
+    cfg = ProverBakeoffConfig(
+        model_name="qwen3-8b",
+        n_worlds=5,
+        seeds=[0, 1, 2, 3, 4],
+        attempts_per_world=2,
+        prove_mode="per_theorem",
+        repair_rounds=2,
+        checkpoint_path=str(ckpt),
+    )
+    runner = ProverBakeoffRunner(cfg, client=_Http400Client())  # type: ignore[arg-type]
+    with pytest.raises(ModelClientError, match="Fatal HTTP 400"):
+        runner.run()
+
+    # Aborts after first theorem's attempts on seed 0 (not 5 worlds * 9 theorems)
+    assert calls <= 2
+    assert not ckpt.exists()

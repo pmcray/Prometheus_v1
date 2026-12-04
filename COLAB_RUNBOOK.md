@@ -16,10 +16,12 @@ Expected: all 7 checks `[PASS]` (`Result: READY`), confirming `v0.7.0` package/n
 
 ### End-to-End Cryptographic Audit Verification (`v0.7.0`, read-only)
 ```bash
-prometheus-governor verify \
+sudo /home/pmc/Prometheus_v1/.venv/bin/prometheus-governor verify \
     --exchange /var/lib/prometheus-governor/drive/run-001 \
-    --governor-home /var/lib/prometheus-governor/home
+    --home /var/lib/prometheus-governor/home \
+    --require-pubkey
 ```
+*(Once `/var/lib/prometheus-governor/venv` is upgraded to `v0.7.0+`, you can also invoke `sudo -u governor /var/lib/prometheus-governor/venv/bin/prometheus-governor verify ...` directly.)*
 
 ---
 
@@ -46,9 +48,11 @@ prometheus-report \
 
 ### Optional workstation `deploy/` updates (review before running `sudo`)
 - `deploy/rclone-sync.sh` was updated in-repo to also copy parent-level `prover_*.json` / `bakeoff_*.json` and per-run `formalizer_report.json` / `scorecard.json` / `prover_*.json` so Observatory sees live Phase 3 & Phase 4 telemetry without touching approvals or heartbeats.
-- Review diff before installing:
+- Review diff before installing (or preview a full offline wheel + `rclone-sync.sh` upgrade with `deploy/upgrade-governor.sh`):
   ```bash
-  diff -u /var/lib/prometheus-governor/rclone-sync.sh deploy/rclone-sync.sh
+  sudo diff -u /var/lib/prometheus-governor/rclone-sync.sh deploy/rclone-sync.sh
+  sudo bash deploy/upgrade-governor.sh            # dry-run preview (makes no changes)
+  sudo bash deploy/upgrade-governor.sh --apply    # offline wheel install + backup + verify
   ```
 - Confirm workstation services are healthy:
   ```bash
