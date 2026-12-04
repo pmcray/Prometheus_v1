@@ -50,6 +50,7 @@ class ProverBakeoffConfig:
     lean_compat: str = "4.9"
     lean_toolchain: str = PROVER_LEAN_TOOLCHAIN
     use_mathlib: bool = False
+    use_structural_hints: bool = False
     prove_mode: str = "whole_file"
     prompt_style: str = "auto"
     repair_rounds: int = 0
@@ -67,6 +68,7 @@ class ProverBakeoffConfig:
             "lean_toolchain": self.lean_toolchain,
             "lean_compat": self.lean_compat,
             "use_mathlib": bool(self.use_mathlib),
+            "use_structural_hints": bool(self.use_structural_hints),
             "prove_mode": self.prove_mode,
             "prompt_style": self.prompt_style,
             "repair_rounds": int(self.repair_rounds),
@@ -113,6 +115,7 @@ class ProverBakeoffSummary:
     error_breakdown: dict[str, int]
     results: list[ProverResult]
     use_mathlib: bool = False
+    use_structural_hints: bool = False
     prove_mode: str = "whole_file"
     repair_rounds: int = 0
     mean_theorem_pass_rate: float = 0.0
@@ -135,6 +138,7 @@ class ProverBakeoffSummary:
             "lean_compat": self.lean_compat,
             "attempts_per_world": self.attempts_per_world,
             "use_mathlib": self.use_mathlib,
+            "use_structural_hints": self.use_structural_hints,
             "prove_mode": self.prove_mode,
             "repair_rounds": self.repair_rounds,
             "n_worlds": self.n_worlds,
@@ -181,6 +185,7 @@ def summarise_prover_results(
     attempts_per_world: int,
     results: list[ProverResult],
     use_mathlib: bool = False,
+    use_structural_hints: bool = False,
     prove_mode: str = "whole_file",
     repair_rounds: int = 0,
 ) -> ProverBakeoffSummary:
@@ -201,6 +206,7 @@ def summarise_prover_results(
             error_breakdown={},
             results=[],
             use_mathlib=use_mathlib,
+            use_structural_hints=use_structural_hints,
             prove_mode=prove_mode,
             repair_rounds=repair_rounds,
             mean_theorem_pass_rate=0.0,
@@ -254,6 +260,7 @@ def summarise_prover_results(
         error_breakdown=dict(sorted(err_counts.items())),
         results=results,
         use_mathlib=use_mathlib,
+        use_structural_hints=use_structural_hints,
         prove_mode=prove_mode,
         repair_rounds=repair_rounds,
         mean_theorem_pass_rate=mean_thm_rate,
@@ -312,7 +319,10 @@ class ProverBakeoffRunner:
         for k, v in expected.items():
             if k not in state:
                 # Legacy checkpoint missing new fields: only match if model/toolchain/compat agree
+                # and an explicitly enabled new feature (like structural hints) isn't being turned on.
                 if k in ("model_name", "lean_toolchain", "lean_compat"):
+                    return False
+                if k == "use_structural_hints" and bool(v):
                     return False
                 continue
             if state.get(k) != v:
@@ -388,6 +398,7 @@ class ProverBakeoffRunner:
                 repair_rounds=cfg.repair_rounds,
                 per_theorem_max_tokens=per_thm_max,
                 on_theorem=on_theorem,
+                use_structural_hints=cfg.use_structural_hints,
             )
             if (
                 cfg.fail_fast_on_400
@@ -430,6 +441,7 @@ class ProverBakeoffRunner:
                         per_theorem_winning_turn=dict(raw.get("per_theorem_winning_turn") or {}),
                         repairs_used=int(raw.get("repairs_used", 0)),
                         used_mathlib=bool(raw.get("used_mathlib", cfg.use_mathlib)),
+                        used_structural_hints=bool(raw.get("used_structural_hints", cfg.use_structural_hints)),
                         prove_mode=str(raw.get("prove_mode", cfg.prove_mode)),
                         prompt_style=str(raw.get("prompt_style", cfg.prompt_style)),
                     )
@@ -444,6 +456,7 @@ class ProverBakeoffRunner:
             attempts_per_world=cfg.attempts_per_world,
             results=ordered_results,
             use_mathlib=bool(state.get("use_mathlib", cfg.use_mathlib)),
+            use_structural_hints=bool(state.get("use_structural_hints", cfg.use_structural_hints)),
             prove_mode=str(state.get("prove_mode", cfg.prove_mode)),
             repair_rounds=int(state.get("repair_rounds", cfg.repair_rounds)),
         )

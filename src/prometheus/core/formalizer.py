@@ -30,6 +30,7 @@ from ..harness.client import ModelClient, ModelClientError
 from ..harness.prover import (
     PROVER_SYSTEM_PROMPT,
     REPAIR_USER_TEMPLATE,
+    StructuralProofHints,
     _CHEAT_PATTERN,
     _HASH_META_PATTERN,
     _extract_imports,
@@ -38,6 +39,8 @@ from ..harness.prover import (
     _strip_lean_fences,
     build_prover_messages,
     build_repair_message,
+    extract_structural_hints_from_tables,
+    render_structural_hint,
     validate_prover_source,
 )
 from ..lab.laws import LAW_NAMES
@@ -731,6 +734,19 @@ class FormalProofCertificate:
         return d
 
 
+def extract_hints_from_observations(
+    symbols: Sequence[str],
+    observations: Sequence[Observation],
+) -> StructuralProofHints:
+    """Extract blanket-safe structural Lean proof hints purely from observations."""
+    model = reconstruct_model(symbols, observations)
+    return extract_structural_hints_from_tables(
+        model.op_table,
+        model.f_table,
+        source_kind="blanket_observations",
+    )
+
+
 class Formalizer:
     """Closed-loop Discover -> Reconstruct -> Formalize -> Verify Lean 4 engine.
 
@@ -747,6 +763,7 @@ class Formalizer:
         client: ModelClient | None = None,
         prompt_style: str = "auto",
         repair_rounds: int = 0,
+        use_structural_hints: bool = True,
         event_log: EventLog | None = None,
     ) -> None:
         if lean_compat not in ("4.34", "4.9"):
@@ -763,6 +780,7 @@ class Formalizer:
         self.client = client
         self.prompt_style = prompt_style
         self.repair_rounds = max(0, int(repair_rounds))
+        self.use_structural_hints = bool(use_structural_hints)
         self.event_log = event_log
 
     def formalize(
@@ -801,8 +819,23 @@ class Formalizer:
             lean_err: str | None = None
             verified = False
             if proved or refuted:
+                structural_hint_text: str | None = None
+                if self.use_structural_hints:
+                    obs_hints = extract_structural_hints_from_tables(
+                        model.op_table,
+                        model.f_table,
+                        source_kind="blanket_observations",
+                    )
+                    structural_hint_text = render_structural_hint(
+                        obs_hints,
+                        theorem_name=None,
+                        lean_compat=self.lean_compat,
+                    )
                 messages = build_prover_messages(
-                    template, prompt_style=self.prompt_style, client=self.client
+                    template,
+                    prompt_style=self.prompt_style,
+                    client=self.client,
+                    structural_hint=structural_hint_text,
                 )
                 for r_idx in range(self.repair_rounds + 1):
                     try:

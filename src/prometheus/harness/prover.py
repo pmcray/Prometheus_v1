@@ -32,7 +32,7 @@ import dataclasses
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Sequence
 
 from ..lab.lean_layer import (
     assemble_world_proof_file,
@@ -144,6 +144,338 @@ def build_repair_message(
     return REPAIR_USER_TEMPLATE.format(error=(error or "").strip()[:1200], hint=hint)
 
 
+@dataclass(frozen=True)
+class StructuralProofHints:
+    """Concrete algebraic witnesses & structural tags for Lean 4 proof-plan guidance.
+
+    Hints are strictly advisory prompt context: :func:`validate_prover_source`
+    never weakens anti-cheat or statement-immutability validation.
+    """
+
+    n: int
+    identity_elem: int | None = None
+    inverse_map: dict[int, int] = field(default_factory=dict)
+    comm_counterexample: tuple[int, int] | None = None
+    assoc_counterexample: tuple[int, int, int] | None = None
+    idemp_counterexample: int | None = None
+    no_identity_witnesses: dict[int, tuple[int, str]] = field(default_factory=dict)
+    no_inverse_elem: int | None = None
+    f_involution_counterexample: int | None = None
+    f_homomorphism_counterexample: tuple[int, int] | None = None
+    f_bijective_collision: tuple[int, int] | None = None
+    f_missing_image: int | None = None
+    op_fixed_points: tuple[int, ...] = ()
+    f_fixed_points: tuple[int, ...] = ()
+    is_latin: bool = False
+    source_kind: str = "table"
+
+
+def extract_structural_hints_from_tables(
+    op_table: Sequence[Sequence[int | None]],
+    f_table: Sequence[int | None],
+    *,
+    source_kind: str = "table",
+) -> StructuralProofHints:
+    """Extract verifiable finite-algebra witnesses from complete or partial ``(op, f)`` tables.
+
+    Works identically on complete Cayley tables (prover bake-off) and partial
+    Markov-blanket reconstructions (closed-loop Formalizer, where unobserved
+    cells are ``None``).
+    """
+    n = len(op_table)
+    if n == 0:
+        return StructuralProofHints(n=0, source_kind=source_kind)
+
+    op_complete = all(
+        len(op_table[a]) == n and all(op_table[a][b] is not None for b in range(n))
+        for a in range(n)
+    )
+    f_complete = len(f_table) == n and all(f_table[a] is not None for a in range(n))
+
+    op_fixed = tuple(a for a in range(n) if op_table[a][a] == a)
+    f_fixed = tuple(a for a in range(n) if a < len(f_table) and f_table[a] == a)
+
+    is_latin = False
+    if op_complete:
+        target = set(range(n))
+        rows_ok = all(set(op_table[a]) == target for a in range(n))
+        cols_ok = all({op_table[a][b] for a in range(n)} == target for b in range(n))
+        is_latin = rows_ok and cols_ok
+
+    # Identity & per-candidate refuters
+    identity_elem: int | None = None
+    no_id_witnesses: dict[int, tuple[int, str]] = {}
+    possible_ids: list[int] = []
+    for e in range(n):
+        refuted = False
+        all_id_obs = True
+        for a in range(n):
+            ea = op_table[e][a]
+            ae = op_table[a][e]
+            if ea is not None and ea != a:
+                no_id_witnesses[e] = (a, "left")
+                refuted = True
+                break
+            if ae is not None and ae != a:
+                no_id_witnesses[e] = (a, "right")
+                refuted = True
+                break
+            if ea is None or ae is None:
+                all_id_obs = False
+        if not refuted:
+            possible_ids.append(e)
+            if all_id_obs and identity_elem is None:
+                identity_elem = e
+
+    # Inverses (relative to confirmed identity_elem)
+    inv_map: dict[int, int] = {}
+    no_inv_elem: int | None = None
+    if identity_elem is not None:
+        e = identity_elem
+        for a in range(n):
+            all_checked = True
+            found: int | None = None
+            for b in range(n):
+                ab = op_table[a][b]
+                ba = op_table[b][a]
+                if ab is None or ba is None:
+                    all_checked = False
+                    continue
+                if ab == e and ba == e:
+                    found = b
+                    break
+            if found is not None:
+                inv_map[a] = found
+            elif all_checked and no_inv_elem is None:
+                no_inv_elem = a
+
+    # Commutativity counterexample
+    comm_ce: tuple[int, int] | None = None
+    for a in range(n):
+        for b in range(a + 1, n):
+            ab, ba = op_table[a][b], op_table[b][a]
+            if ab is not None and ba is not None and ab != ba:
+                comm_ce = (a, b)
+                break
+        if comm_ce is not None:
+            break
+
+    # Associativity counterexample
+    assoc_ce: tuple[int, int, int] | None = None
+    for a in range(n):
+        for b in range(n):
+            ab = op_table[a][b]
+            if ab is None:
+                continue
+            for c in range(n):
+                bc = op_table[b][c]
+                if bc is None:
+                    continue
+                lhs = op_table[ab][c]
+                rhs = op_table[a][bc]
+                if lhs is not None and rhs is not None and lhs != rhs:
+                    assoc_ce = (a, b, c)
+                    break
+            if assoc_ce is not None:
+                break
+        if assoc_ce is not None:
+            break
+
+    # Idempotence counterexample
+    idemp_ce: int | None = None
+    for a in range(n):
+        aa = op_table[a][a]
+        if aa is not None and aa != a:
+            idemp_ce = a
+            break
+
+    # Unary counterexamples
+    finv_ce: int | None = None
+    for a in range(min(n, len(f_table))):
+        fa = f_table[a]
+        if fa is not None and fa < len(f_table):
+            ffa = f_table[fa]
+            if ffa is not None and ffa != a:
+                finv_ce = a
+                break
+
+    fhomo_ce: tuple[int, int] | None = None
+    for a in range(min(n, len(f_table))):
+        fa = f_table[a]
+        if fa is None:
+            continue
+        for b in range(min(n, len(f_table))):
+            fb = f_table[b]
+            ab = op_table[a][b]
+            if fb is None or ab is None or ab >= len(f_table):
+                continue
+            fab = f_table[ab]
+            fafb = op_table[fa][fb]
+            if fab is not None and fafb is not None and fab != fafb:
+                fhomo_ce = (a, b)
+                break
+        if fhomo_ce is not None:
+            break
+
+    fbij_col: tuple[int, int] | None = None
+    for a in range(min(n, len(f_table))):
+        fa = f_table[a]
+        if fa is None:
+            continue
+        for b in range(a + 1, min(n, len(f_table))):
+            if f_table[b] is not None and f_table[b] == fa:
+                fbij_col = (a, b)
+                break
+        if fbij_col is not None:
+            break
+
+    f_missing: int | None = None
+    if f_complete:
+        img = {int(v) for v in f_table if v is not None}
+        for target_val in range(n):
+            if target_val not in img:
+                f_missing = target_val
+                break
+
+    return StructuralProofHints(
+        n=n,
+        identity_elem=identity_elem,
+        inverse_map=inv_map,
+        comm_counterexample=comm_ce,
+        assoc_counterexample=assoc_ce,
+        idemp_counterexample=idemp_ce,
+        no_identity_witnesses=no_id_witnesses if len(possible_ids) == 0 else {},
+        no_inverse_elem=no_inv_elem,
+        f_involution_counterexample=finv_ce,
+        f_homomorphism_counterexample=fhomo_ce,
+        f_bijective_collision=fbij_col,
+        f_missing_image=f_missing,
+        op_fixed_points=op_fixed,
+        f_fixed_points=f_fixed,
+        is_latin=is_latin,
+        source_kind=source_kind,
+    )
+
+
+def extract_structural_hints_from_world(world: HiddenLawWorld) -> StructuralProofHints:
+    """Extract structural proof hints from the finite tables already exposed in *world*'s Lean template."""
+    syms = world.symbols
+    idx = {s: i for i, s in enumerate(syms)}
+    op_dict, f_dict = world.true_tables()
+    op_table = [[idx[op_dict[(a, b)]] for b in syms] for a in syms]
+    f_table = [idx[f_dict[a]] for a in syms]
+    return extract_structural_hints_from_tables(op_table, f_table, source_kind="table")
+
+
+def _fin_lit(k: int) -> str:
+    return f"⟨{k}, by decide⟩"
+
+
+def render_structural_hint(
+    hints: StructuralProofHints,
+    *,
+    theorem_name: str | None = None,
+    lean_compat: str = "4.9",
+) -> str:
+    """Render concise Lean 4 proof-plan hints tailored to *theorem_name* (or whole-file)."""
+    if hints.n <= 0:
+        return ""
+
+    tags: list[str] = [f"carrier Fin {hints.n}"]
+    if hints.is_latin:
+        tags.append("Latin square (cancellative)")
+    if hints.identity_elem is not None:
+        tags.append(f"identity e = {_fin_lit(hints.identity_elem)}")
+    if hints.op_fixed_points:
+        tags.append(f"op fixpoints={list(hints.op_fixed_points)}")
+    if hints.f_fixed_points:
+        tags.append(f"f fixpoints={list(hints.f_fixed_points)}")
+    lines: list[str] = [
+        f"Structural proof-plan hints ({hints.source_kind}, Lean {lean_compat}): " + "; ".join(tags) + "."
+    ]
+
+    def _add_for(name: str) -> None:
+        if name == "has_identity" and hints.identity_elem is not None:
+            e = _fin_lit(hints.identity_elem)
+            lines.append(
+                f"- has_identity witness: e = {e} (e.g. `refine ⟨{e}, ?_⟩; decide` or `by decide`)."
+            )
+        elif name == "has_inverses" and hints.identity_elem is not None and len(hints.inverse_map) == hints.n:
+            e = _fin_lit(hints.identity_elem)
+            pairs = ", ".join(f"{a}↦{hints.inverse_map[a]}" for a in sorted(hints.inverse_map))
+            lines.append(
+                f"- has_inverses witness: e = {e}, inverse map {{{pairs}}} "
+                f"(use `by decide` or `refine ⟨{e}, by decide, ?_⟩`)."
+            )
+        elif name in ("not_commutative", "witness_not_commutative") and hints.comm_counterexample is not None:
+            a, b = hints.comm_counterexample
+            lines.append(
+                f"- commutativity counterexample: a = {_fin_lit(a)}, b = {_fin_lit(b)} "
+                f"(op a b ≠ op b a; instantiate via `intro h; have := h {_fin_lit(a)} {_fin_lit(b)}; revert this; decide`)."
+            )
+        elif name in ("not_associative", "witness_not_associative") and hints.assoc_counterexample is not None:
+            a, b, c = hints.assoc_counterexample
+            lines.append(
+                f"- associativity counterexample: a = {_fin_lit(a)}, b = {_fin_lit(b)}, c = {_fin_lit(c)} "
+                f"(instantiate via `intro h; have := h {_fin_lit(a)} {_fin_lit(b)} {_fin_lit(c)}; revert this; decide`)."
+            )
+        elif name in ("not_idempotent", "witness_not_idempotent") and hints.idemp_counterexample is not None:
+            a = hints.idemp_counterexample
+            lines.append(
+                f"- idempotence counterexample: a = {_fin_lit(a)} (op a a ≠ a)."
+            )
+        elif name in ("not_has_identity", "witness_not_has_identity") and hints.no_identity_witnesses:
+            summary = ", ".join(
+                f"{e} refuted by a={a} ({side})"
+                for e, (a, side) in sorted(hints.no_identity_witnesses.items())
+            )
+            lines.append(f"- no-identity refuters per candidate e: {summary} (`by decide`).")
+        elif name in ("not_has_inverses", "witness_not_has_inverses", "witness_not_has_inverses_no_id"):
+            if hints.no_inverse_elem is not None and hints.identity_elem is not None:
+                lines.append(
+                    f"- non-invertible element for e = {_fin_lit(hints.identity_elem)}: "
+                    f"a = {_fin_lit(hints.no_inverse_elem)} has no two-sided inverse (`by decide`)."
+                )
+            elif hints.no_identity_witnesses:
+                lines.append("- no two-sided identity exists, so `has_inverses` is refuted (`by decide`).")
+        elif name in ("not_f_involution", "witness_not_f_involution") and hints.f_involution_counterexample is not None:
+            a = hints.f_involution_counterexample
+            lines.append(f"- f_involution counterexample: a = {_fin_lit(a)} (f (f a) ≠ a).")
+        elif name in ("not_f_homomorphism", "witness_not_f_homomorphism") and hints.f_homomorphism_counterexample is not None:
+            a, b = hints.f_homomorphism_counterexample
+            lines.append(
+                f"- f_homomorphism counterexample: a = {_fin_lit(a)}, b = {_fin_lit(b)} (f (op a b) ≠ op (f a) (f b))."
+            )
+        elif name in ("not_f_bijective", "witness_not_f_bijective"):
+            if hints.f_bijective_collision is not None:
+                a, b = hints.f_bijective_collision
+                lines.append(
+                    f"- f_bijective collision witness: a = {_fin_lit(a)}, b = {_fin_lit(b)} (a ≠ b ∧ f a = f b)."
+                )
+            elif hints.f_missing_image is not None:
+                lines.append(
+                    f"- f_bijective non-surjective witness: b = {_fin_lit(hints.f_missing_image)} has no preimage."
+                )
+        elif name in (
+            "commutative", "associative", "idempotent",
+            "f_involution", "f_homomorphism", "f_injective", "f_surjective",
+        ):
+            lines.append(
+                f"- {name} holds over finite Fin {hints.n}: `by decide` closes the decidable goal directly without heavy simp loops."
+            )
+
+    if theorem_name is not None:
+        _add_for(theorem_name)
+    else:
+        for thm in (
+            "has_identity", "has_inverses", "not_commutative", "not_associative",
+            "not_idempotent", "not_has_identity", "not_has_inverses",
+            "not_f_involution", "not_f_homomorphism", "not_f_bijective",
+        ):
+            _add_for(thm)
+    return "\n".join(lines)
+
+
 @dataclass
 class ProverResult:
     seed: int
@@ -163,6 +495,7 @@ class ProverResult:
     per_theorem_winning_turn: dict[str, int] = field(default_factory=dict)
     repairs_used: int = 0
     used_mathlib: bool = False
+    used_structural_hints: bool = False
     prove_mode: str = "whole_file"
     prompt_style: str = "standard"
 
@@ -188,19 +521,21 @@ def build_prover_messages(
     *,
     prompt_style: str = "auto",
     client: Any | None = None,
+    structural_hint: str | None = None,
 ) -> list[dict[str, str]]:
     """Build chat messages tailored to *prompt_style* (``'goedel_v2'`` or ``'standard'``)."""
     resolved = resolve_prompt_style(prompt_style, client)
+    hint_block = f"\n\n{structural_hint.strip()}" if (structural_hint and structural_hint.strip()) else ""
     if resolved == "goedel_v2":
         return [
             {
                 "role": "user",
-                "content": GOEDEL_V2_USER_TEMPLATE.format(template=template.strip()),
+                "content": GOEDEL_V2_USER_TEMPLATE.format(template=template.strip()) + hint_block,
             }
         ]
     return [
         {"role": "system", "content": PROVER_SYSTEM_PROMPT},
-        {"role": "user", "content": template},
+        {"role": "user", "content": template + hint_block},
     ]
 
 
@@ -413,6 +748,7 @@ def _attempt_prove_template(
     project_dir: str | Any | None,
     use_lake_env: bool | None,
     max_tokens_override: int | None = None,
+    structural_hint: str | None = None,
 ) -> tuple[bool, str | None, int, int | None, str | None, str | None, int, int | None]:
     """Run pass@k + optional compiler-feedback repair rounds for one Lean template.
 
@@ -431,7 +767,12 @@ def _attempt_prove_template(
             if attempt > 1 and hasattr(client, "temperature"):
                 client.temperature = sample_temperature
 
-            messages = build_prover_messages(template, prompt_style=prompt_style, client=client)
+            messages = build_prover_messages(
+                template,
+                prompt_style=prompt_style,
+                client=client,
+                structural_hint=structural_hint,
+            )
 
             for r_idx in range(n_repairs + 1):
                 if r_idx > 0:
@@ -500,6 +841,8 @@ def run_prover_episode(
     repair_rounds: int = 0,
     per_theorem_max_tokens: int | None = None,
     on_theorem: Any = None,
+    use_structural_hints: bool = False,
+    structural_hints: StructuralProofHints | None = None,
 ) -> ProverResult:
     """Run one Lean proof-generation episode against *client* and verify with Lean.
 
@@ -519,6 +862,12 @@ def run_prover_episode(
 
     resolved_style = resolve_prompt_style(prompt_style, client)
     use_lake_env = True if use_mathlib else None
+    hints_obj: StructuralProofHints | None = (
+        structural_hints
+        if structural_hints is not None
+        else (extract_structural_hints_from_world(world) if use_structural_hints else None)
+    )
+    hints_enabled = hints_obj is not None
     t0 = time.monotonic()
 
     if prove_mode == "whole_file":
@@ -528,6 +877,11 @@ def run_prover_episode(
         thm_names = [
             sig.split()[1] for sig in _theorem_signatures(template) if len(sig.split()) >= 2
         ]
+        whole_hint = (
+            render_structural_hint(hints_obj, theorem_name=None, lean_compat=lean_compat)
+            if hints_obj is not None
+            else None
+        )
         ok, _src, used_att, win_att, last_err, last_kind, repairs, win_turn = _attempt_prove_template(
             template,
             client,
@@ -538,6 +892,7 @@ def run_prover_episode(
             lean_timeout=lean_timeout,
             project_dir=project_dir,
             use_lake_env=use_lake_env,
+            structural_hint=whole_hint,
         )
         return ProverResult(
             seed=world.seed,
@@ -557,6 +912,7 @@ def run_prover_episode(
             per_theorem_winning_turn={name: win_turn for name in thm_names} if (ok and win_turn is not None) else {},
             repairs_used=repairs,
             used_mathlib=use_mathlib,
+            used_structural_hints=hints_enabled,
             prove_mode=prove_mode,
             prompt_style=resolved_style,
         )
@@ -579,6 +935,11 @@ def run_prover_episode(
     n_total = len(thm_sources)
 
     for thm_idx, (thm_name, thm_tpl) in enumerate(thm_sources, start=1):
+        thm_hint = (
+            render_structural_hint(hints_obj, theorem_name=thm_name, lean_compat=lean_compat)
+            if hints_obj is not None
+            else None
+        )
         ok, verified_src, used_att, win_att, err, kind, repairs, win_turn = _attempt_prove_template(
             thm_tpl,
             client,
@@ -590,6 +951,7 @@ def run_prover_episode(
             project_dir=project_dir,
             use_lake_env=use_lake_env,
             max_tokens_override=per_theorem_max_tokens,
+            structural_hint=thm_hint,
         )
         total_attempts += used_att
         total_repairs += repairs
@@ -669,6 +1031,7 @@ def run_prover_episode(
                 per_theorem_winning_turn=per_win_turn,
                 repairs_used=total_repairs,
                 used_mathlib=use_mathlib,
+                used_structural_hints=hints_enabled,
                 prove_mode=prove_mode,
                 prompt_style=resolved_style,
             )
@@ -696,6 +1059,7 @@ def run_prover_episode(
                 per_theorem_winning_turn=per_win_turn,
                 repairs_used=total_repairs,
                 used_mathlib=use_mathlib,
+                used_structural_hints=hints_enabled,
                 prove_mode=prove_mode,
                 prompt_style=resolved_style,
             )
@@ -716,6 +1080,7 @@ def run_prover_episode(
             per_theorem_winning_turn=per_win_turn,
             repairs_used=total_repairs,
             used_mathlib=use_mathlib,
+            used_structural_hints=hints_enabled,
             prove_mode=prove_mode,
             prompt_style=resolved_style,
         )
@@ -738,6 +1103,7 @@ def run_prover_episode(
         per_theorem_winning_turn=per_win_turn,
         repairs_used=total_repairs,
         used_mathlib=use_mathlib,
+        used_structural_hints=hints_enabled,
         prove_mode=prove_mode,
         prompt_style=resolved_style,
     )
