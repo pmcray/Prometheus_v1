@@ -39,7 +39,8 @@ from ..lab.laws import LAW_NAMES
 from ..lab.world import HiddenLawWorld
 from ..runtime.gate import Gate
 from .agent import CognitiveAgent
-from .blanket import DEFAULT_ESSENTIAL_BOUNDS, EssentialBounds, EssentialMetrics
+from .blanket import DEFAULT_ESSENTIAL_BOUNDS, EssentialBounds, EssentialMetrics, RestrictedWorld
+from .formalizer import Formalizer
 from .harness_loader import (
     HarnessValidationError,
     LoadedHarness,
@@ -466,6 +467,7 @@ class ProposalOutcome:
     incumbent_dev_accuracy: float
     diagnosis: StressDiagnosis
     files: tuple[str, ...]
+    certificates_attached: int = 0
 
 
 def _clamp(val: float, lo: float, hi: float) -> float:
@@ -1001,6 +1003,9 @@ class AshbyProposer:
         audit_budget: float = 500.0,
         use_transfer: bool = True,
         include_proxy_score: bool = True,
+        attach_formal_certificates: bool = False,
+        formalize_lean: bool = False,
+        formalize_lean_compat: str = "4.34",
         archive: ParetoArchive | None = None,
         world_factory: Any = None,
         rng_seed: int = 0,
@@ -1120,9 +1125,27 @@ class AshbyProposer:
             transfer=transfer,
             rng_seed=rng_seed + 1000,
         )
-        audit_claims = audit_agent.evaluate_audit_seeds(
-            audit_seeds, noise=noise, budget=audit_budget
-        )
+        audit_certificates: dict[str, dict[str, Any]] = {}
+        if attach_formal_certificates:
+            audit_claims: dict[str, dict[str, bool]] = {}
+            form = Formalizer(lean_compat=formalize_lean_compat)
+            for idx_a, s in enumerate(audit_seeds):
+                w_a = HiddenLawWorld(seed=s, noise=noise, budget=audit_budget)
+                ep_a = audit_agent.run_episode(RestrictedWorld(w_a), learn=False, episode_idx=idx_a)
+                audit_claims[str(s)] = dict(ep_a.claims)
+                cert = form.formalize(
+                    symbols=audit_agent.last_symbols,
+                    observations=audit_agent.last_observations,
+                    claims=ep_a.claims,
+                    seed=s,
+                    verify=formalize_lean,
+                )
+                if cert.verified and cert.n_verified_laws > 0:
+                    audit_certificates[str(s)] = cert.to_dict(include_source=True)
+        else:
+            audit_claims = audit_agent.evaluate_audit_seeds(
+                audit_seeds, noise=noise, budget=audit_budget
+            )
 
         # Stage and publish content-hashed bundle + audit_claims.json + .ready sentinel
         ex_path = Path(exchange)
@@ -1149,6 +1172,10 @@ class AshbyProposer:
         (staging_dir / "audit_claims.json").write_text(
             json.dumps(audit_claims, indent=2, sort_keys=True), encoding="utf-8"
         )
+        if attach_formal_certificates:
+            (staging_dir / "audit_certificates.json").write_text(
+                json.dumps(audit_certificates, indent=2, sort_keys=True), encoding="utf-8"
+            )
         staging_dir.rename(proposal_dir)
         (proposal_dir / ".ready").write_text(bundle.variant_hash + "\n", encoding="utf-8")
 
@@ -1163,6 +1190,7 @@ class AshbyProposer:
             incumbent_dev_accuracy=incumbent_eval.dev_accuracy,
             diagnosis=diagnosis,
             files=tuple(sorted(best_files)),
+            certificates_attached=len(audit_certificates),
         )
 
         if self.event_log is not None:

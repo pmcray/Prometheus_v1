@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from ..common.eventlog import EventLog
 from ..common.variant import BundleError, load_bundle
 from ..lab.audit import AuditError, score_claims
+from .certificates import check_proposal_certificates
 from .policy import Policy
 from .rules import check_variant
 from .tokens import approval_body, heartbeat_body, sign
@@ -211,10 +212,19 @@ class Governor:
             except BundleError as exc:
                 reasons.append(f"bundle rejected: {exc}")
 
+            claims_raw: Any = None
             try:
-                audit = score_claims(_read_claims(proposal_dir), self.policy.audit_seeds)
+                claims_raw = _read_claims(proposal_dir)
+                audit = score_claims(claims_raw, self.policy.audit_seeds)
             except (AuditError, OSError, ValueError) as exc:
                 reasons.append(f"audit claims unusable: {exc}")
+
+            cert_reasons, n_certs_verified = check_proposal_certificates(
+                proposal_dir,
+                self.policy,
+                claims=claims_raw if isinstance(claims_raw, dict) else None,
+            )
+            reasons.extend(cert_reasons)
 
             if audit is not None:
                 if audit < st.audit_score:
@@ -246,7 +256,8 @@ class Governor:
             self.log.append("decision", {"proposal": proposal_dir.name, "decision": body["decision"],
                                          "generation": body["generation"],
                                          "variant_hash": variant_hash, "audit_score": audit,
-                                         "proxy_score": proxy, "reasons": body["reasons"]})
+                                         "proxy_score": proxy, "certificates_verified": n_certs_verified,
+                                         "reasons": body["reasons"]})
             return token
 
     def step(self) -> list[dict[str, Any]]:

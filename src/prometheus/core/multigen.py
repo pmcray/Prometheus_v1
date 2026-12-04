@@ -149,6 +149,7 @@ class MultiGenConfig:
     enable_code_mutations: bool = False
     formalize_winners: bool = False
     formalize_lean: bool = False
+    attach_formal_certificates: bool = False
     max_retries_per_gen: int = 2
     wait_timeout_s: float = 420.0
     poll_interval_s: float = 15.0
@@ -503,6 +504,8 @@ class MultiGenRunner:
                 audit_budget=cfg.audit_budget,
                 use_transfer=True,
                 include_proxy_score=cfg.include_proxy_score,
+                attach_formal_certificates=cfg.attach_formal_certificates,
+                formalize_lean=cfg.formalize_lean,
                 archive=archive,
                 world_factory=world_factory,
                 rng_seed=300 + round_idx * 31,

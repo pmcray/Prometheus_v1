@@ -23,7 +23,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from ..common.eventlog import read_log, verify_log
 from ..common.variant import BundleError, load_bundle
+from .certificates import check_proposal_certificates
 from .keys import load_public_key_hex
+from .policy import Policy
 from .tokens import TokenError, verify
 
 
@@ -103,6 +105,7 @@ def verify_run_integrity(
     public_key_hex: str | None = None,
     prometheus_dir: Path | str | None = None,
     require_public_key: bool = False,
+    verify_certificate_lean: bool | None = None,
 ) -> RunIntegrityReport:
     """Perform a complete read-only cryptographic audit of a Prometheus v1 run."""
     ex = Path(exchange)
@@ -134,8 +137,9 @@ def verify_run_integrity(
             )
         )
 
-    # Optional policy.json for run_id binding
+    # Optional policy.json for run_id binding & proof-carrying certificate rules
     expected_run_id: str | None = None
+    loaded_policy: Policy | None = None
     if gov is not None and (gov / "policy.json").is_file():
         pol_obj, pol_err = _safe_json(gov / "policy.json")
         if pol_err or not isinstance(pol_obj, dict):
@@ -144,7 +148,14 @@ def verify_run_integrity(
             checks.append(AuditCheck("policy", False, msg))
         else:
             expected_run_id = str(pol_obj.get("run_id") or "") or None
-            checks.append(AuditCheck("policy", True, f"run_id={expected_run_id}"))
+            try:
+                loaded_policy = Policy.load(gov / "policy.json")
+            except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
+                msg = f"policy.json invalid: {exc}"
+                errors.append(msg)
+                checks.append(AuditCheck("policy", False, msg))
+            else:
+                checks.append(AuditCheck("policy", True, f"run_id={expected_run_id}"))
 
     # 1. Hash-chained event logs
     log_paths: list[tuple[str, Path]] = []
@@ -342,6 +353,57 @@ def verify_run_integrity(
         )
     )
 
+    # 4b. Proof-carrying proposal certificates (audit_certificates.json)
+    cert_errors: list[str] = []
+    n_certs_verified_total = 0
+    n_cert_proposals = 0
+    if approved_entries:
+        for _gen, prop_name, _vhash, _phash in approved_entries:
+            pdir = proposals_dir / prop_name
+            if not pdir.is_dir():
+                continue
+            has_cert_file = (pdir / "audit_certificates.json").exists() or (pdir / "audit_certificates.json").is_symlink()
+            need_cert_check = has_cert_file or (loaded_policy is not None and loaded_policy.require_formal_certificates)
+            if not need_cert_check:
+                continue
+            n_cert_proposals += 1
+            claims_raw, _ = _safe_json(pdir / "audit_claims.json")
+            if loaded_policy is not None:
+                eff_policy = loaded_policy
+            else:
+                # Without policy.json, infer audit seeds from attached claims/certs and fail closed on any forgery
+                inferred_seeds: list[int] = []
+                if isinstance(claims_raw, dict):
+                    inferred_seeds = [int(k) for k in claims_raw if str(k).isdigit()]
+                eff_policy = Policy(
+                    run_id=expected_run_id or "unknown",
+                    audit_seeds=inferred_seeds,
+                    model_pins={},
+                    require_formal_certificates=False,
+                    verify_certificate_lean=bool(verify_certificate_lean),
+                )
+            c_errs, c_cnt = check_proposal_certificates(
+                pdir,
+                eff_policy,
+                claims=claims_raw if isinstance(claims_raw, dict) else None,
+                verify_lean=verify_certificate_lean,
+            )
+            n_certs_verified_total += c_cnt
+            for ce in c_errs:
+                cert_errors.append(f"{prop_name}: {ce}")
+
+    if n_cert_proposals > 0 or (loaded_policy is not None and loaded_policy.require_formal_certificates):
+        errors.extend(cert_errors)
+        checks.append(
+            AuditCheck(
+                "formal_certificates",
+                not cert_errors,
+                f"{n_certs_verified_total} certificate(s) verified across {n_cert_proposals} approved proposal(s)"
+                if not cert_errors
+                else "; ".join(cert_errors),
+            )
+        )
+
     # 5. Audit non-regression, zero proxy-only gains & state.json parity (from governor home)
     gov_errors: list[str] = []
     dec_approvals = 0
@@ -433,6 +495,7 @@ def verify_run_integrity(
             "approvals": n_approvals,
             "vetoes": n_vetoes,
             "bundles_verified": n_bundles_checked,
+            "certificates_verified": n_certs_verified_total,
             "max_approved_generation": max((g for g, *_ in approved_entries), default=0),
         },
     )

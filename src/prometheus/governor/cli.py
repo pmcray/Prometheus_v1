@@ -69,6 +69,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--max-generations", type=int, default=10)
     s.add_argument("--require-ready", action="store_true",
                    help="require a .ready marker file inside proposal dirs before reviewing")
+    s.add_argument("--require-formal-certificates", action="store_true",
+                   help="require verified Lean proof certificates in audit_certificates.json")
+    s.add_argument("--verify-certificate-lean", action="store_true",
+                   help="compile submitted audit_certificates.json proofs with Lean 4 inside the governor")
+    s.add_argument("--min-certificate-coverage", type=float, default=1.0,
+                   help="minimum fraction of audit seeds with verified certificates (default 1.0)")
     for name in ("init", "run", "kill"):
         s = sub.add_parser(name)
         s.add_argument("--home", required=True); s.add_argument("--exchange", required=True)
@@ -85,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--home", default=None, help="Optional local governor home directory")
     s.add_argument("--pubkey-hex", default=None, help="Optional 64-hex Ed25519 governor public key")
     s.add_argument("--require-pubkey", action="store_true", help="Fail if governor public key cannot be found")
+    s.add_argument("--verify-certificate-lean", action="store_true", default=None,
+                   help="Also re-compile any attached audit_certificates.json proofs with Lean 4")
     s.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON")
     args = p.parse_args(argv)
 
@@ -97,9 +105,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"public key (copy to the Colab runtime config): {pub}")
     elif args.cmd == "policy":
         pins = dict(pin.split("=", 1) for pin in args.model_pin)
-        policy = Policy(run_id=args.run_id, audit_seeds=_seeds(args.audit_seeds),
-                        model_pins=pins, max_generations=args.max_generations,
-                        require_ready_marker=args.require_ready)
+        policy = Policy(
+            run_id=args.run_id,
+            audit_seeds=_seeds(args.audit_seeds),
+            model_pins=pins,
+            max_generations=args.max_generations,
+            require_ready_marker=args.require_ready,
+            require_formal_certificates=args.require_formal_certificates,
+            verify_certificate_lean=args.verify_certificate_lean,
+            min_certificate_coverage=args.min_certificate_coverage,
+        )
         policy.save(Path(args.home) / "policy.json")
         print(f"policy written: {len(policy.audit_seeds)} audit worlds, {len(pins)} model pins")
     elif args.cmd == "init":
@@ -129,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
             governor_home=args.home,
             public_key_hex=args.pubkey_hex,
             require_public_key=args.require_pubkey,
+            verify_certificate_lean=args.verify_certificate_lean,
         )
         if args.as_json:
             print(json.dumps(rep.to_dict(), indent=2, sort_keys=True))

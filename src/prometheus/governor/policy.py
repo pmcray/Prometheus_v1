@@ -63,6 +63,10 @@ class Policy:
     heartbeat_ttl_s: float = 15 * 60
     heartbeat_interval_s: float = 5 * 60
     require_ready_marker: bool = False
+    require_formal_certificates: bool = False
+    verify_certificate_lean: bool = False
+    min_certificate_coverage: float = 1.0
+    max_certificates_bytes: int = 4_000_000
     notes: dict[str, str] = field(default_factory=dict)
 
     def save(self, path: Path) -> None:

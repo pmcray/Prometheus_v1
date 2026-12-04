@@ -46,8 +46,8 @@ says otherwise.
 ## Commands
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
-pytest -q                     # 351 tests (including live Lean 4.34 & 4.9 compilation + Phase 1-5 & v0.7.0 suites)
-pytest -q -k redteam          # 140 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, verifier, observatory)
+pytest -q                     # 386 tests (including live Lean 4.34 & 4.9 compilation + Phase 1-5, v0.7.0 & v0.8.0 WP1-3 suites)
+pytest -q -k redteam          # 160 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, certificates, verifier, observatory)
 prometheus-governor --help
 prometheus-governor verify --help
 prometheus-observatory --help
@@ -164,6 +164,29 @@ Done (code, tests, workstation deployment, and live Colab verification):
   - Observatory **Cryptographic Audit Integrity** badge/card, **Formal Proof Certificates** viewer,
     safe `?refresh=<sec>` toggle, **Multi-Run Comparison (Deltas vs Active)**, `prometheus-report
     --compare`, and Colab Cell 4j (34-cell notebook).
+- **v0.8.0 WP1–WP3 (Prover Reliability, Tier-2 Mastery, Structural Lemma Handoff & Proof-Carrying Governance):**
+  - Context-aware `ProverBakeoffRunner` `max_tokens` clamping (`spec_min_max_model_len`,
+    `per_theorem_max_tokens=2048` on 4096-context models) + fail-fast on fatal HTTP 400 without
+    poisoning checkpoints; auditable dry-run/rollback `deploy/upgrade-governor.sh` and fixed
+    `COLAB_RUNBOOK.md` `verify --home` snippet.
+  - **WP1:** 2-state quiet/burst HMM + ascertainment-corrected exact Bayesian noise-grid filter
+    (`burst_probability`), large-carrier (`n >= 7`) inverse-witness calibration, blanket-safe
+    tool telemetry, and EFE-gated `TOOL_BURST_RESILIENT_SCHEDULER` / `TOOL_LARGE_CARRIER_HUNTER`
+    slashing Tier-2 bound violations from `56%–100%` to `0%–12%` across 32 worlds while lifting
+    `bursty_noise_b60` (`+4.7%` on `600–615`, `+8.6%` on held-out `700–715`) and `large_carrier_b40`
+    (`88.3% → 91.4%`, `0/16` violations).
+  - **WP2:** Cortex ↔ Prover `StructuralProofHints` (`extract_structural_hints_from_tables` /
+    `extract_structural_hints_from_world` / blanket-only `extract_hints_from_observations` +
+    `render_structural_hint`) wired into `build_prover_messages`, `run_prover_episode`,
+    `ProverBakeoffConfig(use_structural_hints=...)` (checkpoint-fingerprinted), and `Formalizer`
+    with live Lean 4.9.0 witness-guided proof verification and strict anti-cheat preservation.
+  - **WP3:** Proof-carrying governance (`src/prometheus/governor/certificates.py`, opt-in `Policy`
+    `require_formal_certificates` / `verify_certificate_lean` / `min_certificate_coverage`,
+    fail-closed validation in `Governor.review()` and `verify_run_integrity()`, CLI flags on
+    `prometheus-governor policy` & `verify`, and `attach_formal_certificates` in `AshbyProposer`
+    & `MultiGenConfig`) checking SHA-256 binding, Lean anti-cheat, canonical `def op`/`f`/`opObs`/`fObs`
+    accessors, canonical theorem propositions, canonical `HiddenLawWorld(seed)` table parity, and
+    optional live Lean 4 compilation — verified by 20 new tests in `tests/test_redteam_v08.py`.
 
 Next (Live Colab GPU Execution — see `COLAB_RUNBOOK.md`):
 1. Run `prometheus-preflight` and `prometheus-governor verify --exchange /var/lib/prometheus-governor/drive/run-001 --home /var/lib/prometheus-governor/home`, upload `dist/prometheus_v1-0.7.0-py3-none-any.whl` to Drive, and review optional `deploy/rclone-sync.sh` update.
