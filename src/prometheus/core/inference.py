@@ -416,6 +416,11 @@ class ExactBayesianBackend:
         self.shift_decay_count: int = 0
         self._noise_alpha: float = 0.3
         self._noise_beta: float = 5.7
+        self._noise_grid: tuple[float, ...] = ()
+        self._noise_prior_log: list[float] = []
+        self._noise_log_post: list[float] = []
+        self._burst_prob: float = 0.10
+        self._burst_noise_rate: float = 0.35
         self._repeat_probes: int = 0
         self._repeat_disagreements: int = 0
         self.noise_updates: int = 0
@@ -425,6 +430,19 @@ class ExactBayesianBackend:
     def effective_noise(self) -> float:
         """Current effective observation noise rate used for Bayesian updates."""
         return self._eff_noise
+
+    @property
+    def burst_probability(self) -> float:
+        """2-state HMM posterior probability that the channel is currently in a noise burst."""
+        return self._burst_prob
+
+    def cell_observation_count(self, action: ExperimentAction) -> float:
+        """Return the (possibly decayed) observation count accumulated for *action*'s cell."""
+        if action.kind == "combine":
+            i, j = self._index[action.args[0]], self._index[action.args[1]]
+            return float(self._op_totals[i][j])
+        i = self._index[action.args[0]]
+        return float(self._f_totals[i])
 
     def _set_effective_noise(self, eff_noise: float, *, refresh_posteriors: bool = False) -> None:
         eff = min(max(float(eff_noise), self.params.noise_floor), 1.0 - 1e-6)
@@ -470,6 +488,7 @@ class ExactBayesianBackend:
         strength = max(float(self.params.adaptive_noise_prior_strength), 0.5)
         self._noise_alpha = base_eff * strength
         self._noise_beta = (1.0 - base_eff) * strength
+        self._init_noise_filter(base_eff, strength)
         self._repeat_probes = 0
         self._repeat_disagreements = 0
         self.noise_updates = 0
@@ -559,6 +578,48 @@ class ExactBayesianBackend:
                 self._f_q[i] = self._cell_posterior_from_counts(fcounts, self._f_totals[i])
         self.set_prior(UNIFORM_JOINT_PRIOR)
 
+    def _init_noise_filter(self, base_eff: float, strength: float) -> None:
+        """Initialize the discrete Bayesian noise grid and 2-state quiet/burst HMM."""
+        r_lo = min(max(base_eff, self.params.noise_floor), 0.99)
+        r_hi = max(r_lo, min(float(self.params.adaptive_noise_max), 0.95))
+        if r_hi <= r_lo + 1e-6:
+            grid = (r_lo,)
+        else:
+            k = 9
+            step = (r_hi - r_lo) / (k - 1)
+            grid = tuple(r_lo + idx * step for idx in range(k))
+        self._noise_grid = grid
+        # Exponentially decaying prior away from nominal base_eff so clean runs stay anchored
+        # while genuine high-noise / burst episodes shift smoothly via exact likelihoods.
+        prior_log = [
+            -strength * 2.2 * abs(r - r_lo)
+            for r in grid
+        ]
+        self._noise_prior_log = list(prior_log)
+        self._noise_log_post = list(prior_log)
+        self._burst_noise_rate = min(r_hi, max(0.35, 3.0 * r_lo))
+        self._burst_prob = 0.08
+
+    def _cell_pred_prob(
+        self, counts: Sequence[float], total: float, y: int, noise_rate: float
+    ) -> float:
+        """Exact predictive probability ``P(Y_new = y | counts, noise_rate)`` for a cell."""
+        n = self._n
+        if total <= 0.0:
+            return 1.0 / n
+        eff = min(max(float(noise_rate), self.params.noise_floor), 1.0 - 1e-6)
+        p_hit = (1.0 - eff) + eff / n
+        p_miss = eff / n
+        delta = math.log(p_hit / p_miss)
+        max_c = counts[0]
+        for c in counts[1:]:
+            if c > max_c:
+                max_c = c
+        _exp = math.exp
+        exps = [_exp((c - max_c) * delta) for c in counts]
+        qy = exps[y] / sum(exps)
+        return max(p_miss + (p_hit - p_miss) * qy, 1e-12)
+
     def _maybe_global_shift_decay(
         self,
         gamma: float,
@@ -606,32 +667,90 @@ class ExactBayesianBackend:
                 strength = max(float(self.params.adaptive_noise_prior_strength), 0.5)
                 self._noise_alpha = self._base_eff_noise * strength
                 self._noise_beta = (1.0 - self._base_eff_noise) * strength
+                self._init_noise_filter(self._base_eff_noise, strength)
                 self._set_effective_noise(self._base_eff_noise, refresh_posteriors=True)
             return True
         return False
 
     def _maybe_update_adaptive_noise(
         self,
+        counts: Sequence[float],
         prev_tot: float,
-        q_max: float,
+        y: int,
         disagreed: bool,
-    ) -> None:
-        """Online Bayesian channel-noise estimator from repeat-probe agreement/disagreement."""
-        if not self.params.adaptive_noise or prev_tot < 0.8 or q_max < 0.60:
-            return
+    ) -> float:
+        """2-state Burst-Regime HMM + exact Bayesian noise-grid estimator.
+
+        Returns the per-observation reliability weight in ``(0, 1]`` used to
+        prevent transient burst outliers from tying or overwriting clean quiet
+        observations, while updating the calibrated episode ``effective_noise``.
+        """
+        if not self.params.adaptive_noise:
+            return 1.0
+
+        # 2-state HMM transition: P(BURST|QUIET)=0.15, P(QUIET|BURST)=0.25 (mean burst ~4)
+        p_qb = 0.15
+        p_bq = 0.25
+        if prev_tot < 0.8:
+            # Fresh cell observation: decay elevated burst state smoothly toward quiet, and
+            # add a small ascertainment-bias correction to the noise-grid posterior because
+            # active inference selectively re-probes anomalous cells while leaving clean
+            # single-sample cells unrepeated.
+            self._burst_prob = self._burst_prob * (1.0 - p_bq) + 0.08 * p_bq
+            if len(self._noise_grid) > 1 and self._repeat_probes > 0:
+                _log = math.log
+                n = self._n
+                w_fresh = 0.18
+                for g, r_g in enumerate(self._noise_grid):
+                    p_clean = max((1.0 - r_g) + r_g / n, 1e-12)
+                    self._noise_log_post[g] += w_fresh * _log(p_clean)
+                lse = _logsumexp(self._noise_log_post)
+                r_hat = sum(
+                    math.exp(self._noise_log_post[g] - lse) * r_g
+                    for g, r_g in enumerate(self._noise_grid)
+                )
+                r_hat = min(max(r_hat, self._base_eff_noise), float(self.params.adaptive_noise_max))
+                if abs(r_hat - self._eff_noise) >= 0.012:
+                    self._set_effective_noise(r_hat, refresh_posteriors=True)
+                    self.noise_updates += 1
+            return 1.0 - 0.25 * self._burst_prob if self._burst_prob > 0.45 else 1.0
+
         self._repeat_probes += 1
         if disagreed:
             self._repeat_disagreements += 1
-            # Unbiased adjustment: mismatch rate is ~r * (n - 1) / n (and first obs may be noisy)
-            self._noise_alpha += min(2.0, self._n / max(self._n - 1, 1))
-        else:
-            self._noise_beta += 1.0
 
-        r_hat = self._noise_alpha / max(self._noise_alpha + self._noise_beta, 1e-6)
-        r_hat = min(max(r_hat, self._base_eff_noise), float(self.params.adaptive_noise_max))
-        if abs(r_hat - self._eff_noise) >= 0.008:
-            self._set_effective_noise(r_hat, refresh_posteriors=True)
-            self.noise_updates += 1
+        # 1) Exact 2-state HMM forward update using exact predictive likelihood L(y | counts, r)
+        prev_burst_prob = self._burst_prob
+        p_pred = prev_burst_prob * (1.0 - p_bq) + (1.0 - prev_burst_prob) * p_qb
+        l_quiet = self._cell_pred_prob(counts, prev_tot, y, self._base_eff_noise)
+        l_burst = self._cell_pred_prob(counts, prev_tot, y, self._burst_noise_rate)
+        num = p_pred * l_burst
+        den = num + (1.0 - p_pred) * l_quiet
+        self._burst_prob = num / den if den > 1e-18 else p_pred
+
+        # 2) Exact discrete Bayesian posterior over stationary episode noise rate r
+        if len(self._noise_grid) > 1:
+            _log = math.log
+            for g, r_g in enumerate(self._noise_grid):
+                lk = self._cell_pred_prob(counts, prev_tot, y, r_g)
+                self._noise_log_post[g] += _log(lk)
+            lse = _logsumexp(self._noise_log_post)
+            r_hat = 0.0
+            for g, r_g in enumerate(self._noise_grid):
+                r_hat += math.exp(self._noise_log_post[g] - lse) * r_g
+            r_hat = min(max(r_hat, self._base_eff_noise), float(self.params.adaptive_noise_max))
+            if abs(r_hat - self._eff_noise) >= 0.008:
+                self._set_effective_noise(r_hat, refresh_posteriors=True)
+                self.noise_updates += 1
+
+        # Down-weight a disagreeing sample ONLY when the cell was already confirmed
+        # (prev_tot >= 1.8) OR a burst was already active prior to this observation
+        # (prev_burst_prob >= 0.45).  For an isolated 1-vs-1 disagreement in quiet
+        # conditions, both samples are symmetric so full weight (1.0) ensures an
+        # exact 50/50 tie that triggers a tie-breaker confirmation probe.
+        if disagreed and self._burst_prob > 0.35 and (prev_tot >= 1.8 or prev_burst_prob >= 0.45):
+            return max(0.55, 1.0 - 0.40 * self._burst_prob)
+        return 1.0
 
     def observe(self, action: ExperimentAction, result: str) -> float:
         y = self._index[result]
@@ -648,15 +767,18 @@ class ExactBayesianBackend:
             shift_fired = self._maybe_global_shift_decay(
                 gamma, prev_tot, surprise, ("c", (i, j)), disagreed
             )
-            if not shift_fired:
-                self._maybe_update_adaptive_noise(prev_tot, q_max, disagreed)
+            obs_w = (
+                1.0
+                if shift_fired
+                else self._maybe_update_adaptive_noise(self._op_counts[i][j], prev_tot, y, disagreed)
+            )
             counts = self._op_counts[i][j]
             if gamma < 1.0 and self._op_totals[i][j] > 0.0:
                 for k in range(self._n):
                     counts[k] *= gamma
                 self._op_totals[i][j] *= gamma
-            counts[y] += 1.0
-            self._op_totals[i][j] += 1.0
+            counts[y] += obs_w
+            self._op_totals[i][j] += obs_w
             self._op_q[i][j] = self._cell_posterior_from_counts(counts, self._op_totals[i][j])
         else:
             i = self._index[action.args[0]]
@@ -670,15 +792,18 @@ class ExactBayesianBackend:
             shift_fired = self._maybe_global_shift_decay(
                 gamma, prev_tot, surprise, ("t", (i,)), disagreed
             )
-            if not shift_fired:
-                self._maybe_update_adaptive_noise(prev_tot, q_max, disagreed)
+            obs_w = (
+                1.0
+                if shift_fired
+                else self._maybe_update_adaptive_noise(self._f_counts[i], prev_tot, y, disagreed)
+            )
             counts = self._f_counts[i]
             if gamma < 1.0 and self._f_totals[i] > 0.0:
                 for k in range(self._n):
                     counts[k] *= gamma
                 self._f_totals[i] *= gamma
-            counts[y] += 1.0
-            self._f_totals[i] += 1.0
+            counts[y] += obs_w
+            self._f_totals[i] += obs_w
             self._f_q[i] = self._cell_posterior_from_counts(counts, self._f_totals[i])
 
         self._surprises.append(surprise)
@@ -700,11 +825,21 @@ class ExactBayesianBackend:
         op_q: list[list[list[float]]],
         op_tot: list[list[float]],
     ) -> tuple[float, float]:
-        """Exact ``(L1, L0)`` likelihood ratio for 'element x has a two-sided inverse for e'."""
+        """Exact ``(L1, L0)`` likelihood ratio for 'element x != e has a two-sided inverse for e'.
+
+        On large carriers (``n >= 7``, sub-``n^2`` coverage regimes), excludes ``y == e``
+        from the inverse candidate pool (since ``op(x, e) = x != e`` for ``x != e``)
+        to avoid a cumulative ``((n-1)/n)^(n-1)`` phantom penalty when only the
+        identity row/column has been probed, while preserving exact Tier-1 (``n <= 6``)
+        calibration.
+        """
         n = self._n
+        exclude_e = n >= 7
         row_x_tot = op_tot[x]
         any_obs = False
         for y in range(n):
+            if exclude_e and y == e:
+                continue
             if row_x_tot[y] > 0.0 or op_tot[y][x] > 0.0:
                 any_obs = True
                 break
@@ -716,19 +851,20 @@ class ExactBayesianBackend:
         n2 = float(n * n)
         row_x_q = op_q[x]
 
-        # y == x is a single cell (self-inverse, e.g. Klein-4)
+        # y == x is a single cell (self-inverse, e.g. Klein-4 / D4 reflections)
         q_xx_e = row_x_q[x][e]
         l1_sum = n * q_xx_e
         l0_prod = max(1.0 - q_xx_e, 1e-12) * inv_1m_invn
 
         for y in range(n):
-            if y == x:
+            if y == x or (exclude_e and y == e):
                 continue
             m = row_x_q[y][e] * op_q[y][x][e]
             l1_sum += n2 * m
             l0_prod *= max(1.0 - m, 1e-12) * inv_1m_invn2
 
-        return (l1_sum / n, l0_prod)
+        denom = max(n - 1, 1) if exclude_e else n
+        return (l1_sum / denom, l0_prod)
 
     def _assoc_triple_bf(
         self,

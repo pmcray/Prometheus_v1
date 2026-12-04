@@ -190,10 +190,11 @@ else:
 """
 
 TOOL_BURST_RESILIENT_SCHEDULER = """\
-# Sandboxed strategy: bursty-noise resilient scheduler with surprise-gated early stop.
+# Sandboxed strategy: HMM burst-resilient scheduler with EFE-gated confirmation & budget guard.
 cands = inputs.get("top_candidates") or []
-law_probs = inputs.get("law_probs") or {}
+syms = inputs.get("symbols") or []
 recent_surp = float(inputs.get("recent_max_surprise", 0.0))
+burst_prob = float(inputs.get("burst_probability", 0.0))
 budget_frac = float(inputs.get("budget_fraction", 0.0))
 mean_conf = float(inputs.get("mean_law_confidence", 0.5))
 min_conf = float(inputs.get("min_law_confidence", 0.5))
@@ -203,62 +204,117 @@ if not cands:
     return_value = None
 else:
     best_eig = max(float(c.get("law_eig_bits", 0.0)) for c in cands)
-    # Never early-stop while a noise burst / surprise spike is active
+    n_syms = max(2, len(syms))
+    # Homeostatic budget-ceiling guard: stop cleanly before EssentialBounds (0.90)
+    # once confidence is safely above min_confidence (0.80) and marginal EIG is low.
     if (
-        obs_used >= 8
-        and recent_surp < 1.8
-        and budget_frac >= 0.80
-        and mean_conf >= 0.92
-        and min_conf >= 0.78
-        and best_eig < 0.18
+        obs_used >= max(8, n_syms)
+        and (
+            (
+                budget_frac >= 0.78
+                and recent_surp < 1.8
+                and burst_prob < 0.45
+                and mean_conf >= 0.91
+                and min_conf >= 0.76
+                and best_eig < 0.20
+            )
+            or (
+                budget_frac >= 0.85
+                and mean_conf >= 0.82
+                and best_eig < 0.27
+            )
+        )
     ):
         return_value = {"stop": True, "reason": "tool_burst_settled"}
-    elif recent_surp >= 1.8:
-        # Under bursty noise, favor maximal raw law EIG to confirm/refute contested witnesses
-        best = max(
-            cands,
-            key=lambda c: float(c.get("law_eig_bits", 0.0)) - 0.04 * float(c.get("efe", 0.0)),
-        )
-        return_value = {"kind": best["kind"], "args": list(best["args"])}
+    elif burst_prob >= 0.40 or recent_surp >= 2.0:
+        # EFE-gated burst confirmation: only override exact Friston EFE when a
+        # contested repeat probe is genuinely competitive in EFE (within 0.25).
+        best_efe = min(float(c.get("efe", 0.0)) for c in cands)
+        repeats = [
+            c for c in cands
+            if float(c.get("obs_count", 0.0)) >= 0.8
+            and float(c.get("law_eig_bits", 0.0)) >= 0.04
+            and float(c.get("efe", 0.0)) <= best_efe + 0.25
+        ]
+        if repeats:
+            pick = min(repeats, key=lambda c: float(c.get("efe", 0.0)))
+            return_value = {"kind": pick["kind"], "args": list(pick["args"])}
+        else:
+            return_value = None
     else:
         return_value = None
 """
 
 TOOL_LARGE_CARRIER_HUNTER = """\
-# Sandboxed strategy: large-carrier (n>=7) binary-witness hunter with budget guard.
+# Sandboxed strategy: sub-n^2 large-carrier (n>=7) EFE-gated witness hunter with budget guard.
 cands = inputs.get("top_candidates") or []
 law_probs = inputs.get("law_probs") or {}
 syms = inputs.get("symbols") or []
 budget_frac = float(inputs.get("budget_fraction", 0.0))
 mean_conf = float(inputs.get("mean_law_confidence", 0.5))
+min_conf = float(inputs.get("min_law_confidence", 0.5))
 obs_used = int(inputs.get("observations_used", 0))
+obs_unary = int(inputs.get("observed_unary_count", 0))
+top_id = inputs.get("top_identity_symbol")
 
 if not cands:
     return_value = None
 else:
     best_eig = max(float(c.get("law_eig_bits", 0.0)) for c in cands)
-    if obs_used >= 8 and budget_frac >= 0.80 and mean_conf >= 0.91 and best_eig < 0.20:
-        return_value = {"stop": True, "reason": "tool_large_carrier_guard"}
-    elif len(syms) >= 7:
-        need_binary = any(
-            0.12 < float(law_probs.get(k, 0.5)) < 0.88
-            for k in ("associative", "commutative", "has_identity", "has_inverses")
+    n_syms = max(2, len(syms))
+    # Homeostatic budget-ceiling guard: stop cleanly before EssentialBounds (0.90)
+    # without sacrificing confidence (stays strictly >= 0.82) or leaving safe budget unused.
+    if (
+        obs_used >= max(8, n_syms)
+        and (
+            (budget_frac >= 0.83 and mean_conf >= 0.94 and min_conf >= 0.80 and best_eig < 0.16)
+            or (budget_frac >= 0.85 and mean_conf >= 0.82 and best_eig < 0.27)
         )
-        best = None
-        best_score = -1.0e18
-        for c in cands:
-            eig = float(c.get("law_eig_bits", 0.0))
-            efe = float(c.get("efe", 0.0))
-            kind = c.get("kind", "")
-            args = c.get("args") or []
-            bonus = 0.02 if (need_binary and kind == "combine" and len(args) == 2 and args[0] != args[1]) else 0.0
-            score = eig + bonus - 0.06 * efe
-            if score > best_score:
-                best_score = score
-                best = c
-        return_value = {"kind": best["kind"], "args": list(best["args"])} if best is not None else None
+    ):
+        return_value = {"stop": True, "reason": "tool_large_carrier_guard"}
     else:
-        return_value = None
+        best_efe = min(float(c.get("efe", 0.0)) for c in cands)
+        # First, if unary carrier coverage is incomplete and a cheap fresh transform is
+        # close in EFE (within 0.25), finish cheap unary coverage early (cost=0.5).
+        if obs_unary < n_syms:
+            fresh_u = [
+                c for c in cands
+                if c.get("kind") == "transform"
+                and float(c.get("obs_count", 0.0)) < 0.5
+                and float(c.get("efe", 0.0)) <= best_efe + 0.25
+            ]
+            if fresh_u:
+                pick = min(fresh_u, key=lambda c: float(c.get("efe", 0.0)))
+                return_value = {"kind": pick["kind"], "args": list(pick["args"])}
+            else:
+                return_value = None
+        elif n_syms >= 7:
+            # Sub-n^2 witness pruning: when EFE candidates are near-tied (within 0.15),
+            # prefer fresh non-identity off-diagonal binary probes over redundant cells.
+            id_settled = top_id is not None and float(law_probs.get("has_identity", 0.0)) >= 0.85
+            need_binary = any(
+                0.10 < float(law_probs.get(k, 0.5)) < 0.90
+                for k in ("associative", "commutative", "has_inverses")
+            )
+            if need_binary:
+                pruned = [
+                    c for c in cands
+                    if c.get("kind") == "combine"
+                    and len(c.get("args") or []) == 2
+                    and c["args"][0] != c["args"][1]
+                    and float(c.get("obs_count", 0.0)) < 0.5
+                    and ((not id_settled) or (c["args"][0] != top_id and c["args"][1] != top_id))
+                    and float(c.get("efe", 0.0)) <= best_efe + 0.15
+                ]
+                if pruned:
+                    pick = min(pruned, key=lambda c: float(c.get("efe", 0.0)))
+                    return_value = {"kind": pick["kind"], "args": list(pick["args"])}
+                else:
+                    return_value = None
+            else:
+                return_value = None
+        else:
+            return_value = None
 """
 
 TOOL_TEMPLATES: dict[str, str] = {
@@ -353,6 +409,11 @@ def _synthetic_tool_inputs() -> dict[str, Any]:
         "remaining_budget": 30.0,
         "budget_fraction": 0.40,
         "noise": 0.05,
+        "effective_noise": 0.08,
+        "burst_probability": 0.20,
+        "top_identity_symbol": "ka",
+        "observed_unary_count": 2,
+        "observed_binary_count": 4,
         "observations_used": 6,
         "recent_max_surprise": 2.4,
         "entropy_bits": 2.1,
@@ -369,9 +430,9 @@ def _synthetic_tool_inputs() -> dict[str, Any]:
             "f_bijective": 0.55,
         },
         "top_candidates": [
-            {"kind": "combine", "args": ["ka", "lu"], "cost": 1.0, "efe": -0.82, "law_eig_bits": 0.42, "efe_per_cost": 0.42},
-            {"kind": "combine", "args": ["ka", "ka"], "cost": 1.0, "efe": -0.75, "law_eig_bits": 0.39, "efe_per_cost": 0.39},
-            {"kind": "transform", "args": ["ka"], "cost": 0.5, "efe": -0.71, "law_eig_bits": 0.35, "efe_per_cost": 0.70},
+            {"kind": "combine", "args": ["ka", "lu"], "cost": 1.0, "efe": -0.82, "law_eig_bits": 0.42, "cell_eig_bits": 0.30, "efe_per_cost": 0.42, "obs_count": 0.0},
+            {"kind": "combine", "args": ["ka", "ka"], "cost": 1.0, "efe": -0.75, "law_eig_bits": 0.39, "cell_eig_bits": 0.25, "efe_per_cost": 0.39, "obs_count": 1.0},
+            {"kind": "transform", "args": ["ka"], "cost": 0.5, "efe": -0.71, "law_eig_bits": 0.35, "cell_eig_bits": 0.22, "efe_per_cost": 0.70, "obs_count": 0.0},
         ],
     }
 

@@ -148,6 +148,9 @@ class CognitiveAgent:
         observations_used: int = 0,
         recent_max_surprise: float = 0.0,
         entropy_bits: float = 0.0,
+        identity_probs: dict[str, float] | None = None,
+        observed_unary_count: int = 0,
+        observed_binary_count: int = 0,
     ) -> tuple[ExperimentAction | None, bool, str | None]:
         """Run optional sandboxed ``harness/tools/strategy.py``; return ``(action, had_error, stop_reason)``."""
         if not self.harness.tool_source or not self.harness.mesh.use_tool_hook:
@@ -158,12 +161,23 @@ class CognitiveAgent:
         confs = [max(float(p), 1.0 - float(p)) for p in law_probs.values()]
         min_conf = min(confs) if confs else 0.5
         mean_conf = (sum(confs) / len(confs)) if confs else 0.5
+        top_id_sym: str | None = None
+        if identity_probs and float(law_probs.get("has_identity", 0.0)) >= 0.65:
+            best_sym, best_p = max(identity_probs.items(), key=lambda kv: kv[1])
+            if best_p >= 0.50:
+                top_id_sym = best_sym
+        cell_cnt_fn = getattr(self.backend, "cell_observation_count", None)
         tool_inputs = {
             "symbols": view.symbols,
             "budget": view.budget,
             "remaining_budget": view.remaining,
             "budget_fraction": round(budget_frac, 4),
             "noise": view.noise,
+            "effective_noise": round(float(getattr(self.backend, "effective_noise", view.noise)), 4),
+            "burst_probability": round(float(getattr(self.backend, "burst_probability", 0.0)), 4),
+            "top_identity_symbol": top_id_sym,
+            "observed_unary_count": int(observed_unary_count),
+            "observed_binary_count": int(observed_binary_count),
             "observations_used": int(observations_used),
             "recent_max_surprise": round(float(recent_max_surprise), 4),
             "entropy_bits": round(float(entropy_bits), 4),
@@ -177,7 +191,9 @@ class CognitiveAgent:
                     "cost": s.expected_cost,
                     "efe": round(s.efe, 6),
                     "law_eig_bits": round(s.law_eig_bits, 6),
+                    "cell_eig_bits": round(s.cell_eig_bits, 6),
                     "efe_per_cost": round(s.law_eig_bits / max(s.expected_cost, 1e-6), 6),
+                    "obs_count": round(float(cell_cnt_fn(s.action)), 3) if callable(cell_cnt_fn) else 0.0,
                 }
                 for s in top
             ],
@@ -361,6 +377,8 @@ class CognitiveAgent:
             # Optional sandboxed harness/tools/strategy.py hook
             if chosen is None and self.harness.tool_source and mesh.use_tool_hook:
                 recent_surp = max((o.surprise for o in observations[-4:]), default=0.0)
+                obs_unary = len({o.action.args for o in observations if o.action.kind == "transform"})
+                obs_binary = len({o.action.args for o in observations if o.action.kind == "combine"})
                 tool_pick, had_err, tool_stop = self._consult_tool(
                     view,
                     cur_belief.law_probs,
@@ -368,6 +386,9 @@ class CognitiveAgent:
                     observations_used=len(observations),
                     recent_max_surprise=recent_surp,
                     entropy_bits=cur_belief.entropy_bits,
+                    identity_probs=cur_belief.identity_probs,
+                    observed_unary_count=obs_unary,
+                    observed_binary_count=obs_binary,
                 )
                 if had_err:
                     sandbox_errors += 1
