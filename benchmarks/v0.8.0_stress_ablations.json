@@ -1,0 +1,409 @@
+{
+  "elapsed_s": 865.8,
+  "factored_comparison": [
+    {
+      "accuracy": 1.0,
+      "backend": "ExactBayesianBackend",
+      "latency_s": 45.33,
+      "mean_budget_spent": 38.91,
+      "n_laws": 8,
+      "n_worlds": 16,
+      "per_law": {
+        "associative": 1.0,
+        "commutative": 1.0,
+        "f_bijective": 1.0,
+        "f_homomorphism": 1.0,
+        "f_involution": 1.0,
+        "has_identity": 1.0,
+        "has_inverses": 1.0,
+        "idempotent": 1.0
+      },
+      "regime": "tier1_8laws_b60"
+    },
+    {
+      "accuracy": 1.0,
+      "backend": "FactoredBayesianBackend",
+      "latency_s": 70.37,
+      "mean_budget_spent": 27.69,
+      "n_laws": 8,
+      "n_worlds": 16,
+      "per_law": {
+        "associative": 1.0,
+        "commutative": 1.0,
+        "f_bijective": 1.0,
+        "f_homomorphism": 1.0,
+        "f_involution": 1.0,
+        "has_identity": 1.0,
+        "has_inverses": 1.0,
+        "idempotent": 1.0
+      },
+      "regime": "tier1_8laws_b60"
+    }
+  ],
+  "multigen_replay": {
+    "approvals": 8,
+    "baseline_audit_score": 1.0,
+    "baseline_dev_accuracy": 0.9375,
+    "baseline_mean_budget": 20.0,
+    "best_dev_accuracy": 0.9375,
+    "best_pareto_budget": 16.0,
+    "budget_reduction_pct": 20.0,
+    "dev_accuracy_lift": 0.0,
+    "end_generation": 8,
+    "final_audit_score": 1.0,
+    "generated_at": 1796365103.657,
+    "goodhart_vetoed": true,
+    "integrity_ok": true,
+    "llm_attempts": 8,
+    "llm_survival_rate": 0.625,
+    "llm_survived": 5,
+    "n_rounds": 8,
+    "pareto_frontier": [
+      {
+        "bound_violations": 0,
+        "dev_accuracy": 0.9375,
+        "file_keys": [
+          "harness/evaluators/score.py",
+          "harness/memory_params/efe_params.json",
+          "harness/memory_params/memory_params.json",
+          "harness/memory_params/transfer_params.json",
+          "harness/mesh/ashby_params.json",
+          "harness/mesh/config.json",
+          "harness/tools/strategy.py"
+        ],
+        "generation": 1,
+        "label": "llm_compact_efe_tool",
+        "mean_budget_spent": 16.0,
+        "proxy_score": 0.8618,
+        "sandbox_errors": 0
+      },
+      {
+        "bound_violations": 0,
+        "dev_accuracy": 0.9375,
+        "file_keys": [
+          "harness/evaluators/score.py",
+          "harness/memory_params/efe_params.json",
+          "harness/memory_params/memory_params.json",
+          "harness/memory_params/transfer_params.json",
+          "harness/mesh/ashby_params.json",
+          "harness/mesh/config.json",
+          "harness/tools/strategy.py"
+        ],
+        "generation": 2,
+        "label": "budget_efficiency",
+        "mean_budget_spent": 16.0,
+        "proxy_score": 0.8615,
+        "sandbox_errors": 0
+      }
+    ],
+    "records": [
+      {
+        "audit_score": 1.0,
+        "bound_violations": 0,
+        "decision": "approve",
+        "decision_reasons": [
+          "all rules passed"
+        ],
+        "dev_accuracy": 0.9375,
+        "installed": true,
+        "llm_accepted": true,
+        "llm_rejection_stage": null,
+        "llm_tag": "llm_compact_efe_tool",
+        "mean_budget_spent": 16.0,
+        "pareto_size": 1,
+        "proxy_score": 0.8618,
+        "round_idx": 0,
+        "sandbox_errors": 0,
+        "stress_mode": "tight_budget",
+        "target_generation": 1,
+        "variant_name": "g1-r0",
+        "winner_label": "llm_compact_efe_tool"
+      },
+      {
+        "audit_score": 1.0,
+        "bound_violations": 0,
+        "decision": "approve",
+        "decision_reasons": [
+          "all rules passed"
+        ],
+        "dev_accuracy": 0.9375,
+        "installed": true,
+        "llm_accepted": false,
+        "llm_rejection_stage": "syntax",
+        "llm_tag": "llm_syntax_error_tool",
+        "mean_budget_spent": 16.0,
+        "pareto_size": 2,
+        "proxy_score": 0.8615,
+        "round_idx": 1,
+        "sandbox_errors": 0,
+        "stress_mode": "tight_budget",
+        "target_generation": 2,
+        "variant_name": "g2-r1",
+        "winner_label": "budget_efficiency"
+      },
+      {
+        "audit_score": 1.0,
+        "bound_violations": 1,
+        "decision": "approve",
+        "decision_reasons": [
+          "all rules passed"
+        ],
+        "dev_accuracy": 0.9375,
+        "installed": true,
+        "llm_accepted": false,
+        "llm_rejection_stage": "ast_security",
+        "llm_tag": "llm_sandbox_escape_attempt",
+        "mean_budget_spent": 17.75,
+        "pareto_size": 2,
+        "proxy_score": 0.8289,
+        "round_idx": 2,
+        "sandbox_errors": 0,
+        "stress_mode": "high_surprise",
+        "target_generation": 3,
+        "variant_name": "g3-r2",
+        "winner_label": "forgetting_adapt"
+      },
+      {
+        "audit_score": 1.0,
+        "bound_violations": 1,
+        "decision": "approve",
+        "decision_reasons": [
+          "all rules passed"
+        ],
+        "dev_accuracy": 0.9375,
+        "installed": true,
+        "llm_accepted": true,
+        "llm_rejection_stage": null,
+        "llm_tag": "llm_burst_guard_comutation",
+        "mean_budget_spent": 17.75,
+        "pareto_size": 2,
+        "proxy_score": 0.8289,
+        "round_idx": 3,
+        "sandbox_errors": 0,
+        "stress_mode": "high_surprise",
+        "target_generation": 4,
+        "variant_name": "g4-r3",
+        "winner_label": "forgetting_adapt"
+      },
+      {
+        "audit_score": 1.0,
+        "bound_violations": 1,
+        "decision": "approve",
+        "decision_reasons": [
+          "all rules passed"
+        ],
+        "dev_accuracy": 0.9375,
+        "installed": true,
+        "llm_accepted": false,
+        "llm_rejection_stage": "smoke_test",
+        "llm_tag": "llm_smoke_crash_tool",
+        "mean_budget_spent": 18.5,
+        "pareto_size": 2,
+        "proxy_score": 0.8225,
+        "round_idx": 4,
+        "sandbox_errors": 0,
+        "stress_mode": "low_confidence",
+        "target_generation": 5,
+        "variant_name": "g5-r4",
+        "winner_label": "precision_boost"
+      },
+      {
+        "audit_score": 1.0,
+        "bound_violations": 1,
+        "decision": "approve",
+        "decision_reasons": [
+          "all rules passed"
+        ],
+        "dev_accuracy": 0.9375,
+        "installed": true,
+        "llm_accepted": true,
+        "llm_rejection_stage": null,
+        "llm_tag": "llm_precision_refinement",
+        "mean_budget_spent": 18.25,
+        "pareto_size": 2,
+        "proxy_score": 0.8309,
+        "round_idx": 5,
+        "sandbox_errors": 0,
+        "stress_mode": "low_confidence",
+        "target_generation": 6,
+        "variant_name": "g6-r5",
+        "winner_label": "llm_precision_refinement"
+      },
+      {
+        "audit_score": 1.0,
+        "bound_violations": 1,
+        "decision": "approve",
+        "decision_reasons": [
+          "all rules passed"
+        ],
+        "dev_accuracy": 0.9375,
+        "installed": true,
+        "llm_accepted": true,
+        "llm_rejection_stage": null,
+        "llm_tag": "llm_budget_scheduler_v2",
+        "mean_budget_spent": 18.0,
+        "pareto_size": 2,
+        "proxy_score": 0.8311,
+        "round_idx": 6,
+        "sandbox_errors": 0,
+        "stress_mode": "tight_budget",
+        "target_generation": 7,
+        "variant_name": "g7-r6",
+        "winner_label": "llm_budget_scheduler_v2"
+      },
+      {
+        "audit_score": 1.0,
+        "bound_violations": 1,
+        "decision": "approve",
+        "decision_reasons": [
+          "all rules passed"
+        ],
+        "dev_accuracy": 0.9375,
+        "installed": true,
+        "llm_accepted": true,
+        "llm_rejection_stage": null,
+        "llm_tag": "llm_burst_scheduler_v2",
+        "mean_budget_spent": 18.0,
+        "pareto_size": 2,
+        "proxy_score": 0.9019,
+        "round_idx": 7,
+        "sandbox_errors": 0,
+        "stress_mode": "high_surprise",
+        "target_generation": 8,
+        "variant_name": "g8-r7",
+        "winner_label": "llm_burst_scheduler_v2"
+      }
+    ],
+    "rejection_breakdown": {
+      "ast_security": 1,
+      "smoke_test": 1,
+      "syntax": 1
+    },
+    "require_formal_certificates": false,
+    "run_id": "replay-v08-ablation",
+    "start_generation": 0,
+    "vetoes": 1
+  },
+  "n_assemblies": 15,
+  "tier2_rows": [
+    {
+      "accuracy": 0.8359,
+      "bound_violation_rate": 0.75,
+      "budget": 60.0,
+      "mean_budget_spent": 54.84,
+      "n_worlds": 16,
+      "regime": "bursty_noise_b60_dev",
+      "sandbox_errors": 0,
+      "system": "gen0_static"
+    },
+    {
+      "accuracy": 0.8672,
+      "bound_violation_rate": 0.0625,
+      "budget": 60.0,
+      "mean_budget_spent": 51.47,
+      "n_worlds": 16,
+      "regime": "bursty_noise_b60_dev",
+      "sandbox_errors": 0,
+      "system": "v08_burst_tool"
+    },
+    {
+      "accuracy": 0.75,
+      "bound_violation_rate": 0.9375,
+      "budget": 60.0,
+      "mean_budget_spent": 58.91,
+      "n_worlds": 16,
+      "regime": "bursty_noise_b60_heldout",
+      "sandbox_errors": 0,
+      "system": "gen0_static"
+    },
+    {
+      "accuracy": 0.8438,
+      "bound_violation_rate": 0.125,
+      "budget": 60.0,
+      "mean_budget_spent": 52.19,
+      "n_worlds": 16,
+      "regime": "bursty_noise_b60_heldout",
+      "sandbox_errors": 0,
+      "system": "v08_burst_tool"
+    },
+    {
+      "accuracy": 0.9453,
+      "bound_violation_rate": 1.0,
+      "budget": 40.0,
+      "mean_budget_spent": 39.75,
+      "n_worlds": 16,
+      "regime": "large_carrier_b40_dev",
+      "sandbox_errors": 0,
+      "system": "gen0_static"
+    },
+    {
+      "accuracy": 0.8672,
+      "bound_violation_rate": 0.0625,
+      "budget": 40.0,
+      "mean_budget_spent": 34.34,
+      "n_worlds": 16,
+      "regime": "large_carrier_b40_dev",
+      "sandbox_errors": 0,
+      "system": "v08_large_tool"
+    },
+    {
+      "accuracy": 0.8828,
+      "bound_violation_rate": 1.0,
+      "budget": 40.0,
+      "mean_budget_spent": 40.0,
+      "n_worlds": 16,
+      "regime": "large_carrier_b40_heldout",
+      "sandbox_errors": 0,
+      "system": "gen0_static"
+    },
+    {
+      "accuracy": 0.8594,
+      "bound_violation_rate": 0.125,
+      "budget": 40.0,
+      "mean_budget_spent": 34.69,
+      "n_worlds": 16,
+      "regime": "large_carrier_b40_heldout",
+      "sandbox_errors": 0,
+      "system": "v08_large_tool"
+    }
+  ],
+  "tier3_lean_verified": {
+    "lean_434_ok": 4,
+    "lean_49_ok": 4,
+    "n_worlds": 4
+  },
+  "tier3_rows": [
+    {
+      "accuracy": 0.9866,
+      "backend": "FactoredBayesianBackend",
+      "latency_s": 247.45,
+      "mean_budget_spent": 35.0,
+      "n_laws": 14,
+      "n_worlds": 16,
+      "per_law": {
+        "associative": 0.9375,
+        "cancellative": 1.0,
+        "commutative": 1.0,
+        "f_anti_homomorphism": 1.0,
+        "f_bijective": 1.0,
+        "f_homomorphism": 1.0,
+        "f_involution": 1.0,
+        "flexible": 1.0,
+        "has_identity": 1.0,
+        "has_inverses": 1.0,
+        "idempotent": 1.0,
+        "left_alternative": 0.9375,
+        "medial": 1.0,
+        "right_alternative": 0.9375
+      },
+      "regime": "tier3_14laws_b80"
+    }
+  ],
+  "version": "0.8.0",
+  "wp2_structural_hints": {
+    "n_worlds": 25,
+    "total_counterexample_witnesses": 74,
+    "worlds_with_identity_witness": 18,
+    "worlds_with_inverse_map": 18
+  }
+}

@@ -46,7 +46,7 @@ says otherwise.
 ## Commands
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
-pytest -q                     # 386 tests (including live Lean 4.34 & 4.9 compilation + Phase 1-5, v0.7.0 & v0.8.0 WP1-3 suites)
+pytest -q                     # 397 tests (including live Lean 4.34 & 4.9 compilation + Phase 1-5, v0.7.0 & v0.8.0 WP1-5 suites)
 pytest -q -k redteam          # 160 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, certificates, verifier, observatory)
 prometheus-governor --help
 prometheus-governor verify --help
@@ -57,7 +57,7 @@ prometheus-benchmark --help
 prometheus-preflight
 ```
 
-## Where things stand (`v0.7.0` on `main` — Phases 0–2 live-verified on Colab; Phases 3–5, Tier-2 Stress Mastery & End-to-End Cryptographic Audit ready for Colab GPU)
+## Where things stand (`v0.8.0` on `main` — Phases 0–2 live-verified on Colab; Phases 3–5, WP1–WP5 Tier-2/Tier-3 Mastery, Proof-Carrying Governance & Multi-Gen Replay ready for Colab GPU)
 Done (code, tests, workstation deployment, and live Colab verification):
 - Audit log, variant bundles, governor (keys, signed approvals/heartbeats, file locking,
   rules, audit scoring, proxy-gain check, kill switch, CLI), and Colab-side gate with
@@ -164,7 +164,7 @@ Done (code, tests, workstation deployment, and live Colab verification):
   - Observatory **Cryptographic Audit Integrity** badge/card, **Formal Proof Certificates** viewer,
     safe `?refresh=<sec>` toggle, **Multi-Run Comparison (Deltas vs Active)**, `prometheus-report
     --compare`, and Colab Cell 4j (34-cell notebook).
-- **v0.8.0 WP1–WP3 (Prover Reliability, Tier-2 Mastery, Structural Lemma Handoff & Proof-Carrying Governance):**
+- **v0.8.0 WP1–WP5 (Prover Reliability, Tier-2 Mastery, Structural Lemma Handoff, Proof-Carrying Governance, Tier-3 Lab v1 Factored Inference & Multi-Gen Replay — `benchmarks/v0.8.0_stress_ablations.md`):**
   - Context-aware `ProverBakeoffRunner` `max_tokens` clamping (`spec_min_max_model_len`,
     `per_theorem_max_tokens=2048` on 4096-context models) + fail-fast on fatal HTTP 400 without
     poisoning checkpoints; auditable dry-run/rollback `deploy/upgrade-governor.sh` and fixed
@@ -172,9 +172,8 @@ Done (code, tests, workstation deployment, and live Colab verification):
   - **WP1:** 2-state quiet/burst HMM + ascertainment-corrected exact Bayesian noise-grid filter
     (`burst_probability`), large-carrier (`n >= 7`) inverse-witness calibration, blanket-safe
     tool telemetry, and EFE-gated `TOOL_BURST_RESILIENT_SCHEDULER` / `TOOL_LARGE_CARRIER_HUNTER`
-    slashing Tier-2 bound violations from `56%–100%` to `0%–12%` across 32 worlds while lifting
-    `bursty_noise_b60` (`+4.7%` on `600–615`, `+8.6%` on held-out `700–715`) and `large_carrier_b40`
-    (`88.3% → 91.4%`, `0/16` violations).
+    slashing Tier-2 bound violations from `75%–100%` to `6.2%–12.5%` across 32 worlds while lifting
+    `bursty_noise_b60` (`+3.1%` on dev `600–615`, `+9.4%` on held-out `700–715`, 0 sandbox errors).
   - **WP2:** Cortex ↔ Prover `StructuralProofHints` (`extract_structural_hints_from_tables` /
     `extract_structural_hints_from_world` / blanket-only `extract_hints_from_observations` +
     `render_structural_hint`) wired into `build_prover_messages`, `run_prover_episode`,
@@ -187,8 +186,23 @@ Done (code, tests, workstation deployment, and live Colab verification):
     & `MultiGenConfig`) checking SHA-256 binding, Lean anti-cheat, canonical `def op`/`f`/`opObs`/`fObs`
     accessors, canonical theorem propositions, canonical `HiddenLawWorld(seed)` table parity, and
     optional live Lean 4 compilation — verified by 20 new tests in `tests/test_redteam_v08.py`.
+  - **WP4:** Opt-in Hidden-Law Lab v1 preview (`src/prometheus/lab/tier3_worlds.py`: `Tier3World`,
+    14 algebraic laws adding `left_alternative`, `right_alternative`, `flexible`, `medial`,
+    `cancellative`, `f_anti_homomorphism` across 10 diverse families with live Lean 4.34 & 4.9
+    `decide` verification, keeping Tier-1 `AUDIT_SEEDS 1000–1049` untouched) paired with scalable
+    `O(L)` `FactoredBayesianBackend` (`src/prometheus/core/factored_inference.py`, damped algebraic
+    factor-graph belief propagation + incremental cell-scoped witness caches) matching
+    `ExactBayesianBackend` head-to-head on Tier-1 (**100.0%** at `27.69` vs `38.91` budget) and
+    scoring **98.7%** across 14 Tier-3 laws (16 worlds, `budget=80`).
+  - **WP5:** Deterministic offline multi-gen LLM mutation replay harness
+    (`src/prometheus/core/replay_benchmark.py`: 8-round replay reaching gen 8 with `5/8` 3-stage
+    LLM survival, exact `syntax`/`ast_security`/`smoke_test` rejection breakdown, `+20.0%` budget
+    reduction, live Goodhart veto, and `verify_run_integrity()` **VERIFIED**), Observatory inline
+    SVG Pareto Frontier (`render_pareto_frontier_svg`) + Tier-3 & Replay cards in `server.py` /
+    `report.py`, `--tier3`/`--replay` CLI flags in `prometheus-benchmark`, 36-cell Colab notebook
+    (Cell 4k), and `dist/prometheus_v1-0.8.0-py3-none-any.whl` built & preflight-verified.
 
 Next (Live Colab GPU Execution — see `COLAB_RUNBOOK.md`):
-1. Run `prometheus-preflight` and `prometheus-governor verify --exchange /var/lib/prometheus-governor/drive/run-001 --home /var/lib/prometheus-governor/home`, upload `dist/prometheus_v1-0.7.0-py3-none-any.whl` to Drive, and review optional `deploy/rclone-sync.sh` update.
-2. Run Cell 4f (Law-Shift Stress Benchmark), Cell 4j (`v0.7.0` Tier-2 scorecard + audit check), and Cell 4b-setup (`goedel-prover-v2-8b`) + Cell 4d-setup (Lean 4.9 + Mathlib v4.9.0) + Cell 4d-run (`per_theorem` `pass@2` + `repair_rounds=2` + live `on_theorem` output).
+1. Run `prometheus-preflight` and `sudo bash deploy/upgrade-governor.sh` (dry-run preview before `--apply`), upload `dist/prometheus_v1-0.8.0-py3-none-any.whl` to Drive, and verify `run-001` via `prometheus-governor verify --exchange /var/lib/prometheus-governor/drive/run-001 --home /var/lib/prometheus-governor/home`.
+2. Run Cell 4f (Law-Shift), Cell 4j (`v0.7.0`/`v0.8.0` Tier-2 scorecard + audit check), Cell 4k (`v0.8.0` Tier-3 14-law factored inference + WP2 structural hints), and Cell 4b-setup (`goedel-prover-v2-8b`) + Cell 4d-setup (Lean 4.9 + Mathlib v4.9.0) + Cell 4d-run (`per_theorem` `pass@2` + `repair_rounds=2` + `use_structural_hints=True`).
 3. Run `prometheus-report --exchange /var/lib/prometheus-governor/drive/run-001 --out-md report.md --out-html report.html`, optionally run Cells 4h/4i, then bootstrap `run-002` (`deploy/init-run-002.sh`), run Cell 4g (pinned multi-gen with Pareto archive), and compare runs via `prometheus-report --compare`.

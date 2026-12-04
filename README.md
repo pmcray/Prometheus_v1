@@ -8,7 +8,7 @@ self-improvement loop kept under control by a governor the agent cannot modify.
 
 Design document: *Prometheus v1 Demonstrator: Design and Roadmap* (Claude Docs).
 
-## Status: `v0.7.0` on `main` (Phases 0–2 live-verified on Colab `g3b` gen 3; Phases 3–5, Adaptive Noise/Burst Inference, Cross-Size Calibrated Transfer, Noise-Hardened Active Verification, Cryptographic Audit Verifier & Tier-2 Stress Suite complete — see `COLAB_RUNBOOK.md`)
+## Status: `v0.8.0` on `main` (Phases 0–2 live-verified on Colab `g3b` gen 3; Phases 3–5, Burst-Regime HMM, Cortex ↔ Prover Structural Lemma Handoff, Proof-Carrying Governance, Hidden-Law Lab v1 Tier-3 14-Law Factored Inference & Multi-Gen LLM Replay complete — see `COLAB_RUNBOOK.md`)
 
 | Component | State | Where |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ Design document: *Prometheus v1 Demonstrator: Design and Roadmap* (Claude Docs).
 | Sandbox for agent-written code (AST + audit hook + rlimits + pipe IPC) | Done, tested | `src/prometheus/runtime/sandbox.py` |
 | Hidden-Law Lab world generator, 8 laws, law shift | Done, tested | `src/prometheus/lab/` |
 | Lean 4 ground-truth statement & `decide` proof layer + Lean 4.9 prover project | Done, **1,000 worlds verified** (`v4.34.1`) + isolated `v4.9.0` project | `src/prometheus/lab/lean_layer.py`, `lean/PrometheusProver49/` |
-| Resumable Colab runtime notebook (Phases 0–4: Cells 4–4j, semantic wheel sort, Mathlib v4.9.0 setup, Tier-2 stress + audit check) | Done, syntax & smoke-tested (`34` cells) | `colab/prometheus_runtime.ipynb`, `COLAB_RUNBOOK.md` |
+| Resumable Colab runtime notebook (Phases 0–5: Cells 4–4k, semantic wheel sort, Mathlib v4.9.0 setup, Tier-2/Tier-3 scorecards + audit check) | Done, syntax & smoke-tested (`36` cells) | `colab/prometheus_runtime.ipynb`, `COLAB_RUNBOOK.md` |
 | Foundation-model & Lean 4.9 + Mathlib prover bake-off (`Goedel-Prover-V2-8B` proof-plan, `per_theorem`, `repair_rounds`) | Done; `qwen3-8b` pinned (`b968826d…`), `goedel-prover-v2-8b` wired | `src/prometheus/harness/prover.py`, `src/prometheus/bakeoff/` |
 | Observatory dashboard (read-only web UI + JSON API + Phase 1/2/3 cards) | Done, live-verified | `src/prometheus/observatory/` |
 | Phase 1 Cognitive core (Markov blanket, Friston EFE, Good MDL memory, hybrid LLM advisor, harness loader) | Done, **live-verified on Colab** (**99.69%** on 200 worlds; **100.0%** on audit `1000–1049`; `g2` approved) | `src/prometheus/core/` |
@@ -29,6 +29,7 @@ Design document: *Prometheus v1 Demonstrator: Design and Roadmap* (Claude Docs).
 | Phase 3 Law-shift stress recovery, Lean 4.9 `pass@k` prover bake-off & pinned multi-gen (`run-002`) | Done, tested (**52.1% → 100.0%** law-shift recovery; pinned `run-002` E2E verified) | `src/prometheus/core/law_shift.py`, `src/prometheus/bakeoff/prover_runner.py`, `src/prometheus/core/multigen.py` |
 | Phase 4 Foundations: code-mutating Ashby (`tools/` & `evaluators/`), closed-loop Lean 4 Formalizer, offline Observatory SVG charts/diffs/multi-run, red-team hardening & offline benchmark scorecard | Done, tested (Lean 4.34 & 4.9.0 verified; Goodhart veto E2E verified) | `src/prometheus/core/strategies.py`, `src/prometheus/core/formalizer.py`, `src/prometheus/observatory/charts.py`, `src/prometheus/core/benchmark.py` |
 | `v0.7.0` Hardening & Tier-2 Mastery: online Bayesian noise/burst inference + changepoint separation, cross-size calibrated Hofstadter transfer, noise-hardened Active Verification + diagnostic Lean 4.9 prover repair, end-to-end cryptographic audit verifier (`prometheus-governor verify`), burst/large-carrier sandboxed strategy tools, Tier-2 multi-gen curriculum & Observatory integrity/certificate/delta cards | Done, offline-verified (`benchmarks/v0.7.0_stress_ablations.md`) | `src/prometheus/governor/verify.py`, `src/prometheus/core/inference.py`, `src/prometheus/core/transfer.py`, `src/prometheus/observatory/` |
+| `v0.8.0` WP1–WP5 Release: 2-state burst HMM + EFE-gated Tier-2 tools, Cortex ↔ Prover structural lemma handoff, proof-carrying governance (`audit_certificates.json` canonical Lean verification + 20 v0.8 red-team tests), Hidden-Law Lab v1 Tier-3 (14 laws, Lean 4.34 & 4.9) + scalable `O(L)` `FactoredBayesianBackend` (**100.0%** Tier-1, **98.7%** Tier-3), multi-gen LLM mutation replay harness & Observatory Pareto SVG / Tier-3 cards | Done, offline-verified (`benchmarks/v0.8.0_stress_ablations.md`) | `src/prometheus/lab/tier3_worlds.py`, `src/prometheus/core/factored_inference.py`, `src/prometheus/governor/certificates.py`, `src/prometheus/core/replay_benchmark.py`, `src/prometheus/observatory/charts.py` |
 
 ### Phase 0 vs Phase 1 Benchmark (`seeds 0–199`, `noise=0.05`, `budget=500.0`)
 
@@ -108,8 +109,8 @@ prometheus-observatory snapshot --exchange <synced-run-folder> --governor-home ~
 # Batch Lean 4 verification of Hidden-Law Lab ground-truth proofs
 prometheus-verify-worlds --seeds 0-999 --workers 8 --out lean/verified_1000_worlds.json
 
-# Reproducible offline multi-phase + Tier-2 benchmark scorecard (Gen 0 -> Phase 5)
-prometheus-benchmark --quick --tier2 --active-verify --workers 4 --out-md scorecard.md --out-json scorecard.json
+# Reproducible offline multi-phase + Tier-2 + Tier-3 + Replay benchmark scorecard (Gen 0 -> Lab v1)
+prometheus-benchmark --quick --tier2 --tier3 --replay --active-verify --workers 4 --out-md scorecard.md --out-json scorecard.json
 
 # Read-only Colab & workstation pre-flight check (version, notebook, pins, Lean 4.34 & 4.9 + lakefile, rclone)
 prometheus-preflight

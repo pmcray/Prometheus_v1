@@ -35,6 +35,8 @@ rclone copy "${REMOTE}" "${LOCAL}" --max-depth 1 \
     --include "multigen_checkpoint.json" \
     --include "formalizer_report.json" \
     --include "scorecard.json" \
+    --include "tier3_benchmark.json" \
+    --include "multigen_replay.json" \
     --include "prover_*.json" \
     --include "bakeoff_*.json" \
     --include "memory_state.json" \
