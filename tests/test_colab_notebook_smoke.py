@@ -65,6 +65,8 @@ def test_colab_notebook_contains_phase3_and_phase4_cells_and_mathlib_wiring():
         "MATHLIB_READY",
         "PROVER_REPAIRS",
         "PROVER_MODE",
+        "PROVER_USE_STRUCTURAL_HINTS",
+        "use_structural_hints=PROVER_USE_STRUCTURAL_HINTS",
         "per_theorem",
         "EXCHANGE_PROVER_CP",
         "run_law_shift_benchmark",
