@@ -254,6 +254,127 @@ def render_generation_chart(
     return "".join(parts)
 
 
+def render_pareto_frontier_svg(
+    frontier: Sequence[dict[str, Any]],
+    *,
+    title: str = "Pareto Frontier: Accuracy vs Budget Spent",
+    width: int = 520,
+    height: int = 195,
+) -> str:
+    """Render an offline 2D SVG scatter + step Pareto frontier (lower budget, higher accuracy).
+
+    Color-codes points by safety:
+      - green (``#3fb950``): 0 bound violations and 0 sandbox errors
+      - amber (``#e3b341``): >0 bound violations, 0 sandbox errors
+      - red   (``#f85149``): >0 sandbox errors
+    """
+    pts: list[dict[str, Any]] = []
+    for item in frontier:
+        if not isinstance(item, dict):
+            continue
+        acc = item.get("dev_accuracy")
+        bud = item.get("mean_budget_spent")
+        if isinstance(acc, (int, float)) and not isinstance(acc, bool) and isinstance(bud, (int, float)) and not isinstance(bud, bool):
+            pts.append({
+                "label": str(item.get("label") or "cand"),
+                "gen": item.get("generation", 0),
+                "acc": float(acc),
+                "bud": float(bud),
+                "viols": int(item.get("bound_violations", 0) or 0),
+                "sb_errs": int(item.get("sandbox_errors", 0) or 0),
+            })
+
+    if not pts:
+        return f'<div class="chart-empty muted">{_esc(title)}: no Pareto frontier entries yet.</div>'
+
+    pts.sort(key=lambda p: (p["bud"], -p["acc"]))
+    b_min = min(p["bud"] for p in pts)
+    b_max = max(p["bud"] for p in pts)
+    b_span = max(2.0, b_max - b_min)
+    x_lo = max(0.0, b_min - 0.12 * b_span)
+    x_hi = b_max + 0.15 * b_span
+
+    a_min = min(p["acc"] for p in pts)
+    y_lo = max(0.0, min(0.75, a_min - 0.05))
+    y_hi = 1.02
+
+    pad_l, pad_r, pad_t, pad_b = 48, 20, 28, 30
+    plot_w = max(40, width - pad_l - pad_r)
+    plot_h = max(40, height - pad_t - pad_b)
+
+    def _x(bud: float) -> float:
+        return pad_l + ((bud - x_lo) / max(1e-9, x_hi - x_lo)) * plot_w
+
+    def _y(acc: float) -> float:
+        frac = (acc - y_lo) / max(1e-9, y_hi - y_lo)
+        return pad_t + plot_h * (1.0 - max(0.0, min(1.0, frac)))
+
+    parts: list[str] = [
+        f'<svg class="obs-chart" viewBox="0 0 {width} {height}" width="100%" height="{height}" '
+        f'role="img" aria-label="{_esc(title)}">',
+        f'<rect x="0" y="0" width="{width}" height="{height}" rx="6" fill="#0d1117" stroke="#21262d"/>',
+        f'<text x="{pad_l}" y="16" fill="#e6edf3" font-size="11" font-weight="600">{_esc(title)}</text>',
+        f'<text x="{width - pad_r}" y="16" text-anchor="end" fill="#8b949e" font-size="9">'
+        f'green=safe, amber=viol, red=err</text>',
+    ]
+
+    # Gridlines
+    for frac in (0.0, 0.5, 1.0):
+        yv = y_lo + frac * (1.0 - y_lo)
+        yp = _y(yv)
+        parts.append(
+            f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{width - pad_r}" y2="{yp:.1f}" stroke="#21262d"/>'
+        )
+        parts.append(
+            f'<text x="{pad_l - 6}" y="{yp + 3:.1f}" text-anchor="end" fill="#8b949e" font-size="9">'
+            f'{yv * 100:.0f}%</text>'
+        )
+    for frac in (0.0, 0.5, 1.0):
+        xv = x_lo + frac * (x_hi - x_lo)
+        xp = _x(xv)
+        parts.append(
+            f'<line x1="{xp:.1f}" y1="{pad_t}" x2="{xp:.1f}" y2="{height - pad_b}" stroke="#1c2128"/>'
+        )
+        parts.append(
+            f'<text x="{xp:.1f}" y="{height - 14}" text-anchor="middle" fill="#8b949e" font-size="9">'
+            f'{xv:.1f}</text>'
+        )
+
+    # Non-dominated accuracy-vs-budget polyline (sorted by increasing budget)
+    front_pts: list[dict[str, Any]] = []
+    best_acc_so_far = -1.0
+    for p in pts:
+        if p["acc"] > best_acc_so_far + 1e-9:
+            front_pts.append(p)
+            best_acc_so_far = p["acc"]
+    if len(front_pts) >= 2:
+        poly = " ".join(f"{_x(p['bud']):.1f},{_y(p['acc']):.1f}" for p in front_pts)
+        parts.append(
+            f'<polyline fill="none" stroke="#58a6ff" stroke-width="1.8" stroke-dasharray="4,3" points="{poly}"/>'
+        )
+
+    # Scatter points & labels
+    for idx, p in enumerate(pts):
+        col = "#f85149" if p["sb_errs"] > 0 else ("#e3b341" if p["viols"] > 0 else "#3fb950")
+        cx, cy = _x(p["bud"]), _y(p["acc"])
+        parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4.0" fill="{col}" stroke="#0d1117" stroke-width="1"/>')
+        short_lbl = f"g{p['gen']}:{p['label'][:14]}"
+        dy = -7 if (idx % 2 == 0) else 12
+        anchor = "end" if cx > width - 110 else "start"
+        dx = -6 if anchor == "end" else 6
+        parts.append(
+            f'<text x="{cx + dx:.1f}" y="{max(pad_t + 9, min(height - pad_b - 2, cy + dy)):.1f}" '
+            f'text-anchor="{anchor}" fill="#c9d1d9" font-size="8.5">{_esc(short_lbl)}</text>'
+        )
+
+    parts.append(
+        f'<text x="{pad_l + plot_w / 2:.1f}" y="{height - 3}" text-anchor="middle" fill="#6e7681" font-size="9">'
+        f'Mean Budget Spent (lower is better &larr;) | n={len(pts)}</text>'
+    )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
 # ---------------------------------------------------------------------------
 # Read-only proposal/variant file diff collector
 # ---------------------------------------------------------------------------

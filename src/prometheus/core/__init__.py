@@ -29,6 +29,11 @@ from .blanket import (
     RestrictedWorld,
     WorldView,
 )
+from .factored_inference import (
+    ALL_SUPPORTED_LAWS,
+    FactoredBayesianBackend,
+    run_algebraic_bp,
+)
 from .formalizer import (
     FormalProofCertificate,
     Formalizer,
@@ -86,6 +91,14 @@ from .multigen import (
     build_pinned_baseline_bundle,
     validate_model_pins,
 )
+from .replay_benchmark import (
+    DEFAULT_REPLAY_SCRIPT,
+    MultiGenReplayReport,
+    ReplayMutationClient,
+    ReplayMutationStep,
+    ReplayRoundRecord,
+    run_multigen_llm_replay,
+)
 from .strategies import (
     ADVISOR_PROMPT_TEMPLATES,
     EVALUATOR_BALANCED_EFFICIENCY,
@@ -110,6 +123,7 @@ from .transfer import (
 
 __all__ = [
     "ADVISOR_PROMPT_TEMPLATES",
+    "ALL_SUPPORTED_LAWS",
     "ALLOWED_SUBDIRS",
     "ActionScore",
     "AnalogyTransferAdapter",
@@ -123,6 +137,7 @@ __all__ = [
     "CognitiveEpisodeResult",
     "ConsolidationReport",
     "DEFAULT_ESSENTIAL_BOUNDS",
+    "DEFAULT_REPLAY_SCRIPT",
     "DEFAULT_RUN002_MODEL_PINS",
     "EFEParams",
     "EVALUATOR_BALANCED_EFFICIENCY",
@@ -132,6 +147,7 @@ __all__ = [
     "EssentialMetrics",
     "ExactBayesianBackend",
     "ExperimentAction",
+    "FactoredBayesianBackend",
     "FormalProofCertificate",
     "Formalizer",
     "GenerationRecord",
@@ -145,6 +161,7 @@ __all__ = [
     "MemoryParams",
     "MeshConfig",
     "MultiGenConfig",
+    "MultiGenReplayReport",
     "MultiGenRunner",
     "MultiGenSummary",
     "NUM_VALID_PROFILES",
@@ -155,6 +172,9 @@ __all__ = [
     "RecallResult",
     "ReconstructedModel",
     "RegimeRow",
+    "ReplayMutationClient",
+    "ReplayMutationStep",
+    "ReplayRoundRecord",
     "RestrictedWorld",
     "StressDiagnosis",
     "StructuralAnalogyTransfer",
@@ -180,10 +200,12 @@ __all__ = [
     "extract_hints_from_observations",
     "load_harness",
     "reconstruct_model",
+    "run_algebraic_bp",
     "run_harness_evaluator",
     "run_harness_tool",
     "run_law_shift_benchmark",
     "run_law_shift_episode",
+    "run_multigen_llm_replay",
     "run_offline_scorecard",
     "select_ashby_forgetting_harness",
     "select_code_templates_for_reasons",

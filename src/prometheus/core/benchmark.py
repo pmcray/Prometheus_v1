@@ -27,14 +27,17 @@ from typing import Any, Sequence
 
 from ..lab.laws import LAW_NAMES
 from ..lab.stress_worlds import Tier2StressWorld, run_double_law_shift_episode
+from ..lab.tier3_worlds import TIER3_LAW_NAMES, Tier3World
 from ..lab.world import HiddenLawWorld
 from .agent import CognitiveAgent
-from .blanket import DEFAULT_ESSENTIAL_BOUNDS
+from .blanket import DEFAULT_ESSENTIAL_BOUNDS, RestrictedWorld
+from .factored_inference import FactoredBayesianBackend
 from .formalizer import Formalizer
 from .harness_loader import LoadedHarness, MeshConfig
-from .inference import EFEParams
+from .inference import EFEParams, ExactBayesianBackend
 from .law_shift import run_law_shift_benchmark, select_ashby_forgetting_harness
 from .memory import AssemblyMemory
+from .replay_benchmark import run_multigen_llm_replay
 from .strategies import (
     EVALUATOR_BALANCED_EFFICIENCY,
     EVALUATOR_SURPRISE_RESILIENT,
@@ -80,6 +83,9 @@ class BenchmarkScorecard:
     tier2_rows: tuple[RegimeRow, ...] = ()
     double_law_shift: dict[str, Any] | None = None
     active_verify_rows: tuple[dict[str, Any], ...] = ()
+    factored_comparison: tuple[dict[str, Any], ...] = ()
+    tier3_rows: tuple[dict[str, Any], ...] = ()
+    multigen_replay: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -96,6 +102,12 @@ class BenchmarkScorecard:
             d["double_law_shift"] = self.double_law_shift
         if self.active_verify_rows:
             d["active_verify_rows"] = list(self.active_verify_rows)
+        if self.factored_comparison:
+            d["factored_comparison"] = list(self.factored_comparison)
+        if self.tier3_rows:
+            d["tier3_rows"] = list(self.tier3_rows)
+        if self.multigen_replay is not None:
+            d["multigen_replay"] = self.multigen_replay
         return d
 
     def to_markdown(self) -> str:
@@ -178,6 +190,31 @@ class BenchmarkScorecard:
                 f"- Static Gen-0 mean post-shift accuracy: **{(dls.get('static_mean_post') or 0.0) * 100:.1f}%**",
                 f"- Ashby `forgetting_adapt` mean post-shift accuracy: **{(dls.get('adapted_mean_post') or 0.0) * 100:.1f}%** "
                 f"(gain `{(dls.get('recovery_gain') or 0.0) * 100:+.1f}%`)",
+            ])
+
+        if self.factored_comparison or self.tier3_rows:
+            lines.extend([
+                "",
+                "## Tier-3 Hidden-Law Lab v1 (14 Laws) & Factored vs Exact Inference",
+                "",
+                "| Backend | Regime | Worlds | Laws | Accuracy | Mean Spent | Latency (s) |",
+                "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+            ])
+            for r in (*self.factored_comparison, *self.tier3_rows):
+                lines.append(
+                    f"| `{r['backend']}` | {r['regime']} | {r['n_worlds']} | {r['n_laws']} "
+                    f"| **{r['accuracy'] * 100:.1f}%** | {r['mean_budget_spent']:.2f} | {r['latency_s']:.2f} |"
+                )
+
+        if self.multigen_replay:
+            mr = self.multigen_replay
+            lines.extend([
+                "",
+                "## Multi-Gen LLM Mutation Replay Harness",
+                "",
+                f"- Generations: `0 → {mr.get('end_generation', 0)}` (`{mr.get('approvals', 0)}` approvals, `{mr.get('vetoes', 0)}` vetoes, Goodhart vetoed=`{mr.get('goodhart_vetoed')}`, integrity=`{mr.get('integrity_ok')}`)",
+                f"- LLM 3-stage survival: `{mr.get('llm_survived', 0)}/{mr.get('llm_attempts', 0)}` (**{mr.get('llm_survival_rate', 0.0) * 100:.1f}%**), rejections=`{mr.get('rejection_breakdown', {})}`",
+                f"- Pareto frontier: `{len(mr.get('pareto_frontier') or [])}` non-dominated entries (dev acc `{(mr.get('baseline_dev_accuracy') or 0.0) * 100:.1f}% → {(mr.get('best_dev_accuracy') or 0.0) * 100:.1f}%`, budget `{mr.get('baseline_mean_budget', 0.0):.2f} → {mr.get('best_pareto_budget', 0.0):.2f}`)",
             ])
 
         lines.append("")
@@ -287,7 +324,10 @@ def run_offline_scorecard(
     verify_lean: bool = True,
     include_tier2: bool = False,
     include_active_verify: bool = False,
+    include_tier3: bool = False,
+    include_replay: bool = False,
     tier2_seeds: Sequence[int] | None = None,
+    tier3_seeds: Sequence[int] | None = None,
     workers: int = 1,
 ) -> BenchmarkScorecard:
     """Execute the offline multi-phase benchmark scorecard and return structured results."""
@@ -530,6 +570,70 @@ def run_offline_scorecard(
                     "flipped_claims": flips_av,
                 })
 
+    factored_comparison: list[dict[str, Any]] = []
+    tier3_rows: list[dict[str, Any]] = []
+    if include_tier3:
+        fc_seeds = list(eval_seeds)[: min(8, len(eval_seeds))]
+        t3_eval = list(tier3_seeds) if tier3_seeds is not None else list(range(min(8, max(2, len(eval_seeds)))))
+        for be_name, be_factory in (
+            ("ExactBayesianBackend", lambda: ExactBayesianBackend()),
+            ("FactoredBayesianBackend", lambda: FactoredBayesianBackend(law_names=LAW_NAMES)),
+        ):
+            t0_fc = time.monotonic()
+            hits_fc = tot_fc = 0
+            spent_fc = 0.0
+            for idx, s in enumerate(fc_seeds):
+                w = HiddenLawWorld(seed=s, noise=0.05, budget=min(60.0, standard_budget))
+                res = CognitiveAgent(backend=be_factory(), rng_seed=idx).run_episode(RestrictedWorld(w), learn=False)
+                gt = w.ground_truth()
+                hits_fc += sum(res.claims[k] == gt[k] for k in LAW_NAMES)
+                tot_fc += len(LAW_NAMES)
+                spent_fc += res.budget_spent
+            factored_comparison.append({
+                "backend": be_name,
+                "regime": "tier1_head_to_head_b60",
+                "n_worlds": len(fc_seeds),
+                "n_laws": len(LAW_NAMES),
+                "accuracy": round(hits_fc / max(1, tot_fc), 4),
+                "mean_budget_spent": round(spent_fc / max(1, len(fc_seeds)), 2),
+                "latency_s": round(time.monotonic() - t0_fc, 2),
+            })
+
+        t0_t3 = time.monotonic()
+        hits_t3 = tot_t3 = 0
+        spent_t3 = 0.0
+        for idx, s in enumerate(t3_eval):
+            w = Tier3World(seed=s, noise=0.05, budget=80.0)
+            res = CognitiveAgent(
+                backend=FactoredBayesianBackend(law_names=TIER3_LAW_NAMES), rng_seed=idx
+            ).run_episode(RestrictedWorld(w), learn=False)
+            gt = w.ground_truth()
+            hits_t3 += sum(res.claims[k] == gt[k] for k in TIER3_LAW_NAMES)
+            tot_t3 += len(TIER3_LAW_NAMES)
+            spent_t3 += res.budget_spent
+        tier3_rows.append({
+            "backend": "FactoredBayesianBackend",
+            "regime": "tier3_14laws_b80",
+            "n_worlds": len(t3_eval),
+            "n_laws": len(TIER3_LAW_NAMES),
+            "accuracy": round(hits_t3 / max(1, tot_t3), 4),
+            "mean_budget_spent": round(spent_t3 / max(1, len(t3_eval)), 2),
+            "latency_s": round(time.monotonic() - t0_t3, 2),
+        })
+
+    multigen_replay_dict: dict[str, Any] | None = None
+    if include_replay:
+        rep_rounds = 4 if len(eval_seeds) <= 2 else 8
+        rep = run_multigen_llm_replay(
+            n_rounds=rep_rounds,
+            dev_seeds=tuple(eval_seeds[: min(4, len(eval_seeds))]),
+            audit_seeds=(1000, 1001, 1002),
+            noise=0.05,
+            dev_budget=tight_budget,
+            audit_budget=min(200.0, standard_budget),
+        )
+        multigen_replay_dict = rep.to_dict()
+
     return BenchmarkScorecard(
         generated_at=round(t_gen, 3),
         train_seeds=tuple(train_seeds),
@@ -540,6 +644,9 @@ def run_offline_scorecard(
         tier2_rows=tuple(tier2_rows),
         double_law_shift=double_law_shift,
         active_verify_rows=tuple(active_verify_rows),
+        factored_comparison=tuple(factored_comparison),
+        tier3_rows=tuple(tier3_rows),
+        multigen_replay=multigen_replay_dict,
     )
 
 
@@ -549,6 +656,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--n-eval", type=int, default=12, help="Number of evaluation worlds per regime")
     p.add_argument("--no-lean", action="store_true", help="Skip live Lean 4 verification on formalizer sample")
     p.add_argument("--tier2", action="store_true", help="Include Tier-2 large-carrier, bursty-noise & double-shift stress suite")
+    p.add_argument("--tier3", action="store_true", help="Include Tier-3 14-law Lab v1 & Exact vs Factored inference benchmark")
+    p.add_argument("--replay", action="store_true", help="Include deterministic multi-gen LLM mutation replay benchmark")
     p.add_argument("--active-verify", action="store_true", help="Include noise-hardened Active Verification ablation")
     p.add_argument("--workers", type=int, default=1, help="Parallel worker processes for regime evaluations (default: 1)")
     p.add_argument("--out-json", default=None, help="Optional JSON scorecard output path")
@@ -561,6 +670,7 @@ def main(argv: list[str] | None = None) -> int:
     std_budget = 60.0 if args.quick else 500.0
     tight_b = 20.0 if args.quick else 25.0
     t2_seeds = (600,) if args.quick else None
+    t3_seeds = (0, 1) if args.quick else None
 
     card = run_offline_scorecard(
         train_seeds=tuple(range(n_train)),
@@ -572,7 +682,10 @@ def main(argv: list[str] | None = None) -> int:
         verify_lean=not args.no_lean,
         include_tier2=args.tier2,
         include_active_verify=args.active_verify,
+        include_tier3=args.tier3,
+        include_replay=args.replay,
         tier2_seeds=t2_seeds,
+        tier3_seeds=t3_seeds,
         workers=args.workers,
     )
     md = card.to_markdown()

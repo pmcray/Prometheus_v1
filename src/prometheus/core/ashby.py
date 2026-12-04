@@ -1008,6 +1008,7 @@ class AshbyProposer:
         formalize_lean_compat: str = "4.34",
         archive: ParetoArchive | None = None,
         world_factory: Any = None,
+        candidate_override: Sequence[tuple[str, dict[str, str]]] | None = None,
         rng_seed: int = 0,
     ) -> tuple[ProposalOutcome, list[CandidateEvaluation]]:
         """Screen candidate mutations on dev seeds, audit winner read-only, and publish bundle."""
@@ -1033,7 +1034,11 @@ class AshbyProposer:
         )
         evaluations: list[CandidateEvaluation] = [incumbent_eval]
 
-        candidates = self.generate_candidates(current_harness, diagnosis, archive=archive)
+        candidates = (
+            list(candidate_override)
+            if candidate_override is not None
+            else self.generate_candidates(current_harness, diagnosis, archive=archive)
+        )
         if not candidates:
             raise RuntimeError("AshbyProposer generated zero valid candidate harnesses")
 

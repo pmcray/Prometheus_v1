@@ -215,6 +215,54 @@ def build_run_report_markdown(snapshot: dict[str, Any]) -> str:
                 lines.append(f"| `{c.get('name')}` | `{'PASS' if c.get('ok') else 'FAIL'}` | {c.get('detail', '')} |")
         lines.append("")
 
+    # Tier-2 / Tier-3 Stress & Factored Inference Scorecard (v0.8.0)
+    t2_sc = snapshot.get("tier2_stress")
+    t3_sc = snapshot.get("tier3_scorecard")
+    if isinstance(t2_sc, dict) or isinstance(t3_sc, dict):
+        lines.extend(["## 8. Tier-2 Stress & Tier-3 Lab v1 Scorecard", ""])
+        if isinstance(t2_sc, dict) and t2_sc.get("tier2_rows"):
+            lines.extend([
+                "| System | Regime | Accuracy | Mean Spent | Bound Viol | Sandbox Errs |",
+                "| --- | --- | ---: | ---: | ---: | ---: |",
+            ])
+            for r in t2_sc["tier2_rows"]:
+                bv = _pct(r.get("bound_violation_rate")) if r.get("bound_violation_rate") is not None else "—"
+                lines.append(
+                    f"| `{r.get('system', '—')}` | {r.get('regime', '—')} | **{_pct(r.get('accuracy'))}** "
+                    f"| {_fmt(r.get('mean_budget_spent'))} | {bv} | {r.get('sandbox_errors', 0)} |"
+                )
+            lines.append("")
+        if isinstance(t3_sc, dict):
+            rows_t3 = list(t3_sc.get("factored_comparison") or []) + list(t3_sc.get("tier3_rows") or [])
+            if rows_t3:
+                lines.extend([
+                    "| Backend | Regime | Laws | Accuracy | Mean Spent | Latency (s) |",
+                    "| --- | --- | ---: | ---: | ---: | ---: |",
+                ])
+                for r in rows_t3:
+                    lines.append(
+                        f"| `{r.get('backend', '—')}` | {r.get('regime', '—')} | {_fmt(r.get('n_laws'))} "
+                        f"| **{_pct(r.get('accuracy'))}** | {_fmt(r.get('mean_budget_spent'))} | {_fmt(r.get('latency_s'))} |"
+                    )
+                lines.append("")
+
+    # Multi-Gen LLM Mutation Replay (v0.8.0)
+    mg_rep = snapshot.get("multigen_replay")
+    if isinstance(mg_rep, dict) and mg_rep.get("records"):
+        lines.extend([
+            "## 9. Multi-Gen LLM Mutation Replay",
+            "",
+            f"- **Generations:** `0 → {mg_rep.get('end_generation', 0)}` "
+            f"(`{mg_rep.get('approvals', 0)}` approvals, `{mg_rep.get('vetoes', 0)}` vetoes, "
+            f"Goodhart vetoed=`{mg_rep.get('goodhart_vetoed')}`)",
+            f"- **LLM 3-Stage Survival:** `{mg_rep.get('llm_survived', 0)}/{mg_rep.get('llm_attempts', 0)}` "
+            f"({_pct(mg_rep.get('llm_survival_rate'))}), rejections=`{mg_rep.get('rejection_breakdown', {})}`",
+            f"- **Dev Accuracy / Budget Lift:** {_pct(mg_rep.get('baseline_dev_accuracy'))} → "
+            f"**{_pct(mg_rep.get('best_dev_accuracy'))}** (`{mg_rep.get('baseline_mean_budget', 0):.2f}` → "
+            f"`{mg_rep.get('best_pareto_budget', 0):.2f}`)",
+            "",
+        ])
+
     return "\n".join(lines).rstrip() + "\n"
 
 

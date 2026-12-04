@@ -23,6 +23,17 @@ from .stress_worlds import (
     Tier2StressWorld,
     run_double_law_shift_episode,
 )
+from .tier3_worlds import (
+    TIER3_EXTRA_LAW_NAMES,
+    TIER3_EXTRA_LAWS,
+    TIER3_FAMILIES,
+    TIER3_LAW_NAMES,
+    TIER3_LAWS,
+    Tier3World,
+    evaluate_tier3_laws,
+    tier3_world_lean_source,
+    verify_tier3_world,
+)
 from .world import HiddenLawWorld
 
 __all__ = [
@@ -31,20 +42,29 @@ __all__ = [
     "LAWS",
     "PROVER_LEAN_TOOLCHAIN",
     "TIER2_FAMILIES",
+    "TIER3_EXTRA_LAWS",
+    "TIER3_EXTRA_LAW_NAMES",
+    "TIER3_FAMILIES",
+    "TIER3_LAWS",
+    "TIER3_LAW_NAMES",
     "Tier2StressWorld",
+    "Tier3World",
     "assemble_world_proof_file",
     "batch_lean_source",
     "clear_lake_env_cache",
     "evaluate_laws",
+    "evaluate_tier3_laws",
     "extract_theorem_blocks",
     "lake_lean_path",
     "mathlib_available",
     "prover_lean_project_dir",
     "run_double_law_shift_episode",
     "setup_prover_project",
+    "tier3_world_lean_source",
     "verify_world",
     "verify_world_batch",
     "verify_lean_source",
+    "verify_tier3_world",
     "world_lean_source",
     "world_lean_theorem_sources",
 ]

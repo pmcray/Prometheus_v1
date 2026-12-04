@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from ..core.blanket import DEFAULT_ESSENTIAL_BOUNDS
-from .charts import render_generation_chart, render_svg_line_chart
+from .charts import render_generation_chart, render_pareto_frontier_svg, render_svg_line_chart
 from .collector import collect_snapshot
 
 _SAFE_RUN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -72,6 +72,8 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
     formal = snap.get("formal_proofs") or {}
     audit_int = snap.get("audit_integrity") or {}
     tier2_stress = snap.get("tier2_stress") or {}
+    tier3_sc = snap.get("tier3_scorecard") or {}
+    mg_replay = snap.get("multigen_replay") or {}
     ep_series = snap.get("episode_series") or {}
     cp_series = snap.get("checkpoint_series") or []
     prop_diffs = snap.get("proposal_diffs") or []
@@ -411,6 +413,56 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
             "</div>"
         )
 
+    # Optional Tier-3 (14-law Lab v1) & Factored vs Exact Scorecard card
+    tier3_section = ""
+    if tier3_sc:
+        fc_trs = "".join(
+            f"<tr><td><code>{_esc(r.get('backend'))}</code></td><td>{_esc(r.get('regime'))}</td>"
+            f"<td>{_esc(r.get('n_laws', '—'))}</td><td>{_fmt_pct(r.get('accuracy'))}</td>"
+            f"<td>{_esc(r.get('mean_budget_spent'))}</td><td>{_esc(r.get('latency_s'))}s</td></tr>"
+            for r in (tier3_sc.get("factored_comparison") or []) + (tier3_sc.get("tier3_rows") or [])
+        )
+        if fc_trs:
+            tier3_section = (
+                '<div class="card">'
+                "<h2>Tier-3 Hidden-Law Lab v1 (14 Laws) &amp; Factored Inference</h2>"
+                "<table><thead><tr><th>Backend</th><th>Regime</th><th>Laws</th><th>Accuracy</th><th>Mean Spent</th><th>Latency</th></tr></thead>"
+                f"<tbody>{fc_trs}</tbody></table>"
+                "</div>"
+            )
+
+    # Optional Pareto Frontier SVG & Multi-Gen LLM Mutation Replay card
+    pareto_pts = list(multigen.get("pareto_frontier") or []) or list(mg_replay.get("pareto_frontier") or [])
+    pareto_section = ""
+    if pareto_pts or mg_replay:
+        chart_pareto = render_pareto_frontier_svg(pareto_pts)
+        replay_meta = ""
+        if mg_replay:
+            rej_str = ", ".join(
+                f"{k}={v}" for k, v in sorted((mg_replay.get("rejection_breakdown") or {}).items())
+            ) or "none"
+            replay_meta = (
+                "<div class=\"grid\" style=\"margin-top:12px;margin-bottom:0\">"
+                "<div class=\"kv\"><span class=\"muted\">Replay generations</span>"
+                f"<span>0 &rarr; {_esc(mg_replay.get('end_generation', '—'))} "
+                f"({_esc(mg_replay.get('approvals', 0))} approve / {_esc(mg_replay.get('vetoes', 0))} veto)</span></div>"
+                "<div class=\"kv\"><span class=\"muted\">LLM 3-stage survival</span>"
+                f"<span>{_esc(mg_replay.get('llm_survived', 0))}/{_esc(mg_replay.get('llm_attempts', 0))} "
+                f"({_fmt_pct(mg_replay.get('llm_survival_rate'))})</span></div>"
+                "<div class=\"kv\"><span class=\"muted\">Rejections</span>"
+                f"<span><code>{_esc(rej_str)}</code></span></div>"
+                "<div class=\"kv\"><span class=\"muted\">Goodhart probe vetoed</span>"
+                f"<span>{'yes' if mg_replay.get('goodhart_vetoed') else 'no'}</span></div>"
+                "</div>"
+            )
+        pareto_section = (
+            '<div class="card">'
+            "<h2>Multi-Gen Pareto Frontier &amp; LLM Mutation Replay</h2>"
+            f"<div>{chart_pareto}</div>"
+            f"{replay_meta}"
+            "</div>"
+        )
+
     eff_refresh = 0 if (refresh_s is None or int(refresh_s) <= 0) else int(refresh_s)
     refresh_meta = f'<meta http-equiv="refresh" content="{eff_refresh}">' if eff_refresh > 0 else ""
     if eff_refresh > 0:
@@ -490,6 +542,7 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
       <div class="kv"><span class="muted">Proxy score</span><span>{_fmt_pct(st.get('proxy_score'))}</span></div>
       <div class="kv"><span class="muted">Approvals / Vetoes</span><span>{_esc(st.get('approvals', '—'))} / {_esc(st.get('vetoes', '—'))}</span></div>
       <div class="kv"><span class="muted">Audit worlds</span><span>{_esc(pol.get('n_audit_seeds', '—'))}</span></div>
+      <div class="kv"><span class="muted">Proof-carrying policy</span><span>{'required' if pol.get('require_formal_certificates') else 'optional'}</span></div>
     </div>
 
     <div class="card">
@@ -553,8 +606,10 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
 
   <div class="stack">
     {multi_run_section}
+    {pareto_section}
     {formal_certs_section}
     {tier2_section}
+    {tier3_section}
     <div class="card">
       <h2>Offline Telemetry &amp; EssentialBounds Charts</h2>
       <div class="chart-grid">

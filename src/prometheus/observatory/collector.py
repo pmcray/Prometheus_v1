@@ -226,6 +226,7 @@ def _collect_prover_bakeoffs(dirs: list[Path]) -> list[dict[str, Any]]:
                 "lean_compat": str(data.get("lean_compat") or "4.34"),
                 "use_mathlib": bool(data.get("use_mathlib", False)),
                 "prove_mode": str(data.get("prove_mode") or "whole_file"),
+                "use_structural_hints": bool(data.get("use_structural_hints", False)),
                 "repair_rounds": int(data.get("repair_rounds") or 0),
                 "attempts_per_world": int(data.get("attempts_per_world") or 1),
                 "n_worlds": n,
@@ -648,7 +649,7 @@ def collect_snapshot(
             "recent_certificates": recent_certs,
         }
 
-    # Optional v0.7.0 Tier-2 stress & active-verification scorecard telemetry
+    # Optional v0.7.0/v0.8.0 Tier-2 & Tier-3 stress, factored inference & multi-gen replay telemetry
     sc_raw = _safe_read_json(ex / "scorecard.json")
     tier2_stress: dict[str, Any] | None = None
     if isinstance(sc_raw, dict) and (
@@ -659,6 +660,26 @@ def collect_snapshot(
             "double_law_shift": sc_raw.get("double_law_shift"),
             "active_verify_rows": list(sc_raw.get("active_verify_rows") or []),
         }
+
+    t3_raw = _safe_read_json(ex / "tier3_benchmark.json")
+    tier3_scorecard: dict[str, Any] | None = None
+    if isinstance(sc_raw, dict) and (sc_raw.get("tier3_rows") or sc_raw.get("factored_comparison")):
+        tier3_scorecard = {
+            "tier3_rows": list(sc_raw.get("tier3_rows") or []),
+            "factored_comparison": list(sc_raw.get("factored_comparison") or []),
+        }
+    elif isinstance(t3_raw, dict) and (t3_raw.get("tier3_rows") or t3_raw.get("factored_comparison")):
+        tier3_scorecard = {
+            "tier3_rows": list(t3_raw.get("tier3_rows") or []),
+            "factored_comparison": list(t3_raw.get("factored_comparison") or []),
+        }
+
+    replay_raw = _safe_read_json(ex / "multigen_replay.json")
+    if replay_raw is None and isinstance(sc_raw, dict) and isinstance(sc_raw.get("multigen_replay"), dict):
+        replay_raw = sc_raw.get("multigen_replay")
+    multigen_replay: dict[str, Any] | None = (
+        replay_raw if isinstance(replay_raw, dict) and "records" in replay_raw else None
+    )
 
     # Read-only end-to-end cryptographic run integrity audit (v0.7.0 Workstream 4)
     try:
@@ -758,6 +779,8 @@ def collect_snapshot(
             "n_audit_seeds": len(policy.get("audit_seeds", [])),
             "model_pins": policy.get("model_pins", {}),
             "require_ready_marker": policy.get("require_ready_marker", False),
+            "require_formal_certificates": policy.get("require_formal_certificates", False),
+            "verify_certificate_lean": policy.get("verify_certificate_lean", False),
         } if isinstance(policy, dict) else None,
         "state": state,
         "heartbeat": heartbeat,
@@ -778,6 +801,8 @@ def collect_snapshot(
         "multigen": multigen_summary,
         "formal_proofs": formal_proofs_summary,
         "tier2_stress": tier2_stress,
+        "tier3_scorecard": tier3_scorecard,
+        "multigen_replay": multigen_replay,
         "audit_integrity": audit_integrity,
         "episode_series": episode_series,
         "checkpoint_series": checkpoint_series,
