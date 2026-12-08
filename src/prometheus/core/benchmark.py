@@ -675,11 +675,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tier3", action="store_true", help="Include Tier-3 14-law Lab v1 & Exact vs Factored inference benchmark")
     p.add_argument("--replay", action="store_true", help="Include deterministic multi-gen LLM mutation replay benchmark")
     p.add_argument("--replay-v2", action="store_true", help="Include v0.9.0 Proof-Carrying Replay v2 (certificates + 1-shot Ashby code repair)")
+    p.add_argument("--hegemon", action="store_true", help="Run standalone Hegemon Stage-1 + Stage-2 governed self-improvement & 7-variant transfer benchmark")
     p.add_argument("--active-verify", action="store_true", help="Include noise-hardened Active Verification ablation")
     p.add_argument("--workers", type=int, default=1, help="Parallel worker processes for regime evaluations (default: 1)")
     p.add_argument("--out-json", default=None, help="Optional JSON scorecard output path")
     p.add_argument("--out-md", default=None, help="Optional Markdown scorecard output path")
     args = p.parse_args(argv)
+
+    if args.hegemon:
+        return _run_hegemon_benchmark_cli(args)
 
     n_eval = 2 if args.quick else max(2, args.n_eval)
     n_train = 3 if args.quick else 12
@@ -711,6 +715,174 @@ def main(argv: list[str] | None = None) -> int:
         out_j = Path(args.out_json)
         out_j.parent.mkdir(parents=True, exist_ok=True)
         out_j.write_text(json.dumps(card.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if args.out_md:
+        out_m = Path(args.out_md)
+        out_m.parent.mkdir(parents=True, exist_ok=True)
+        out_m.write_text(md, encoding="utf-8")
+    print(md)
+    return 0
+
+
+def _run_hegemon_benchmark_cli(args: argparse.Namespace) -> int:
+    """Run Stage-1 governed self-improvement + Stage-2 7-variant transfer benchmark on Hegemon."""
+    import tempfile
+
+    from ..governor.keys import generate_private_key, public_key_hex
+    from ..governor.policy import Policy
+    from ..governor.service import Governor
+    from ..governor.verify import verify_run_integrity
+    from ..hegemon_adapter import (
+        HegemonMultiGenConfig,
+        HegemonMultiGenRunner,
+        HegemonParams,
+        LoadedHegemonHarness,
+        build_hegemon_baseline_bundle,
+        load_hegemon_harness,
+        run_hegemon_shift_benchmark,
+    )
+    from ..runtime.gate import Gate
+
+    max_turns = 8 if args.quick else 15
+    n_gens = 1 if args.quick else 2
+    audit_seeds = [1000, 1001] if args.quick else [1000, 1001, 1002]
+    all_variants = (
+        ("earth_park", "climate_breakdown", "circumnavigation")
+        if args.quick
+        else (
+            "circumnavigation",
+            "climate_breakdown",
+            "earth_park",
+            "new_units",
+            "nuclear_armageddon",
+            "singularity",
+            "tech_tree",
+        )
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        home, ex, inst = root / "home", root / "exchange", root / "installed"
+        home.mkdir(); ex.mkdir()
+        key = generate_private_key()
+        pub_hex = public_key_hex(key)
+        (home / "governor_public_key.txt").write_text(pub_hex + "\n", encoding="utf-8")
+
+        audit_cfg = {
+            "ruleset": "micro",
+            "opponent": "builder",
+            "max_turns": max_turns,
+            "fixed": True,
+            "forbid_bugs": True,
+            "authoritative": True,
+            "score_metric": "composite",
+        }
+        pol = Policy(
+            run_id="hegemon-bench",
+            audit_seeds=audit_seeds,
+            model_pins={},
+            max_generations=5,
+            require_ready_marker=True,
+            require_formal_certificates=True,
+            audit_backend="hegemon_replay",
+            audit_config=audit_cfg,
+        )
+        pol.save(home / "policy.json")
+        gov = Governor(home, ex, key)
+
+        base_har = LoadedHegemonHarness(hegemon_params=HegemonParams(use_mcts=False))
+        base_bundle = build_hegemon_baseline_bundle(
+            root / "baseline",
+            run_id=pol.run_id,
+            model_pins={},
+            audit_seeds=audit_seeds,
+            audit_config=audit_cfg,
+            harness=base_har,
+        )
+        init_st = gov.init_run(root / "baseline")
+        gov.heartbeat()
+        gate = Gate(
+            governor_public_key_hex=pub_hex,
+            run_id=pol.run_id,
+            exchange=ex,
+            install_root=inst,
+            baseline_hash=base_bundle.variant_hash,
+        )
+        mg_cfg = HegemonMultiGenConfig(
+            run_id=pol.run_id,
+            model_pins={},
+            target_generations=n_gens,
+            audit_seeds=audit_seeds,
+            audit_config=audit_cfg,
+            dev_seed_start=200,
+            dev_window_size=2,
+            dev_rulesets=("micro",),
+            dev_opponent="builder",
+            dev_max_turns=max_turns,
+            enable_code_mutations=True,
+        )
+        mg_summary = HegemonMultiGenRunner(config=mg_cfg, exchange=ex, gate=gate, governor=gov).run()
+        integrity = verify_run_integrity(ex, governor_home=home, require_public_key=True)
+
+        # Stage-2 cross-variant shift benchmark using the best installed harness
+        cur_link = inst / "current"
+        final_har = load_hegemon_harness(cur_link.resolve()) if cur_link.exists() else base_har
+        shift = run_hegemon_shift_benchmark(
+            seeds=(10, 11) if args.quick else (10, 11, 12),
+            source_ruleset="micro",
+            target_variants=all_variants,
+            source_opponent="builder",
+            shifted_opponent="conqueror",
+            max_turns=max_turns,
+            harness=final_har,
+        )
+
+    payload = {
+        "baseline_audit_score": round(init_st.audit_score, 4),
+        "final_audit_score": round(gov.state.audit_score if gov.state else init_st.audit_score, 4),
+        "multigen": mg_summary,
+        "integrity_verified": integrity.ok,
+        "integrity_checks": [c.to_dict() for c in integrity.checks],
+        "shift_benchmark": shift,
+    }
+
+    lines = [
+        "# Prometheus v1 × Hegemon Integration Benchmark",
+        "",
+        "## 1. Stage-1 Governed Self-Improvement (`hegemon_replay` Backend)",
+        f"- **Baseline Audit Score (Gen 0):** `{payload['baseline_audit_score']:.4f}`",
+        f"- **Final Audit Score (Gen {mg_summary['end_generation']}):** `{payload['final_audit_score']:.4f}`",
+        f"- **Approvals / Vetoes:** `{mg_summary['approvals']} / {mg_summary['vetoes']}`",
+        f"- **Cryptographic Replay Integrity (`verify_run_integrity`):** **{'VERIFIED' if integrity.ok else 'FAILED'}**",
+        "",
+        "| Round | Variant | Candidate | Dev Score | Decision | Installed |",
+        "| ---: | --- | --- | ---: | --- | --- |",
+    ]
+    for r in mg_summary["records"]:
+        lines.append(
+            f"| {r['round_idx']} | `{r['variant_name']}` | `{r['candidate_label']}` | "
+            f"{r['dev_score']:.4f} | `{r['decision']}` | `{r['installed']}` |"
+        )
+    lines.extend([
+        "",
+        "## 2. Stage-2 Cross-Variant & Opponent-Shift Benchmark (Cognitive Core)",
+        f"- **Source (`{shift['source_ruleset']}` vs `{shift['source_opponent']}`):** mean score `{shift['mean_source_score']}`",
+        f"- **Shifted Variants (vs `{shift['shifted_opponent']}`):** mean score `{shift['mean_target_score']}`, "
+        f"MDL motifs learned `{shift['motifs_learned']}` (spawns={shift['total_spawns']}, merges={shift['total_merges']})",
+        "",
+        "| Variant | Seed | Score | Opponent Score | Inferred Regime | Inferred Opponent | Confidence | Sandbox Errs |",
+        "| --- | ---: | ---: | ---: | --- | --- | ---: | ---: |",
+    ])
+    for ep in shift["target_episodes"]:
+        lines.append(
+            f"| `{ep['ruleset']}` | {ep['seed']} | {ep['score']} | {ep['opponent_max_score']} | "
+            f"`{ep['map_regime']}` | `{ep['map_opponent']}` | {ep['mean_confidence']:.3f} | {ep['sandbox_errors']} |"
+        )
+    md = "\n".join(lines) + "\n"
+
+    if args.out_json:
+        out_j = Path(args.out_json)
+        out_j.parent.mkdir(parents=True, exist_ok=True)
+        out_j.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if args.out_md:
         out_m = Path(args.out_md)
         out_m.parent.mkdir(parents=True, exist_ok=True)

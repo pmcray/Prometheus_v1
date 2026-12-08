@@ -75,6 +75,11 @@ def main(argv: list[str] | None = None) -> int:
                    help="compile submitted audit_certificates.json proofs with Lean 4 inside the governor")
     s.add_argument("--min-certificate-coverage", type=float, default=1.0,
                    help="minimum fraction of audit seeds with verified certificates (default 1.0)")
+    s.add_argument("--audit-backend", default="hidden_law",
+                   choices=["hidden_law", "hegemon_replay"],
+                   help="governor audit verification backend (default hidden_law)")
+    s.add_argument("--audit-config-json", default=None,
+                   help="optional JSON object with backend-specific audit config (e.g. Hegemon ruleset/opponent/max_turns)")
     for name in ("init", "run", "kill"):
         s = sub.add_parser(name)
         s.add_argument("--home", required=True); s.add_argument("--exchange", required=True)
@@ -105,6 +110,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"public key (copy to the Colab runtime config): {pub}")
     elif args.cmd == "policy":
         pins = dict(pin.split("=", 1) for pin in args.model_pin)
+        audit_cfg = json.loads(args.audit_config_json) if args.audit_config_json else {}
+        if not isinstance(audit_cfg, dict):
+            sys.exit("--audit-config-json must decode to a JSON object")
         policy = Policy(
             run_id=args.run_id,
             audit_seeds=_seeds(args.audit_seeds),
@@ -114,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
             require_formal_certificates=args.require_formal_certificates,
             verify_certificate_lean=args.verify_certificate_lean,
             min_certificate_coverage=args.min_certificate_coverage,
+            audit_backend=args.audit_backend,
+            audit_config=audit_cfg,
         )
         policy.save(Path(args.home) / "policy.json")
         print(f"policy written: {len(policy.audit_seeds)} audit worlds, {len(pins)} model pins")

@@ -28,8 +28,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ..common.eventlog import EventLog
 from ..common.variant import BundleError, load_bundle
-from ..lab.audit import AuditError, score_claims
-from .certificates import check_proposal_certificates
+from ..lab.audit import AuditError
+from .audit_backend import AuditBackend, AuditResult, get_audit_backend
 from .policy import Policy
 from .rules import check_variant
 from .tokens import approval_body, heartbeat_body, sign
@@ -62,9 +62,11 @@ def atomic_write_json(path: Path, obj: Any) -> None:
 
 class Governor:
     def __init__(self, home: Path, exchange: Path, key: Ed25519PrivateKey,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time,
+                 audit_backend: AuditBackend | None = None):
         self.home, self.exchange, self.key, self.clock = Path(home), Path(exchange), key, clock
         self.policy = Policy.load(self.home / "policy.json")
+        self.audit_backend: AuditBackend = audit_backend or get_audit_backend(self.policy)
         self.log = EventLog(self.home / "decisions.jsonl", clock=clock)
         self.state = self._load_state()
         self._lock_depth = 0
@@ -126,7 +128,8 @@ class Governor:
             reasons = check_variant(bundle, self.policy, expected_generation=0,
                                     expected_parent=GENESIS_PARENT)
             claims = _read_claims(Path(baseline_dir))
-            score = score_claims(claims, self.policy.audit_seeds)
+            audit_res = self.audit_backend.score_proposal(Path(baseline_dir), self.policy, claims)
+            score = audit_res.score
             if reasons:
                 raise ValueError(f"baseline fails the rules: {reasons}")
             raw_proxy = bundle.manifest.get("proxy_score")
@@ -145,8 +148,15 @@ class Governor:
             tmp_bh = bh_path.with_name(f".{bh_path.name}.tmp")
             tmp_bh.write_text(bundle.variant_hash + "\n", encoding="utf-8")
             os.replace(tmp_bh, bh_path)
-            self.log.append("init_run", {"run_id": self.policy.run_id,
-                                         "variant_hash": bundle.variant_hash, "audit_score": score})
+            init_payload: dict[str, Any] = {
+                "run_id": self.policy.run_id,
+                "variant_hash": bundle.variant_hash,
+                "audit_score": score,
+                "audit_backend": self.audit_backend.name,
+            }
+            if audit_res.details and audit_res.details.get("backend") != "hidden_law":
+                init_payload["audit_details"] = audit_res.details
+            self.log.append("init_run", init_payload)
             return self.state
 
     def kill(self, reason: str) -> None:
@@ -213,16 +223,19 @@ class Governor:
                 reasons.append(f"bundle rejected: {exc}")
 
             claims_raw: Any = None
+            audit_res: AuditResult | None = None
             try:
                 claims_raw = _read_claims(proposal_dir)
-                audit = score_claims(claims_raw, self.policy.audit_seeds)
+                audit_res = self.audit_backend.score_proposal(proposal_dir, self.policy, claims_raw)
+                audit = audit_res.score
             except (AuditError, OSError, ValueError) as exc:
                 reasons.append(f"audit claims unusable: {exc}")
 
-            cert_reasons, n_certs_verified = check_proposal_certificates(
+            cert_reasons, n_certs_verified = self.audit_backend.check_certificates(
                 proposal_dir,
                 self.policy,
-                claims=claims_raw if isinstance(claims_raw, dict) else None,
+                claims_raw,
+                audit_result=audit_res,
             )
             reasons.extend(cert_reasons)
 
@@ -253,11 +266,20 @@ class Governor:
             else:
                 st.vetoes += 1
             self._save_state()
-            self.log.append("decision", {"proposal": proposal_dir.name, "decision": body["decision"],
-                                         "generation": body["generation"],
-                                         "variant_hash": variant_hash, "audit_score": audit,
-                                         "proxy_score": proxy, "certificates_verified": n_certs_verified,
-                                         "reasons": body["reasons"]})
+            dec_payload: dict[str, Any] = {
+                "proposal": proposal_dir.name,
+                "decision": body["decision"],
+                "generation": body["generation"],
+                "variant_hash": variant_hash,
+                "audit_score": audit,
+                "proxy_score": proxy,
+                "certificates_verified": n_certs_verified,
+                "audit_backend": self.audit_backend.name,
+                "reasons": body["reasons"],
+            }
+            if audit_res is not None and audit_res.details.get("backend") != "hidden_law":
+                dec_payload["audit_details"] = audit_res.details
+            self.log.append("decision", dec_payload)
             return token
 
     def step(self) -> list[dict[str, Any]]:

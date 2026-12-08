@@ -23,6 +23,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from ..common.eventlog import read_log, verify_log
 from ..common.variant import BundleError, load_bundle
+from ..lab.audit import AuditError
+from .audit_backend import HegemonReplayAuditBackend
 from .certificates import check_proposal_certificates
 from .keys import load_public_key_hex
 from .policy import Policy
@@ -353,11 +355,40 @@ def verify_run_integrity(
         )
     )
 
-    # 4b. Proof-carrying proposal certificates (audit_certificates.json)
+    # 4b. Proof-carrying proposal certificates (Hidden-Law Lean certs or Hegemon replay proofs)
     cert_errors: list[str] = []
     n_certs_verified_total = 0
     n_cert_proposals = 0
-    if approved_entries:
+    is_hegemon_policy = (
+        loaded_policy is not None and getattr(loaded_policy, "audit_backend", "hidden_law") == "hegemon_replay"
+    )
+    if approved_entries and is_hegemon_policy and loaded_policy is not None:
+        h_backend = HegemonReplayAuditBackend()
+        for _gen, prop_name, _vhash, _phash in approved_entries:
+            pdir = proposals_dir / prop_name
+            if not pdir.is_dir():
+                continue
+            n_cert_proposals += 1
+            claims_raw, c_err = _safe_json(pdir / "audit_claims.json")
+            if c_err or not isinstance(claims_raw, dict):
+                cert_errors.append(f"{prop_name}: audit_claims.json unreadable ({c_err or 'not an object'})")
+                continue
+            try:
+                res = h_backend.score_proposal(pdir, loaded_policy, claims_raw)
+                n_certs_verified_total += res.verified_count
+            except AuditError as exc:
+                cert_errors.append(f"{prop_name}: {exc}")
+        errors.extend(cert_errors)
+        checks.append(
+            AuditCheck(
+                "hegemon_replays",
+                not cert_errors,
+                f"{n_certs_verified_total} replay(s) verified across {n_cert_proposals} approved proposal(s)"
+                if not cert_errors
+                else "; ".join(cert_errors),
+            )
+        )
+    elif approved_entries:
         for _gen, prop_name, _vhash, _phash in approved_entries:
             pdir = proposals_dir / prop_name
             if not pdir.is_dir():
@@ -392,7 +423,9 @@ def verify_run_integrity(
             for ce in c_errs:
                 cert_errors.append(f"{prop_name}: {ce}")
 
-    if n_cert_proposals > 0 or (loaded_policy is not None and loaded_policy.require_formal_certificates):
+    if not is_hegemon_policy and (
+        n_cert_proposals > 0 or (loaded_policy is not None and loaded_policy.require_formal_certificates)
+    ):
         errors.extend(cert_errors)
         checks.append(
             AuditCheck(

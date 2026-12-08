@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 # Only these parts of the harness may be rewritten by the Ashby loop.
 DEFAULT_ALLOWED_PREFIXES = (
@@ -67,6 +68,8 @@ class Policy:
     verify_certificate_lean: bool = False
     min_certificate_coverage: float = 1.0
     max_certificates_bytes: int = 4_000_000
+    audit_backend: str = "hidden_law"
+    audit_config: dict[str, Any] = field(default_factory=dict)
     notes: dict[str, str] = field(default_factory=dict)
 
     def save(self, path: Path) -> None:

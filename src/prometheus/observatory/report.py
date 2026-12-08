@@ -280,6 +280,27 @@ def build_run_report_markdown(snapshot: dict[str, Any]) -> str:
             "",
         ])
 
+    # Hegemon Testbed Multi-Gen Replay Summary
+    h_mg = snapshot.get("hegemon_multigen")
+    if isinstance(h_mg, dict) and h_mg.get("records"):
+        lines.extend([
+            "## 10. Hegemon Testbed Multi-Gen Self-Improvement",
+            "",
+            f"- **Audit Backend:** `{h_mg.get('audit_backend', 'hegemon_replay')}` — "
+            f"Generations `0 → {h_mg.get('end_generation', 0)}` "
+            f"(`{h_mg.get('approvals', 0)}` approvals, `{h_mg.get('vetoes', 0)}` vetoes)",
+            "",
+            "| Round | Variant | Candidate | Dev Score | Decision | Installed |",
+            "| ---: | --- | --- | ---: | --- | --- |",
+        ])
+        for rec in h_mg.get("records") or []:
+            lines.append(
+                f"| {rec.get('round_idx', 0)} | `{rec.get('variant_name', '—')}` | "
+                f"`{rec.get('candidate_label', '—')}` | {_pct(rec.get('dev_score'))} | "
+                f"`{rec.get('decision', '—')}` | `{rec.get('installed', False)}` |"
+            )
+        lines.append("")
+
     return "\n".join(lines).rstrip() + "\n"
 
 

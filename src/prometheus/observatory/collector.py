@@ -759,6 +759,10 @@ def collect_snapshot(
     # Optional MLflow SQLite runs
     mlflow_runs = _collect_mlflow_runs(prom)
 
+    # Optional Hegemon multi-gen checkpoint
+    hegemon_raw = _safe_read_json(ex / "hegemon_multigen_checkpoint.json")
+    hegemon_multigen = hegemon_raw if isinstance(hegemon_raw, dict) else None
+
     # Overall status badge
     if heartbeat.get("halt") or (state and state.get("killed")):
         overall = "HALTED"
@@ -787,6 +791,7 @@ def collect_snapshot(
             "require_ready_marker": policy.get("require_ready_marker", False),
             "require_formal_certificates": policy.get("require_formal_certificates", False),
             "verify_certificate_lean": policy.get("verify_certificate_lean", False),
+            "audit_backend": policy.get("audit_backend", "hidden_law"),
         } if isinstance(policy, dict) else None,
         "state": state,
         "heartbeat": heartbeat,
@@ -809,6 +814,7 @@ def collect_snapshot(
         "tier2_stress": tier2_stress,
         "tier3_scorecard": tier3_scorecard,
         "multigen_replay": multigen_replay,
+        "hegemon_multigen": hegemon_multigen,
         "audit_integrity": audit_integrity,
         "episode_series": episode_series,
         "checkpoint_series": checkpoint_series,

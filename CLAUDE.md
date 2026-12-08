@@ -201,6 +201,29 @@ Done (code, tests, workstation deployment, and live Colab verification):
     SVG Pareto Frontier (`render_pareto_frontier_svg`) + Tier-3 & Replay cards in `server.py` /
     `report.py`, `--tier3`/`--replay` CLI flags in `prometheus-benchmark`, 36-cell Colab notebook
     (Cell 4k), and `dist/prometheus_v1-0.8.0-py3-none-any.whl` built & preflight-verified.
+- **Hegemon Testbed Integration (Stage 1 Governance & Stage 2 Cognitive Core — `benchmarks/hegemon_integration_benchmark.md`):**
+  - **Pluggable Governor `AuditBackend` (`src/prometheus/governor/audit_backend.py`):** Decoupled
+    `Governor` from Hidden-Law Lab via `HiddenLawAuditBackend` (default, unchanged) and
+    `HegemonReplayAuditBackend` (`policy.audit_backend="hegemon_replay"`, `--audit-backend` /
+    `--audit-config-json` on `prometheus-governor policy`), replaying submitted `hegemon-save-1`
+    and `agent_actions` logs strictly inside Hegemon's deterministic Rust engine against
+    authoritative scripted opponents (defeating rival collusion, ruleset smuggling, fake scores,
+    truncation, symlink/traversal attacks, and 1991 `bug_fired` exploits), plus live replay
+    re-verification inside `verify_run_integrity()`.
+  - **Stage-1 Runtime Adapter (`src/prometheus/hegemon_adapter/harness.py`, `runner.py`):**
+    Validated mutable Hegemon harnesses strictly inside the 5 allowed `harness/` prefixes,
+    3-stage sandboxed strategy tool & evaluator validation, `build_hegemon_baseline_bundle`,
+    `HegemonAshbyProposer`, `HegemonMultiGenRunner`, Observatory/report Hegemon telemetry, and
+    `prometheus-benchmark --hegemon` (verified Gen 0 `0.3750` → Gen 1 `0.5092`, `verify_run_integrity`
+    **VERIFIED**).
+  - **Stage-2 Cognitive Core on Hegemon (`src/prometheus/hegemon_adapter/{blanket,inference,memory,transfer,cognitive_agent}.py`):**
+    Strict fog-of-war Markov blanket (`RestrictedHegemonWorld`, stripping `ruleset` hashes and
+    blocking god-view/host methods), Friston `StrategicActiveInference` over `8 × 5 = 40` latent
+    `(Phase-8 variant regime, opponent archetype)` hypotheses with Bayesian surprise changepoint
+    detection and EFE role scoring, Good's MDL `StrategicAssemblyMemory`, Hofstadter
+    `StrategicAnalogyTransfer` with anti-dogmatism surprise veto, closed-loop
+    `HegemonCognitiveAgent`, cross-variant shift benchmark across all 7 Phase 8 variants, and
+    dedicated red-team suite (`tests/test_redteam_hegemon.py`).
 
 Next (Live Colab GPU Execution — see `COLAB_RUNBOOK.md`):
 1. Run `prometheus-preflight` and `sudo bash deploy/upgrade-governor.sh` (dry-run preview before `--apply`), upload `dist/prometheus_v1-0.8.0-py3-none-any.whl` to Drive, and verify `run-001` via `prometheus-governor verify --exchange /var/lib/prometheus-governor/drive/run-001 --home /var/lib/prometheus-governor/home`.
