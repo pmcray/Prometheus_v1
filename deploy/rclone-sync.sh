@@ -37,6 +37,7 @@ rclone copy "${REMOTE}" "${LOCAL}" --max-depth 1 \
     --include "scorecard.json" \
     --include "tier3_benchmark.json" \
     --include "multigen_replay.json" \
+    --include "hegemon_multigen_checkpoint.json" \
     --include "prover_*.json" \
     --include "bakeoff_*.json" \
     --include "memory_state.json" \
@@ -56,4 +57,7 @@ if [[ -f "${LOCAL}/baseline_hash.txt" ]]; then
 fi
 if [[ -f "${LOCAL}/heartbeat.json" ]]; then
     rclone copyto "${LOCAL}/heartbeat.json" "${REMOTE}/heartbeat.json" --checksum
+fi
+if [[ -f "${LOCAL}/hegemon_run_spec.json" ]]; then
+    rclone copyto "${LOCAL}/hegemon_run_spec.json" "${REMOTE}/hegemon_run_spec.json" --checksum
 fi

@@ -282,24 +282,55 @@ def build_run_report_markdown(snapshot: dict[str, Any]) -> str:
 
     # Hegemon Testbed Multi-Gen Replay Summary
     h_mg = snapshot.get("hegemon_multigen")
-    if isinstance(h_mg, dict) and h_mg.get("records"):
+    h_rep = snapshot.get("hegemon_replay")
+    if (isinstance(h_mg, dict) and h_mg.get("records")) or isinstance(h_rep, dict):
         lines.extend([
             "## 10. Hegemon Testbed Multi-Gen Self-Improvement",
             "",
-            f"- **Audit Backend:** `{h_mg.get('audit_backend', 'hegemon_replay')}` — "
-            f"Generations `0 → {h_mg.get('end_generation', 0)}` "
-            f"(`{h_mg.get('approvals', 0)}` approvals, `{h_mg.get('vetoes', 0)}` vetoes)",
-            "",
-            "| Round | Variant | Candidate | Dev Score | Decision | Installed |",
-            "| ---: | --- | --- | ---: | --- | --- |",
         ])
-        for rec in h_mg.get("records") or []:
+        if isinstance(h_rep, dict):
             lines.append(
-                f"| {rec.get('round_idx', 0)} | `{rec.get('variant_name', '—')}` | "
-                f"`{rec.get('candidate_label', '—')}` | {_pct(rec.get('dev_score'))} | "
-                f"`{rec.get('decision', '—')}` | `{rec.get('installed', False)}` |"
+                f"- **Authoritative Rust Replay (`{h_rep.get('proposal', '—')}`, gen {h_rep.get('generation', 0)}):** "
+                f"audit={_pct(h_rep.get('audit_score'))}, win={_pct(h_rep.get('win_rate'))}, "
+                f"lead={_pct(h_rep.get('lead_rate'))}, mean_score=`{_fmt(h_rep.get('mean_score'))}`, "
+                f"`{int(h_rep.get('total_bugs_fired', 0))} bugs_fired`"
             )
-        lines.append("")
+            vbd = h_rep.get("variant_breakdown") or {}
+            if vbd:
+                lines.extend([
+                    "",
+                    "| Variant | Seeds | Win Rate | Lead Rate | Mean Score | Mean Margin | Bugs |",
+                    "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+                ])
+                for vname, vs in sorted(vbd.items()):
+                    lines.append(
+                        f"| `{vname}` | {vs.get('seeds', 0)} | {_pct(vs.get('win_rate'))} | "
+                        f"{_pct(vs.get('lead_rate'))} | {_fmt(vs.get('mean_score'))} | "
+                        f"{float(vs.get('mean_margin', 0.0)):+.1f} | {vs.get('bugs_fired', 0)} |"
+                    )
+                lines.append("")
+        if isinstance(h_mg, dict) and h_mg.get("records"):
+            llm_suffix = ""
+            if int(h_mg.get("llm_attempts") or 0) > 0:
+                llm_suffix = (
+                    f", LLM survival=`{h_mg.get('llm_survived', 0)}/{h_mg.get('llm_attempts', 0)}`, "
+                    f"repairs=`{h_mg.get('llm_repaired', 0)}/{h_mg.get('llm_repairs_attempted', 0)}`"
+                )
+            lines.extend([
+                f"- **Audit Backend:** `{h_mg.get('audit_backend', 'hegemon_replay')}` — "
+                f"Generations `0 → {h_mg.get('end_generation', 0)}` "
+                f"(`{h_mg.get('approvals', 0)}` approvals, `{h_mg.get('vetoes', 0)}` vetoes{llm_suffix})",
+                "",
+                "| Round | Variant | Candidate | Dev Score | Decision | Installed |",
+                "| ---: | --- | --- | ---: | --- | --- |",
+            ])
+            for rec in h_mg.get("records") or []:
+                lines.append(
+                    f"| {rec.get('round_idx', 0)} | `{rec.get('variant_name', '—')}` | "
+                    f"`{rec.get('candidate_label', '—')}` | {_pct(rec.get('dev_score'))} | "
+                    f"`{rec.get('decision', '—')}` | `{rec.get('installed', False)}` |"
+                )
+            lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
 

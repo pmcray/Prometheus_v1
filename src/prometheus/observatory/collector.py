@@ -423,6 +423,7 @@ def collect_snapshot(
     logs: list[dict[str, Any]] = []
     decisions: list[dict[str, Any]] = []
     trajectory: list[dict[str, Any]] = []
+    hegemon_audit_snapshots: list[dict[str, Any]] = []
     if gov and (gov / "decisions.jsonl").is_file():
         dlog = gov / "decisions.jsonl"
         logs.append(_inspect_log(dlog, "governor/decisions.jsonl"))
@@ -438,6 +439,17 @@ def collect_snapshot(
                         "proxy_score": None,
                         "ts": rec.get("ts"),
                     })
+                    if (
+                        pl.get("audit_backend") == "hegemon_replay"
+                        and isinstance(pl.get("audit_details"), dict)
+                    ):
+                        hegemon_audit_snapshots.append({
+                            "proposal": "__baseline__",
+                            "generation": 0,
+                            "decision": "baseline",
+                            "audit_score": pl.get("audit_score"),
+                            "details": pl["audit_details"],
+                        })
                 elif kind == "decision":
                     decisions.append({
                         "seq": rec.get("seq"),
@@ -452,6 +464,17 @@ def collect_snapshot(
                         "proxy_score": pl.get("proxy_score"),
                         "ts": rec.get("ts"),
                     })
+                    if (
+                        pl.get("audit_backend") == "hegemon_replay"
+                        and isinstance(pl.get("audit_details"), dict)
+                    ):
+                        hegemon_audit_snapshots.append({
+                            "proposal": pl.get("proposal", "—"),
+                            "generation": pl.get("generation"),
+                            "decision": pl.get("decision"),
+                            "audit_score": pl.get("audit_score"),
+                            "details": pl["audit_details"],
+                        })
                 elif kind == "kill":
                     decisions.append({
                         "seq": rec.get("seq"),
@@ -759,9 +782,74 @@ def collect_snapshot(
     # Optional MLflow SQLite runs
     mlflow_runs = _collect_mlflow_runs(prom)
 
-    # Optional Hegemon multi-gen checkpoint
+    # Optional Hegemon multi-gen checkpoint & Rust replay audit details
     hegemon_raw = _safe_read_json(ex / "hegemon_multigen_checkpoint.json")
     hegemon_multigen = hegemon_raw if isinstance(hegemon_raw, dict) else None
+
+    hegemon_replay: dict[str, Any] | None = None
+    if hegemon_audit_snapshots:
+        approved_snaps = [s for s in hegemon_audit_snapshots if s.get("decision") == "approve"]
+        active_h = approved_snaps[-1] if approved_snaps else hegemon_audit_snapshots[-1]
+        det = active_h.get("details") or {}
+        raw_replays = det.get("replays") if isinstance(det.get("replays"), dict) else {}
+
+        def _seed_sort_key(item: tuple[str, Any]) -> tuple[int, str]:
+            try:
+                return (0, f"{int(item[0]):012d}")
+            except (ValueError, TypeError):
+                return (1, str(item[0]))
+
+        per_seed: list[dict[str, Any]] = []
+        by_variant: dict[str, list[dict[str, Any]]] = {}
+        for skey, rinfo in sorted(raw_replays.items(), key=_seed_sort_key):
+            if not isinstance(rinfo, dict):
+                continue
+            sc = int(rinfo.get("score", 0))
+            opp = int(rinfo.get("opponent_max_score", 0))
+            row = {
+                "seed": str(skey),
+                "ruleset": str(rinfo.get("ruleset") or "unknown"),
+                "score": sc,
+                "opponent_max_score": opp,
+                "margin": sc - opp,
+                "won": bool(rinfo.get("won", False)),
+                "leading": bool(rinfo.get("leading", False)),
+                "alive": bool(rinfo.get("alive", True)),
+                "turns": int(rinfo.get("turns", 0)),
+                "total_bugs_fired": int(rinfo.get("total_bugs_fired", 0)),
+                "state_hash": str(rinfo.get("state_hash") or ""),
+            }
+            per_seed.append(row)
+            by_variant.setdefault(row["ruleset"], []).append(row)
+
+        variant_breakdown: dict[str, dict[str, Any]] = {}
+        for vname, vrows in sorted(by_variant.items()):
+            vn = max(1, len(vrows))
+            variant_breakdown[vname] = {
+                "seeds": len(vrows),
+                "win_rate": round(sum(1.0 for r in vrows if r["won"]) / vn, 4),
+                "lead_rate": round(sum(1.0 for r in vrows if r["won"] or r["leading"]) / vn, 4),
+                "mean_score": round(sum(r["score"] for r in vrows) / vn, 2),
+                "mean_margin": round(sum(r["margin"] for r in vrows) / vn, 2),
+                "bugs_fired": sum(r["total_bugs_fired"] for r in vrows),
+            }
+
+        hegemon_replay = {
+            "proposal": active_h.get("proposal"),
+            "generation": active_h.get("generation"),
+            "decision": active_h.get("decision"),
+            "audit_score": active_h.get("audit_score"),
+            "win_rate": det.get("win_rate"),
+            "lead_rate": det.get("lead_rate"),
+            "mean_score": det.get("mean_score"),
+            "mean_score_margin": det.get("mean_score_margin"),
+            "total_bugs_fired": int(det.get("total_bugs_fired", 0)),
+            "bugs_fired": dict(det.get("bugs_fired") or {}),
+            "n_seeds": len(per_seed),
+            "per_seed": per_seed,
+            "variant_breakdown": variant_breakdown,
+            "audited_proposals": len(hegemon_audit_snapshots),
+        }
 
     # Overall status badge
     if heartbeat.get("halt") or (state and state.get("killed")):
@@ -815,6 +903,7 @@ def collect_snapshot(
         "tier3_scorecard": tier3_scorecard,
         "multigen_replay": multigen_replay,
         "hegemon_multigen": hegemon_multigen,
+        "hegemon_replay": hegemon_replay,
         "audit_integrity": audit_integrity,
         "episode_series": episode_series,
         "checkpoint_series": checkpoint_series,

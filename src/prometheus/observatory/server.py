@@ -74,6 +74,8 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
     tier2_stress = snap.get("tier2_stress") or {}
     tier3_sc = snap.get("tier3_scorecard") or {}
     mg_replay = snap.get("multigen_replay") or {}
+    hegemon_mg = snap.get("hegemon_multigen") or {}
+    hegemon_rep = snap.get("hegemon_replay") or {}
     ep_series = snap.get("episode_series") or {}
     cp_series = snap.get("checkpoint_series") or []
     prop_diffs = snap.get("proposal_diffs") or []
@@ -488,6 +490,165 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
             "</div>"
         )
 
+    # Optional Hegemon Replay & Multi-Gen card
+    hegemon_section = ""
+    if hegemon_rep or hegemon_mg or pol.get("audit_backend") == "hegemon_replay":
+        if hegemon_rep:
+            h_bugs = int(hegemon_rep.get("total_bugs_fired", 0))
+            bugs_pill_cls = "ok" if h_bugs == 0 else "danger"
+            bugs_badge = f'<span class="pill {bugs_pill_cls}">{_esc(h_bugs)} bugs_fired</span>'
+        else:
+            bugs_badge = '<span class="pill muted">no replay audit yet</span>'
+
+        h_score_str = _fmt_pct(hegemon_rep.get("audit_score")) if hegemon_rep else "—"
+        h_win_str = _fmt_pct(hegemon_rep.get("win_rate")) if hegemon_rep else "—"
+        h_lead_str = _fmt_pct(hegemon_rep.get("lead_rate")) if hegemon_rep else "—"
+        h_mean_sc = (
+            f"{float(hegemon_rep['mean_score']):.1f}"
+            if isinstance(hegemon_rep.get("mean_score"), (int, float))
+            else "—"
+        )
+        h_mean_mg = (
+            f"{float(hegemon_rep['mean_score_margin']):+.1f}"
+            if isinstance(hegemon_rep.get("mean_score_margin"), (int, float))
+            else "—"
+        )
+        h_prop_lbl = (
+            f"{hegemon_rep.get('proposal', '—')} (gen {hegemon_rep.get('generation', '—')})"
+            if hegemon_rep
+            else "—"
+        )
+        h_gen_str = (
+            f"0 &rarr; {_esc(hegemon_mg.get('end_generation', 0))} "
+            f"({_esc(hegemon_mg.get('approvals', 0))} approve / {_esc(hegemon_mg.get('vetoes', 0))} veto)"
+            if hegemon_mg
+            else "—"
+        )
+
+        h_llm_kv = ""
+        if hegemon_mg and int(hegemon_mg.get("llm_attempts") or 0) > 0:
+            h_rep_att = int(hegemon_mg.get("llm_repairs_attempted") or 0)
+            h_rep_ok = int(hegemon_mg.get("llm_repaired") or 0)
+            h_rej = ", ".join(
+                f"{k}={v}" for k, v in sorted((hegemon_mg.get("rejection_breakdown") or {}).items())
+            ) or "none"
+            h_llm_kv = (
+                "<div class=\"kv\"><span class=\"muted\">LLM 3-stage survival</span>"
+                f"<span>{_esc(hegemon_mg.get('llm_survived', 0))}/{_esc(hegemon_mg.get('llm_attempts', 0))} "
+                f"({_fmt_pct(hegemon_mg.get('llm_survival_rate'))})</span></div>"
+                "<div class=\"kv\"><span class=\"muted\">1-shot Ashby repairs</span>"
+                f"<span>{_esc(h_rep_ok)}/{_esc(h_rep_att)} recovered</span></div>"
+                "<div class=\"kv\"><span class=\"muted\">LLM rejections</span>"
+                f"<span><code>{_esc(h_rej)}</code></span></div>"
+            )
+
+        # Variant breakdown table
+        var_rows = []
+        for vname, vstats in sorted((hegemon_rep.get("variant_breakdown") or {}).items()):
+            v_bugs = int(vstats.get("bugs_fired", 0))
+            v_bug_cls = "ok" if v_bugs == 0 else "danger"
+            var_rows.append(
+                "<tr>"
+                f"<td><code>{_esc(vname)}</code></td>"
+                f"<td>{_esc(vstats.get('seeds', 0))}</td>"
+                f"<td>{_fmt_pct(vstats.get('win_rate'))}</td>"
+                f"<td>{_fmt_pct(vstats.get('lead_rate'))}</td>"
+                f"<td>{_esc(vstats.get('mean_score', '—'))}</td>"
+                f"<td>{float(vstats.get('mean_margin', 0.0)):+.1f}</td>"
+                f'<td><span class="pill {v_bug_cls}">{_esc(v_bugs)}</span></td>'
+                "</tr>"
+            )
+        var_tbl = (
+            "<h3 style=\"font-size:13px;color:var(--muted);margin:14px 0 6px\">Variant Breakdown</h3>"
+            "<table><thead><tr><th>Variant</th><th>Seeds</th><th>Win Rate</th><th>Lead Rate</th>"
+            "<th>Mean Score</th><th>Mean Margin</th><th>Bugs</th></tr></thead>"
+            f"<tbody>{''.join(var_rows)}</tbody></table>"
+            if var_rows
+            else ""
+        )
+
+        # Per-seed Rust replay scores table
+        seed_rows = []
+        for sr in (hegemon_rep.get("per_seed") or []):
+            if sr.get("won"):
+                out_pill = '<span class="pill ok">WIN</span>'
+            elif sr.get("leading"):
+                out_pill = '<span class="pill ok">LEAD</span>'
+            elif sr.get("alive"):
+                out_pill = '<span class="pill warn">ALIVE</span>'
+            else:
+                out_pill = '<span class="pill danger">LOST</span>'
+            s_bugs = int(sr.get("total_bugs_fired", 0))
+            s_bug_cls = "ok" if s_bugs == 0 else "danger"
+            seed_rows.append(
+                "<tr>"
+                f"<td><code>{_esc(sr.get('seed'))}</code></td>"
+                f"<td><code>{_esc(sr.get('ruleset'))}</code></td>"
+                f"<td>{_esc(sr.get('score'))}</td>"
+                f"<td>{_esc(sr.get('opponent_max_score'))}</td>"
+                f"<td>{int(sr.get('margin', 0)):+d}</td>"
+                f"<td>{out_pill}</td>"
+                f"<td>{_esc(sr.get('turns'))}</td>"
+                f'<td><span class="pill {s_bug_cls}">{_esc(s_bugs)}</span></td>'
+                "</tr>"
+            )
+        seed_tbl = (
+            "<h3 style=\"font-size:13px;color:var(--muted);margin:14px 0 6px\">Per-Seed Rust Replay Scores</h3>"
+            "<table><thead><tr><th>Seed</th><th>Variant</th><th>Score</th><th>Opp Max</th>"
+            "<th>Margin</th><th>Outcome</th><th>Turns</th><th>Bugs</th></tr></thead>"
+            f"<tbody>{''.join(seed_rows)}</tbody></table>"
+            if seed_rows
+            else ""
+        )
+
+        # Multi-Gen rounds table
+        h_round_rows = []
+        for rec in (hegemon_mg.get("records") or []):
+            r_dec = str(rec.get("decision", "—"))
+            r_cls = "ok" if r_dec == "approve" else ("danger" if r_dec == "veto" else "warn")
+            rep_tag = " (repaired)" if rec.get("llm_repaired") else ""
+            h_round_rows.append(
+                "<tr>"
+                f"<td>{_esc(rec.get('round_idx', 0))}</td>"
+                f"<td><code>{_esc(rec.get('variant_name', '—'))}</code></td>"
+                f"<td><code>{_esc(rec.get('candidate_label', '—'))}{_esc(rep_tag)}</code></td>"
+                f"<td>{_fmt_pct(rec.get('dev_score'))}</td>"
+                f"<td>{_fmt_pct(rec.get('incumbent_dev_score'))}</td>"
+                f'<td><span class="pill {r_cls}">{_esc(r_dec)}</span></td>'
+                f"<td>{'yes' if rec.get('installed') else 'no'}</td>"
+                "</tr>"
+            )
+        h_rounds_tbl = (
+            "<h3 style=\"font-size:13px;color:var(--muted);margin:14px 0 6px\">Multi-Gen Rounds</h3>"
+            "<table><thead><tr><th>Round</th><th>Variant</th><th>Candidate</th><th>Dev Score</th>"
+            "<th>Incumbent</th><th>Decision</th><th>Installed</th></tr></thead>"
+            f"<tbody>{''.join(h_round_rows)}</tbody></table>"
+            if h_round_rows
+            else ""
+        )
+
+        hegemon_section = (
+            '<div class="card">'
+            f'<h2>Hegemon Replay &amp; Multi-Gen {bugs_badge}</h2>'
+            '<div class="grid" style="margin-bottom:8px">'
+            '<div>'
+            '<div class="kv"><span class="muted">Audit backend</span><span><code>hegemon_replay</code></span></div>'
+            f'<div class="kv"><span class="muted">Latest Rust replay</span><span><code>{_esc(h_prop_lbl)}</code></span></div>'
+            f'<div class="kv"><span class="muted">Rust replay audit score</span><span>{h_score_str}</span></div>'
+            f'<div class="kv"><span class="muted">Win / Lead rate</span><span>{h_win_str} / {h_lead_str}</span></div>'
+            '</div>'
+            '<div>'
+            f'<div class="kv"><span class="muted">Mean score / margin</span><span>{_esc(h_mean_sc)} ({_esc(h_mean_mg)})</span></div>'
+            f'<div class="kv"><span class="muted">Multi-gen progress</span><span>{h_gen_str}</span></div>'
+            f'{h_llm_kv}'
+            '</div>'
+            '</div>'
+            f'{var_tbl}'
+            f'{seed_tbl}'
+            f'{h_rounds_tbl}'
+            '</div>'
+        )
+
     eff_refresh = 0 if (refresh_s is None or int(refresh_s) <= 0) else int(refresh_s)
     refresh_meta = f'<meta http-equiv="refresh" content="{eff_refresh}">' if eff_refresh > 0 else ""
     if eff_refresh > 0:
@@ -631,6 +792,7 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
 
   <div class="stack">
     {multi_run_section}
+    {hegemon_section}
     {pareto_section}
     {formal_certs_section}
     {tier2_section}

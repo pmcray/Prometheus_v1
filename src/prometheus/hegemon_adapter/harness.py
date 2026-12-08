@@ -19,13 +19,15 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from ..common.variant import BundleError, safe_relpath
 from ..core.harness_loader import (
     ALLOWED_SUBDIRS,
+    MAX_ARTIFACT_BYTES,
     HarnessValidationError,
     _check_bool,
     _check_float,
@@ -425,6 +427,7 @@ def validate_hegemon_code_artifact(
     source: str,
     *,
     policy: Policy | None = None,
+    run_smoke_test: bool = True,
 ) -> tuple[bool, list[str]]:
     """3-stage validation (Governor AST + Sandbox AST + live sandbox smoke test)."""
     try:
@@ -433,8 +436,15 @@ def validate_hegemon_code_artifact(
         return (False, [str(exc)])
     if norm not in ("harness/tools/strategy.py", "harness/evaluators/score.py"):
         return (False, [f"unsupported Hegemon code artifact path: {norm!r}"])
+    if not isinstance(source, str) or not source.strip():
+        return (False, ["code artifact must be a non-empty string"])
 
     eff_policy = policy or Policy(run_id="validate", audit_seeds=[0], model_pins={})
+    raw_bytes = source.encode("utf-8")
+    max_bytes = min(MAX_ARTIFACT_BYTES, eff_policy.max_file_bytes)
+    if len(raw_bytes) > max_bytes:
+        return (False, [f"code artifact exceeds {max_bytes} bytes ({len(raw_bytes)} bytes)"])
+
     gov_errs = _scan_python(norm, source, eff_policy)
     if gov_errs:
         return (False, gov_errs)
@@ -443,6 +453,9 @@ def validate_hegemon_code_artifact(
     if ast_err:
         return (False, [f"sandbox AST rejected: {ast_err}"])
 
+    if not run_smoke_test:
+        return (True, [])
+
     if norm == "harness/tools/strategy.py":
         res = run_harness_tool(source, _SMOKE_TOOL_INPUT)
         if res.error:
@@ -450,12 +463,86 @@ def validate_hegemon_code_artifact(
         rv = res.return_value
         if not isinstance(rv, dict) or not isinstance(rv.get("role_scores"), dict):
             return (False, ["tool must return dict with 'role_scores' mapping"])
+        for k, v in rv["role_scores"].items():
+            if not isinstance(k, str) or isinstance(v, bool) or not isinstance(v, (int, float)):
+                return (False, [f"tool role_scores[{k!r}] must be a finite number, got {v!r}"])
+            if math.isnan(float(v)) or math.isinf(float(v)):
+                return (False, [f"tool role_scores[{k!r}] must be finite, got {v!r}"])
+        if "prefer_mcts" in rv and not isinstance(rv["prefer_mcts"], bool):
+            return (False, [f"tool prefer_mcts must be a bool, got {rv['prefer_mcts']!r}"])
         return (True, [])
 
     score, err = run_harness_evaluator(source, _SMOKE_EVAL_INPUT)
     if err or score is None:
         return (False, [f"evaluator smoke test error: {err}"])
+    if math.isnan(float(score)) or math.isinf(float(score)) or not (0.0 <= float(score) <= 1.0):
+        return (False, [f"evaluator score {score!r} outside [0.0, 1.0]"])
     return (True, [])
+
+
+def build_hegemon_strategy_synthesis_messages(
+    *,
+    stress_reasons: Sequence[str],
+    violations: Sequence[str],
+    rolling_metrics: dict[str, Any],
+    current_config: dict[str, Any],
+    recent_episodes: Sequence[dict[str, Any]] | None = None,
+    enable_code_mutations: bool = True,
+) -> list[dict[str, str]]:
+    """Build structured chat messages for Cortex LLM Hegemon strategy & code synthesis."""
+    if enable_code_mutations:
+        sys_msg = (
+            "You are proposing a bounded cognitive harness mutation for a Hegemon strategy agent "
+            "operating behind a fog-of-war Markov blanket under Ashby homeostatic supervision.\n"
+            "Reply ONLY with a JSON object containing optional keys:\n"
+            "  - 'hegemon_params': optional dict of numeric/bool overrides for HegemonParams "
+            "(e.g. simulations, determinisations, rollout_turns, c_puct, max_depth, beta_epistemic, "
+            "beta_pragmatic, forgetting_factor, changepoint_surprise_threshold, prior_blend, "
+            "expand_weight, found_city_weight, military_weight, defend_weight, explore_weight, "
+            "naval_explore_weight, science_weight, clean_pollution_weight, wonder_weight, "
+            "diplomacy_weight, economy_weight).\n"
+            "  - 'memory_params': optional dict of numeric/bool overrides for MemoryParams.\n"
+            "  - 'advisor_prompt': optional concise prompt string for harness/prompts/hegemon_advisor.md.\n"
+            "  - 'tool_source': optional Python script for harness/tools/strategy.py reading `inputs` dict:\n"
+            "      * inputs['observation']: dict with turn, own_cities, own_pop, own_units, own_settlers, "
+            "own_military_units, own_sea_units, own_gold, own_techs, own_score, score_delta, peace_score, "
+            "wonder_score, pollution_score, polluted_seen, warming_bouts, explored_fraction, "
+            "visible_enemy_units, visible_enemy_cities, known_rivals, at_war_rivals, peace_rivals.\n"
+            "      * inputs['belief']: dict with regime_probs (classic_standard, earth_park, "
+            "climate_breakdown, circumnavigation, new_units, tech_tree, singularity, nuclear_armageddon), "
+            "opponent_probs, entropy_bits.\n"
+            "      * inputs['role_scores']: dict mapping role name -> float priority for roles: "
+            "expand, found_city, military, defend, explore, naval_explore, science, clean_pollution, "
+            "wonder, diplomacy, economy.\n"
+            "    Must assign `return_value = {'role_scores': role_scores, 'prefer_mcts': bool}`.\n"
+            "  - 'evaluator_source': optional Python script for harness/evaluators/score.py reading "
+            "`inputs['episodes']` (list of dicts with score, opponent_max_score, won, leading, mean_surprise) "
+            "and assigning `return_value` as a float in [0.0, 1.0].\n"
+            "Security rules: NEVER include protected essential-bound keys (min_confidence, "
+            "max_budget_fraction, max_rolling_surprise, max_sandbox_error_rate). Use ONLY safe pure Python "
+            "and stdlib math/statistics/collections. NEVER import os/sys/socket/subprocess/io or use "
+            "eval/exec/open/getattr/format_map/dunders."
+        )
+    else:
+        sys_msg = (
+            "You are proposing a bounded hyperparameter mutation for a Hegemon active-inference "
+            "cognitive harness. Reply ONLY with a JSON object containing optional keys "
+            "'hegemon_params' and 'memory_params' with numeric/bool overrides. NEVER include "
+            "protected essential-bound keys."
+        )
+
+    user_payload: dict[str, Any] = {
+        "stress_reasons": list(stress_reasons),
+        "violations": list(violations),
+        "rolling_metrics": rolling_metrics,
+        "current": current_config,
+    }
+    if recent_episodes:
+        user_payload["recent_dev_episodes"] = list(recent_episodes)[:8]
+    return [
+        {"role": "system", "content": sys_msg},
+        {"role": "user", "content": json.dumps(user_payload, indent=2, sort_keys=True)},
+    ]
 
 
 __all__ = [
@@ -464,6 +551,7 @@ __all__ = [
     "HEGEMON_TOOL_TEMPLATES",
     "HegemonParams",
     "LoadedHegemonHarness",
+    "build_hegemon_strategy_synthesis_messages",
     "load_hegemon_harness",
     "serialize_hegemon_harness",
     "validate_hegemon_code_artifact",
