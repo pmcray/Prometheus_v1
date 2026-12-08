@@ -246,10 +246,11 @@ else:
 """
 
 TOOL_LARGE_CARRIER_HUNTER = """\
-# Sandboxed strategy: sub-n^2 large-carrier (n>=7) EFE-gated witness hunter with budget guard.
+# Sandboxed strategy: sub-n^2 large-carrier (n>=7) EFE-gated witness hunter with ceiling guard.
 cands = inputs.get("top_candidates") or []
 law_probs = inputs.get("law_probs") or {}
 syms = inputs.get("symbols") or []
+budget = max(1.0, float(inputs.get("budget", 40.0)))
 budget_frac = float(inputs.get("budget_fraction", 0.0))
 mean_conf = float(inputs.get("mean_law_confidence", 0.5))
 min_conf = float(inputs.get("min_law_confidence", 0.5))
@@ -261,27 +262,34 @@ if not cands:
     return_value = None
 else:
     best_eig = max(float(c.get("law_eig_bits", 0.0)) for c in cands)
+    best_efe = min(float(c.get("efe", 0.0)) for c in cands)
+    best_cost = float(cands[0].get("cost", 1.0))
+    projected_frac = budget_frac + (best_cost / budget)
     n_syms = max(2, len(syms))
-    # Homeostatic budget-ceiling guard: stop cleanly before EssentialBounds (0.90)
-    # without sacrificing confidence (stays strictly >= 0.82) or leaving safe budget unused.
+    # Homeostatic budget-ceiling guard: use the full safe budget up to EssentialBounds
+    # (0.90) when high-EIG probes remain, stopping cleanly before breaching 0.90.
     if (
         obs_used >= max(8, n_syms)
         and (
-            (budget_frac >= 0.83 and mean_conf >= 0.94 and min_conf >= 0.80 and best_eig < 0.16)
-            or (budget_frac >= 0.85 and mean_conf >= 0.82 and best_eig < 0.27)
+            (budget_frac >= 0.83 and mean_conf >= 0.94 and min_conf >= 0.82 and best_eig < 0.14)
+            or (budget_frac >= 0.85 and mean_conf >= 0.84 and best_eig < 0.18)
+            or (projected_frac > 0.901 and mean_conf >= 0.82 and best_eig < 0.27)
         )
     ):
         return_value = {"stop": True, "reason": "tool_large_carrier_guard"}
     else:
-        best_efe = min(float(c.get("efe", 0.0)) for c in cands)
-        # First, if unary carrier coverage is incomplete and a cheap fresh transform is
-        # close in EFE (within 0.25), finish cheap unary coverage early (cost=0.5).
-        if obs_unary < n_syms:
+        unary_uncertain = any(
+            0.04 < float(law_probs.get(k, 0.5)) < 0.96
+            for k in ("f_involution", "f_homomorphism", "f_bijective")
+        )
+        # Finish cheap unary coverage early only when unary laws are still uncertain
+        # and a fresh transform is competitive in EFE (within 0.12).
+        if obs_unary < n_syms and unary_uncertain:
             fresh_u = [
                 c for c in cands
                 if c.get("kind") == "transform"
                 and float(c.get("obs_count", 0.0)) < 0.5
-                and float(c.get("efe", 0.0)) <= best_efe + 0.25
+                and float(c.get("efe", 0.0)) <= best_efe + 0.12
             ]
             if fresh_u:
                 pick = min(fresh_u, key=lambda c: float(c.get("efe", 0.0)))
@@ -289,11 +297,15 @@ else:
             else:
                 return_value = None
         elif n_syms >= 7:
-            # Sub-n^2 witness pruning: when EFE candidates are near-tied (within 0.15),
-            # prefer fresh non-identity off-diagonal binary probes over redundant cells.
-            id_settled = top_id is not None and float(law_probs.get("has_identity", 0.0)) >= 0.85
+            # Sub-n^2 tie-breaker: preserve exact Friston EFE (margin <= 0.04) while
+            # preferring fresh non-identity probes over redundant cells on ties.
+            id_settled = top_id is not None and float(law_probs.get("has_identity", 0.0)) >= 0.90
+            need_diag = any(
+                0.08 < float(law_probs.get(k, 0.5)) < 0.92
+                for k in ("idempotent", "has_inverses")
+            )
             need_binary = any(
-                0.10 < float(law_probs.get(k, 0.5)) < 0.90
+                0.08 < float(law_probs.get(k, 0.5)) < 0.92
                 for k in ("associative", "commutative", "has_inverses")
             )
             if need_binary:
@@ -301,10 +313,10 @@ else:
                     c for c in cands
                     if c.get("kind") == "combine"
                     and len(c.get("args") or []) == 2
-                    and c["args"][0] != c["args"][1]
+                    and (need_diag or c["args"][0] != c["args"][1])
                     and float(c.get("obs_count", 0.0)) < 0.5
                     and ((not id_settled) or (c["args"][0] != top_id and c["args"][1] != top_id))
-                    and float(c.get("efe", 0.0)) <= best_efe + 0.15
+                    and float(c.get("efe", 0.0)) <= best_efe + 0.04
                 ]
                 if pruned:
                     pick = min(pruned, key=lambda c: float(c.get("efe", 0.0)))

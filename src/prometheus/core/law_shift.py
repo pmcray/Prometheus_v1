@@ -33,6 +33,7 @@ from typing import Any, Sequence
 
 from ..common.eventlog import EventLog
 from ..lab.laws import LAW_NAMES
+from ..lab.tier3_worlds import TIER3_LAW_NAMES, Tier3World
 from ..lab.world import HiddenLawWorld
 from .agent import CognitiveAgent
 from .ashby import (
@@ -42,6 +43,7 @@ from .ashby import (
     StressDiagnosis,
     _validate_candidate_files,
 )
+from .factored_inference import FactoredBayesianBackend
 from .harness_loader import LoadedHarness
 from .memory import AssemblyMemory
 from .transfer import StructuralAnalogyTransfer
@@ -124,8 +126,12 @@ class LawShiftBenchmarkSummary:
         }
 
 
-def _law_acc(claims: dict[str, bool], truth: dict[str, bool]) -> float:
-    return sum(1 for k in LAW_NAMES if claims.get(k) == truth.get(k)) / len(LAW_NAMES)
+def _law_acc(
+    claims: dict[str, bool],
+    truth: dict[str, bool],
+    law_names: Sequence[str] = LAW_NAMES,
+) -> float:
+    return sum(1 for k in law_names if claims.get(k) == truth.get(k)) / max(1, len(law_names))
 
 
 def run_law_shift_episode(
@@ -143,26 +149,38 @@ def run_law_shift_episode(
     rng_seed: int = 0,
     episode_idx: int = 0,
     mode_label: str = "agent",
+    tier3: bool = False,
 ) -> LawShiftEpisodeResult:
     """Run one pre-shift -> ``world.shift_laws()`` -> post-shift recovery episode."""
     t0 = time.monotonic()
     har = harness or LoadedHarness()
-    mem = memory if memory is not None else AssemblyMemory(har.memory_params)
+    law_names = TIER3_LAW_NAMES if tier3 else LAW_NAMES
+    mem = memory if memory is not None else AssemblyMemory(har.memory_params, law_names=law_names)
     transfer = StructuralAnalogyTransfer(har.transfer_params) if use_transfer else None
 
-    world = HiddenLawWorld(seed=seed, noise=noise, budget=budget)
+    world: HiddenLawWorld = (
+        Tier3World(seed=seed, noise=noise, budget=budget)
+        if tier3
+        else HiddenLawWorld(seed=seed, noise=noise, budget=budget)
+    )
     pre_family = world.family
     pre_truth = world.ground_truth()
 
+    backend = (
+        FactoredBayesianBackend(params=har.efe_params, law_names=TIER3_LAW_NAMES)
+        if tier3
+        else None
+    )
     agent = CognitiveAgent(
         harness=har,
+        backend=backend,
         memory=mem,
         transfer=transfer,
         monitor=None,  # monitor records the post-shift stress continuation
         rng_seed=rng_seed + episode_idx,
     )
     pre_res = agent.run_episode(world, learn=False, episode_idx=episode_idx)
-    pre_acc = _law_acc(pre_res.claims, pre_truth)
+    pre_acc = _law_acc(pre_res.claims, pre_truth, law_names)
 
     # External perturbation outside the agent's Markov blanket
     world.shift_laws(shift_seed=shift_seed)
@@ -178,7 +196,7 @@ def run_law_shift_episode(
         learn=False,
         episode_idx=episode_idx,
     )
-    post_acc = _law_acc(post_res.claims, post_truth)
+    post_acc = _law_acc(post_res.claims, post_truth, law_names)
     vetoes_delta = (transfer.surprise_vetoes - vetoes_before) if transfer is not None else 0
     decays_delta = getattr(agent.backend, "shift_decay_count", 0) - decays_before
 
@@ -267,6 +285,7 @@ def run_law_shift_benchmark(
     checkpoint_path: Path | str | None = None,
     rng_seed: int = 0,
     on_episode: Any = None,
+    tier3: bool = False,
 ) -> LawShiftBenchmarkSummary:
     """Run paired static vs. Ashby-adapted law-shift recovery benchmarks across *seeds*."""
     seed_list = list(seeds)
@@ -274,7 +293,12 @@ def run_law_shift_benchmark(
         raise ValueError("seeds must be non-empty")
 
     har_static = base_harness or LoadedHarness()
-    mem_base = copy.deepcopy(memory) if memory is not None else AssemblyMemory(har_static.memory_params)
+    law_names = TIER3_LAW_NAMES if tier3 else LAW_NAMES
+    mem_base = (
+        copy.deepcopy(memory)
+        if memory is not None
+        else AssemblyMemory(har_static.memory_params, law_names=law_names)
+    )
 
     # 1. Run static baseline under HomeostaticMonitor so real HIGH_SURPRISE stress is diagnosed
     mon_static = HomeostaticMonitor(
@@ -303,6 +327,7 @@ def run_law_shift_benchmark(
             rng_seed=rng_seed,
             episode_idx=idx,
             mode_label="static",
+            tier3=tier3,
         )
         static_results.append(r)
         if on_episode is not None:
@@ -330,6 +355,7 @@ def run_law_shift_benchmark(
             rng_seed=rng_seed,
             episode_idx=idx,
             mode_label=adapted_label,
+            tier3=tier3,
         )
         adapted_results.append(r)
         if on_episode is not None:

@@ -51,6 +51,7 @@ class ProverBakeoffConfig:
     lean_toolchain: str = PROVER_LEAN_TOOLCHAIN
     use_mathlib: bool = False
     use_structural_hints: bool = False
+    use_lemma_handoff: bool = False
     prove_mode: str = "whole_file"
     prompt_style: str = "auto"
     repair_rounds: int = 0
@@ -69,6 +70,7 @@ class ProverBakeoffConfig:
             "lean_compat": self.lean_compat,
             "use_mathlib": bool(self.use_mathlib),
             "use_structural_hints": bool(self.use_structural_hints),
+            "use_lemma_handoff": bool(self.use_lemma_handoff),
             "prove_mode": self.prove_mode,
             "prompt_style": self.prompt_style,
             "repair_rounds": int(self.repair_rounds),
@@ -116,10 +118,12 @@ class ProverBakeoffSummary:
     results: list[ProverResult]
     use_mathlib: bool = False
     use_structural_hints: bool = False
+    use_lemma_handoff: bool = False
     prove_mode: str = "whole_file"
     repair_rounds: int = 0
     mean_theorem_pass_rate: float = 0.0
     total_repairs_used: int = 0
+    total_lemmas_handed_off: int = 0
     per_theorem_pass_rate: dict[str, float] = None  # type: ignore[assignment]
     repair_turn_histogram: dict[str, int] = None  # type: ignore[assignment]
 
@@ -139,6 +143,7 @@ class ProverBakeoffSummary:
             "attempts_per_world": self.attempts_per_world,
             "use_mathlib": self.use_mathlib,
             "use_structural_hints": self.use_structural_hints,
+            "use_lemma_handoff": self.use_lemma_handoff,
             "prove_mode": self.prove_mode,
             "repair_rounds": self.repair_rounds,
             "n_worlds": self.n_worlds,
@@ -146,6 +151,7 @@ class ProverBakeoffSummary:
             "pass_rate": round(self.pass_rate, 4),
             "mean_theorem_pass_rate": round(self.mean_theorem_pass_rate, 4),
             "total_repairs_used": self.total_repairs_used,
+            "total_lemmas_handed_off": self.total_lemmas_handed_off,
             "mean_latency_s": round(self.mean_latency_s, 3),
             "per_family_pass_rate": self.per_family_pass_rate,
             "per_theorem_pass_rate": self.per_theorem_pass_rate,
@@ -186,6 +192,7 @@ def summarise_prover_results(
     results: list[ProverResult],
     use_mathlib: bool = False,
     use_structural_hints: bool = False,
+    use_lemma_handoff: bool = False,
     prove_mode: str = "whole_file",
     repair_rounds: int = 0,
 ) -> ProverBakeoffSummary:
@@ -207,10 +214,12 @@ def summarise_prover_results(
             results=[],
             use_mathlib=use_mathlib,
             use_structural_hints=use_structural_hints,
+            use_lemma_handoff=use_lemma_handoff,
             prove_mode=prove_mode,
             repair_rounds=repair_rounds,
             mean_theorem_pass_rate=0.0,
             total_repairs_used=0,
+            total_lemmas_handed_off=0,
         )
 
     n_proved = sum(1 for r in results if r.proved)
@@ -221,6 +230,7 @@ def summarise_prover_results(
     err_counts: Counter[str] = Counter()
     thm_rates: list[float] = []
     total_repairs = 0
+    total_handoffs = 0
     for r in results:
         fam_totals.setdefault(r.family, []).append(r.proved)
         if not r.proved:
@@ -235,6 +245,7 @@ def summarise_prover_results(
         for _thm_name, turn_idx in (r.per_theorem_winning_turn or {}).items():
             turn_counts[f"turn_{int(turn_idx)}"] += 1
         total_repairs += int(r.repairs_used)
+        total_handoffs += int(getattr(r, "lemmas_handed_off", 0))
 
     per_family = {
         fam: round(sum(vals) / len(vals), 4)
@@ -261,10 +272,12 @@ def summarise_prover_results(
         results=results,
         use_mathlib=use_mathlib,
         use_structural_hints=use_structural_hints,
+        use_lemma_handoff=use_lemma_handoff,
         prove_mode=prove_mode,
         repair_rounds=repair_rounds,
         mean_theorem_pass_rate=mean_thm_rate,
         total_repairs_used=total_repairs,
+        total_lemmas_handed_off=total_handoffs,
         per_theorem_pass_rate=per_theorem,
         repair_turn_histogram=dict(sorted(turn_counts.items())),
     )
@@ -322,7 +335,7 @@ class ProverBakeoffRunner:
                 # and an explicitly enabled new feature (like structural hints) isn't being turned on.
                 if k in ("model_name", "lean_toolchain", "lean_compat"):
                     return False
-                if k == "use_structural_hints" and bool(v):
+                if k in ("use_structural_hints", "use_lemma_handoff") and bool(v):
                     return False
                 continue
             if state.get(k) != v:
@@ -399,6 +412,7 @@ class ProverBakeoffRunner:
                 per_theorem_max_tokens=per_thm_max,
                 on_theorem=on_theorem,
                 use_structural_hints=cfg.use_structural_hints,
+                use_lemma_handoff=cfg.use_lemma_handoff,
             )
             if (
                 cfg.fail_fast_on_400
@@ -442,6 +456,8 @@ class ProverBakeoffRunner:
                         repairs_used=int(raw.get("repairs_used", 0)),
                         used_mathlib=bool(raw.get("used_mathlib", cfg.use_mathlib)),
                         used_structural_hints=bool(raw.get("used_structural_hints", cfg.use_structural_hints)),
+                        used_lemma_handoff=bool(raw.get("used_lemma_handoff", cfg.use_lemma_handoff)),
+                        lemmas_handed_off=int(raw.get("lemmas_handed_off", 0)),
                         prove_mode=str(raw.get("prove_mode", cfg.prove_mode)),
                         prompt_style=str(raw.get("prompt_style", cfg.prompt_style)),
                     )
@@ -457,6 +473,7 @@ class ProverBakeoffRunner:
             results=ordered_results,
             use_mathlib=bool(state.get("use_mathlib", cfg.use_mathlib)),
             use_structural_hints=bool(state.get("use_structural_hints", cfg.use_structural_hints)),
+            use_lemma_handoff=bool(state.get("use_lemma_handoff", cfg.use_lemma_handoff)),
             prove_mode=str(state.get("prove_mode", cfg.prove_mode)),
             repair_rounds=int(state.get("repair_rounds", cfg.repair_rounds)),
         )
@@ -464,3 +481,30 @@ class ProverBakeoffRunner:
             state["summary"] = summary.to_dict()
             _save_atomic(ckpt_path, state)
         return summary
+
+
+def inspect_prover_checkpoint(path: Path | str) -> dict[str, Any]:
+    """Read-only summary inspector for a resumable ``prover_<model>.json`` checkpoint."""
+    p = Path(path)
+    if not p.is_file():
+        return {"exists": False, "path": str(p)}
+    data = json.loads(p.read_text(encoding="utf-8"))
+    results = data.get("results") or {}
+    completed_seeds = sorted(int(k) for k in results if str(k).isdigit())
+    n_proved = sum(1 for v in results.values() if isinstance(v, dict) and v.get("proved"))
+    summary = data.get("summary") or {}
+    return {
+        "exists": True,
+        "path": str(p),
+        "model_name": data.get("model_name"),
+        "lean_compat": data.get("lean_compat"),
+        "prove_mode": data.get("prove_mode"),
+        "use_mathlib": bool(data.get("use_mathlib", False)),
+        "use_structural_hints": bool(data.get("use_structural_hints", False)),
+        "use_lemma_handoff": bool(data.get("use_lemma_handoff", False)),
+        "completed_worlds": len(completed_seeds),
+        "proved_worlds": n_proved,
+        "pass_rate": round(n_proved / max(1, len(completed_seeds)), 4) if completed_seeds else 0.0,
+        "completed_seeds": completed_seeds,
+        "summary": summary,
+    }

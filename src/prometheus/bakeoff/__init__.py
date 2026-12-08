@@ -10,6 +10,7 @@ from .prover_runner import (
     ProverBakeoffConfig,
     ProverBakeoffRunner,
     ProverBakeoffSummary,
+    inspect_prover_checkpoint,
     summarise_prover_results,
 )
 from .runner import BakeoffConfig, BakeoffRunner, BakeoffSummary
@@ -22,6 +23,7 @@ __all__ = [
     "ProverBakeoffConfig",
     "ProverBakeoffRunner",
     "ProverBakeoffSummary",
+    "inspect_prover_checkpoint",
     "summarise_prover_results",
     "vllm_flags_for_gpu",
     "BakeoffConfig",

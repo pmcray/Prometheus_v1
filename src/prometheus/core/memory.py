@@ -21,7 +21,7 @@ import math
 import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from ..lab.laws import LAW_NAMES
 from .blanket import LawBelief
@@ -70,23 +70,37 @@ class Assembly:
     feature_means: dict[str, float] = field(
         default_factory=lambda: {k: 0.5 for k in _FEATURE_KEYS}
     )
+    law_names: tuple[str, ...] = field(default_factory=lambda: tuple(LAW_NAMES))
 
     def law_probs(self) -> list[float]:
+        m = len(self.law_names)
         return [
             self.law_alpha[k] / (self.law_alpha[k] + self.law_beta[k])
-            for k in range(len(LAW_NAMES))
+            for k in range(m)
         ]
 
+    def regenerated_law_priors(self) -> tuple[float, ...]:
+        """Regenerate per-law marginal probabilities in ``(0, 1)`` for arbitrary law sets."""
+        return tuple(min(max(p, 1e-4), 1.0 - 1e-4) for p in self.law_probs())
+
     def regenerated_joint_prior(self) -> tuple[float, ...]:
-        """Probabilistically regenerate a distribution over the 120 valid law profiles."""
-        lp = self.law_probs()
+        """Probabilistically regenerate a distribution over the 120 valid Tier-1 profiles."""
+        if tuple(self.law_names) != tuple(LAW_NAMES):
+            # Project first-8 Tier-1 laws if present, else uniform
+            lp = self.law_probs()
+            idx_map = {name: k for k, name in enumerate(self.law_names)}
+            if not all(name in idx_map for name in LAW_NAMES):
+                return UNIFORM_JOINT_PRIOR
+            lp8 = [lp[idx_map[name]] for name in LAW_NAMES]
+        else:
+            lp8 = self.law_probs()
         total_prof = sum(self.profile_counts.values())
         probs: list[float] = []
         for idx, prof in enumerate(VALID_LAW_PROFILES):
             # Factored Beta-Bernoulli likelihood across the 8 laws
             p_fact = 1.0
             for k in range(len(LAW_NAMES)):
-                pk = min(max(lp[k], 1e-4), 1.0 - 1e-4)
+                pk = min(max(lp8[k], 1e-4), 1.0 - 1e-4)
                 p_fact *= pk if prof[k] else (1.0 - pk)
             # Blend with empirical joint profile density (captures higher-order correlations)
             if total_prof > 0.0:
@@ -102,10 +116,17 @@ class Assembly:
         return tuple(p / s for p in probs)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        if tuple(self.law_names) == tuple(LAW_NAMES):
+            d.pop("law_names", None)
+        else:
+            d["law_names"] = list(self.law_names)
+        return d
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Assembly":
+        raw_ln = data.get("law_names")
+        ln = tuple(str(x) for x in raw_ln) if raw_ln else tuple(LAW_NAMES)
         return cls(
             assembly_id=str(data["assembly_id"]),
             created_episode=int(data["created_episode"]),
@@ -116,6 +137,7 @@ class Assembly:
             profile_counts={str(k): float(v) for k, v in data.get("profile_counts", {}).items()},
             size_counts={str(k): float(v) for k, v in data.get("size_counts", {}).items()},
             feature_means={str(k): float(v) for k, v in data.get("feature_means", {}).items()},
+            law_names=ln,
         )
 
 
@@ -155,20 +177,50 @@ def _kl_bits(p: tuple[float, ...], q: tuple[float, ...]) -> float:
     return max(0.0, total / _LN2)
 
 
+def _bernoulli_ce_bits(q: Sequence[float], p: Sequence[float]) -> float:
+    total = 0.0
+    for q_i, p_i in zip(q, p):
+        qi = min(max(float(q_i), 1e-12), 1.0 - 1e-12)
+        pi = min(max(float(p_i), 1e-12), 1.0 - 1e-12)
+        total -= qi * math.log(pi) + (1.0 - qi) * math.log(1.0 - pi)
+    return total / _LN2
+
+
+def _bernoulli_kl_bits(p: Sequence[float], q: Sequence[float]) -> float:
+    total = 0.0
+    for p_i, q_i in zip(p, q):
+        pi = min(max(float(p_i), 1e-12), 1.0 - 1e-12)
+        qi = min(max(float(q_i), 1e-12), 1.0 - 1e-12)
+        total += pi * math.log(pi / qi) + (1.0 - pi) * math.log((1.0 - pi) / (1.0 - qi))
+    return max(0.0, total / _LN2)
+
+
 class AssemblyMemory:
     """MDL-driven assembly memory supporting recall, consolidation, and checkpointing."""
 
-    def __init__(self, params: MemoryParams | None = None) -> None:
+    def __init__(
+        self,
+        params: MemoryParams | None = None,
+        *,
+        law_names: Sequence[str] = LAW_NAMES,
+    ) -> None:
         self.params = params or MemoryParams()
+        self.law_names: tuple[str, ...] = tuple(law_names)
         self.assemblies: list[Assembly] = []
         self.episodes_consolidated: int = 0
         self._next_id: int = 1
 
+    @property
+    def _is_tier1_joint(self) -> bool:
+        return self.law_names == tuple(LAW_NAMES)
+
     # ----- MDL code lengths -------------------------------------------------
 
     def null_code_length_bits(self) -> float:
-        """Description length (bits) of an episode under the uniform prior over valid profiles."""
-        return math.log(NUM_VALID_PROFILES) / _LN2
+        """Description length (bits) of an episode under the uniform prior."""
+        if self._is_tier1_joint:
+            return math.log(NUM_VALID_PROFILES) / _LN2
+        return float(len(self.law_names))
 
     def data_code_length_bits(
         self,
@@ -178,8 +230,13 @@ class AssemblyMemory:
         n_symbols: int,
     ) -> float:
         """Negative log-likelihood L(D | A_m) in bits for an episode under ``assembly``."""
-        prior = assembly.regenerated_joint_prior()
-        law_bits = _bits_cross_entropy(belief.joint_probs, prior)
+        if self._is_tier1_joint:
+            prior = assembly.regenerated_joint_prior()
+            law_bits = _bits_cross_entropy(belief.joint_probs, prior)
+        else:
+            q_vec = [float(belief.law_probs.get(name, 0.5)) for name in self.law_names]
+            p_vec = assembly.regenerated_law_priors()
+            law_bits = _bernoulli_ce_bits(q_vec, p_vec)
 
         # Structural feature coding penalty (Gaussian with fixed sigma = 0.25)
         feat_bits = 0.0
@@ -206,11 +263,16 @@ class AssemblyMemory:
         features: dict[str, float],
         n_symbols: int,
     ) -> RecallResult:
-        """Activate matching assemblies and probabilistically regenerate a joint prior."""
+        """Activate matching assemblies and probabilistically regenerate a prior."""
         if not self.assemblies:
+            empty_prior = (
+                UNIFORM_JOINT_PRIOR
+                if self._is_tier1_joint
+                else tuple(0.5 for _ in self.law_names)
+            )
             return RecallResult(
                 activations={},
-                prior_joint=UNIFORM_JOINT_PRIOR,
+                prior_joint=empty_prior,
                 compression_gain_bits=0.0,
             )
 
@@ -230,30 +292,38 @@ class AssemblyMemory:
         probs = [e / s for e in exps]
         activations = {a.assembly_id: p for a, p in zip(self.assemblies, probs)}
 
-        # Mixture regeneration across activated assemblies
-        mix = [0.0] * NUM_VALID_PROFILES
-        for a, w in zip(self.assemblies, probs):
-            if w < 1e-6:
-                continue
-            ap = a.regenerated_joint_prior()
-            for idx in range(NUM_VALID_PROFILES):
-                mix[idx] += w * ap[idx]
-
-        # Out-of-distribution carrier-size tempering: when memory has never
-        # observed carrier size n_symbols (e.g., Tier-1 n=3..7 -> Tier-2 n=8),
-        # attenuate prior_blend so small-carrier motifs don't overwhelm sparse
-        # direct evidence on novel large-carrier families, while preserving full
-        # strength for in-distribution sizes (even when an assembly is sparse).
+        # Out-of-distribution carrier-size tempering
         total_seen_n = sum(a.size_counts.get(str(n_symbols), 0.0) for a in self.assemblies)
         size_scale = 1.0 if total_seen_n > 0.0 else 0.25
         alpha = min(max(self.params.prior_blend * size_scale, 0.0), 1.0)
-        blended = tuple(
-            (1.0 - alpha) * UNIFORM_JOINT_PRIOR[i] + alpha * mix[i]
-            for i in range(NUM_VALID_PROFILES)
-        )
-        # Normalize defensively
-        bs = sum(blended)
-        blended = tuple(p / bs for p in blended)
+
+        if self._is_tier1_joint:
+            mix = [0.0] * NUM_VALID_PROFILES
+            for a, w in zip(self.assemblies, probs):
+                if w < 1e-6:
+                    continue
+                ap = a.regenerated_joint_prior()
+                for idx in range(NUM_VALID_PROFILES):
+                    mix[idx] += w * ap[idx]
+            blended = tuple(
+                (1.0 - alpha) * UNIFORM_JOINT_PRIOR[i] + alpha * mix[i]
+                for i in range(NUM_VALID_PROFILES)
+            )
+            bs = sum(blended)
+            blended = tuple(p / bs for p in blended)
+        else:
+            n_laws = len(self.law_names)
+            mix_m = [0.0] * n_laws
+            for a, w in zip(self.assemblies, probs):
+                if w < 1e-6:
+                    continue
+                ap_m = a.regenerated_law_priors()
+                for idx in range(n_laws):
+                    mix_m[idx] += w * ap_m[idx]
+            blended = tuple(
+                min(max((1.0 - alpha) * 0.5 + alpha * mix_m[i], 1e-4), 1.0 - 1e-4)
+                for i in range(n_laws)
+            )
 
         expected_dl = sum(w * dl for w, dl in zip(probs, code_lengths))
         gain_bits = max(0.0, null_bits - expected_dl)
@@ -273,12 +343,15 @@ class AssemblyMemory:
         n_symbols: int,
     ) -> None:
         weight = max(0.2, belief.mean_confidence)
-        for k, name in enumerate(LAW_NAMES):
-            p = belief.law_probs[name]
+        for k, name in enumerate(self.law_names):
+            p = float(belief.law_probs.get(name, 0.5))
             assembly.law_alpha[k] += weight * p
             assembly.law_beta[k] += weight * (1.0 - p)
-        best_idx = max(range(NUM_VALID_PROFILES), key=lambda i: belief.joint_probs[i])
-        key = PROFILE_KEYS[best_idx]
+        if self._is_tier1_joint:
+            best_idx = max(range(NUM_VALID_PROFILES), key=lambda i: belief.joint_probs[i])
+            key = PROFILE_KEYS[best_idx]
+        else:
+            key = "".join("1" if belief.map_claims.get(name, False) else "0" for name in self.law_names)
         assembly.profile_counts[key] = assembly.profile_counts.get(key, 0.0) + weight
         sz = str(n_symbols)
         assembly.size_counts[sz] = assembly.size_counts.get(sz, 0.0) + 1.0
@@ -299,12 +372,16 @@ class AssemblyMemory:
     ) -> Assembly:
         aid = f"asm-{self._next_id:03d}"
         self._next_id += 1
+        m = len(self.law_names)
         asm = Assembly(
             assembly_id=aid,
             created_episode=episode_idx,
             uses=0,
             salience=0.5,
+            law_alpha=[1.0] * m,
+            law_beta=[1.0] * m,
             feature_means={fk: features.get(fk, 0.5) for fk in _FEATURE_KEYS},
+            law_names=self.law_names,
         )
         self._absorb(asm, belief, features, n_symbols)
         self.assemblies.append(asm)
@@ -320,16 +397,21 @@ class AssemblyMemory:
             j = i + 1
             while j < len(self.assemblies):
                 ai, aj = self.assemblies[i], self.assemblies[j]
-                pi = ai.regenerated_joint_prior()
-                pj = aj.regenerated_joint_prior()
-                sym_kl = 0.5 * (_kl_bits(pi, pj) + _kl_bits(pj, pi))
+                if self._is_tier1_joint:
+                    pi = ai.regenerated_joint_prior()
+                    pj = aj.regenerated_joint_prior()
+                    sym_kl = 0.5 * (_kl_bits(pi, pj) + _kl_bits(pj, pi))
+                else:
+                    pi_m = ai.regenerated_law_priors()
+                    pj_m = aj.regenerated_law_priors()
+                    sym_kl = 0.5 * (_bernoulli_kl_bits(pi_m, pj_m) + _bernoulli_kl_bits(pj_m, pi_m))
                 if sym_kl <= thresh:
                     # Merge aj into ai (preserve higher-use ID)
                     if aj.uses > ai.uses:
                         ai, aj = aj, ai
                         self.assemblies[i], self.assemblies[j] = ai, aj
                     tot_uses = ai.uses + aj.uses
-                    for k in range(len(LAW_NAMES)):
+                    for k in range(len(self.law_names)):
                         ai.law_alpha[k] += aj.law_alpha[k] - 1.0
                         ai.law_beta[k] += aj.law_beta[k] - 1.0
                     for pk, pv in aj.profile_counts.items():
@@ -422,13 +504,16 @@ class AssemblyMemory:
     # ----- Serialization & atomic Drive checkpointing -----------------------
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d: dict[str, Any] = {
             "version": 1,
             "episodes_consolidated": self.episodes_consolidated,
             "next_id": self._next_id,
             "params": asdict(self.params),
             "assemblies": [a.to_dict() for a in self.assemblies],
         }
+        if not self._is_tier1_joint:
+            d["law_names"] = list(self.law_names)
+        return d
 
     @classmethod
     def from_dict(
@@ -442,7 +527,9 @@ class AssemblyMemory:
             params = params_override
         else:
             params = MemoryParams(**{k: raw_params[k] for k in raw_params if hasattr(MemoryParams, k)})
-        mem = cls(params=params)
+        raw_ln = data.get("law_names")
+        ln = tuple(str(x) for x in raw_ln) if raw_ln else tuple(LAW_NAMES)
+        mem = cls(params=params, law_names=ln)
         mem.episodes_consolidated = int(data.get("episodes_consolidated", 0))
         mem._next_id = int(data.get("next_id", len(data.get("assemblies", [])) + 1))
         mem.assemblies = [Assembly.from_dict(a) for a in data.get("assemblies", [])]

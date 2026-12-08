@@ -41,7 +41,7 @@ from .blanket import (
 )
 from .formalizer import Formalizer, suggest_witness_confirmation_probes
 from .harness_loader import LoadedHarness, run_harness_tool
-from .inference import ExactBayesianBackend
+from .inference import NUM_VALID_PROFILES, ExactBayesianBackend
 from .interfaces import AnalogyTransferAdapter, InferenceBackend, UltrastabilityMonitor
 from .memory import AssemblyMemory
 
@@ -127,7 +127,16 @@ class CognitiveAgent:
     ) -> None:
         self.harness = harness or LoadedHarness()
         self.backend: InferenceBackend = backend or ExactBayesianBackend(self.harness.efe_params)
-        self.memory = memory if memory is not None else AssemblyMemory(self.harness.memory_params)
+        backend_laws = getattr(self.backend, "law_names", None)
+        self.memory = (
+            memory
+            if memory is not None
+            else (
+                AssemblyMemory(self.harness.memory_params, law_names=backend_laws)
+                if backend_laws is not None
+                else AssemblyMemory(self.harness.memory_params)
+            )
+        )
         self.client = client
         self.transfer = transfer
         self.monitor = monitor
@@ -328,7 +337,12 @@ class CognitiveAgent:
                 )
                 if hint is not None:
                     if hint.prior_joint is not None:
-                        if hint.source_assembly_id is not None and hint.confidence > 0.0 and recall_res.activations:
+                        if (
+                            hint.source_assembly_id is not None
+                            and hint.confidence > 0.0
+                            and recall_res.activations
+                            and len(recall_res.prior_joint) == len(hint.prior_joint)
+                        ):
                             # Refine Good's MDL memory prior with Hofstadter's structural analogy
                             # rather than discarding the global memory base-rate prior.
                             base_p = recall_res.prior_joint
@@ -337,8 +351,11 @@ class CognitiveAgent:
                                 (1.0 - w_x) * bp + w_x * hp
                                 for bp, hp in zip(base_p, hint.prior_joint)
                             )
-                            ms = sum(merged_p)
-                            self.backend.set_prior(tuple(p / ms for p in merged_p) if ms > 0 else hint.prior_joint)
+                            if len(merged_p) == NUM_VALID_PROFILES:
+                                ms = sum(merged_p)
+                                self.backend.set_prior(tuple(p / ms for p in merged_p) if ms > 0 else hint.prior_joint)
+                            else:
+                                self.backend.set_prior(merged_p)
                         elif hint.source_assembly_id is None and recall_res.activations:
                             # On surprise veto, reset to uniform (anti-dogmatism); on normal
                             # post-horizon release, restore MDL memory recall prior.

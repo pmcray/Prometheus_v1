@@ -227,6 +227,12 @@ def _collect_prover_bakeoffs(dirs: list[Path]) -> list[dict[str, Any]]:
                 "use_mathlib": bool(data.get("use_mathlib", False)),
                 "prove_mode": str(data.get("prove_mode") or "whole_file"),
                 "use_structural_hints": bool(data.get("use_structural_hints", False)),
+                "use_lemma_handoff": bool(data.get("use_lemma_handoff", False)),
+                "total_lemmas_handed_off": sum(
+                    int(r.get("lemmas_handed_off", 0))
+                    for r in results.values()
+                    if isinstance(r, dict)
+                ),
                 "repair_rounds": int(data.get("repair_rounds") or 0),
                 "attempts_per_world": int(data.get("attempts_per_world") or 1),
                 "n_worlds": n,

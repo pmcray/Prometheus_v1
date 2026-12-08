@@ -133,16 +133,25 @@ def build_run_report_markdown(snapshot: dict[str, Any]) -> str:
         lines.extend([
             "## 4. Lean 4 Prover Bake-Off & Per-Theorem Diagnostics",
             "",
-            "| Prover | Toolchain | Mode | Worlds Proved | Pass Rate | Theorem Pass | Repairs | Mean Lat (s) |",
-            "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+            "| Prover | Toolchain | Mode | Worlds Proved | Pass Rate | Theorem Pass | Repairs | Handoffs | Mean Lat (s) |",
+            "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
         ])
         for p in provers:
             ml = " +Mathlib" if p.get("use_mathlib") else " (stdlib)"
             lat = f"{p['mean_latency_s']:.2f}" if p.get("mean_latency_s") is not None else "—"
+            mode_s = str(p.get("prove_mode", "whole_file"))
+            flags = []
+            if p.get("use_structural_hints"):
+                flags.append("hints")
+            if p.get("use_lemma_handoff"):
+                flags.append("handoff")
+            if flags:
+                mode_s = f"{mode_s} ({'+'.join(flags)})"
             lines.append(
-                f"| `{p['model_name']}` | `{p.get('lean_toolchain', '—')}{ml}` | `{p.get('prove_mode', 'whole_file')}` | "
+                f"| `{p['model_name']}` | `{p.get('lean_toolchain', '—')}{ml}` | `{mode_s}` | "
                 f"{p.get('n_proved', 0)}/{p.get('n_worlds', 0)} | **{_pct(p.get('pass_rate'))}** | "
-                f"{_pct(p.get('mean_theorem_pass_rate'))} | {p.get('total_repairs_used', 0)} | {lat} |"
+                f"{_pct(p.get('mean_theorem_pass_rate'))} | {p.get('total_repairs_used', 0)} | "
+                f"{p.get('total_lemmas_handed_off', 0)} | {lat} |"
             )
         for p in provers:
             ptpr = p.get("per_theorem_pass_rate") or {}
@@ -246,17 +255,25 @@ def build_run_report_markdown(snapshot: dict[str, Any]) -> str:
                     )
                 lines.append("")
 
-    # Multi-Gen LLM Mutation Replay (v0.8.0)
+    # Multi-Gen LLM Mutation Replay (v0.8.0 / v0.9.0)
     mg_rep = snapshot.get("multigen_replay")
     if isinstance(mg_rep, dict) and mg_rep.get("records"):
+        rep_att = int(mg_rep.get("llm_repairs_attempted") or 0)
+        rep_ok = int(mg_rep.get("llm_repaired") or 0)
+        rep_suffix = f", diagnostic repairs=`{rep_ok}/{rep_att}`" if rep_att > 0 else ""
+        pcc_suffix = (
+            f", proof-carrying=`{bool(mg_rep.get('require_formal_certificates'))}`"
+            if "require_formal_certificates" in mg_rep
+            else ""
+        )
         lines.extend([
             "## 9. Multi-Gen LLM Mutation Replay",
             "",
             f"- **Generations:** `0 → {mg_rep.get('end_generation', 0)}` "
             f"(`{mg_rep.get('approvals', 0)}` approvals, `{mg_rep.get('vetoes', 0)}` vetoes, "
-            f"Goodhart vetoed=`{mg_rep.get('goodhart_vetoed')}`)",
+            f"Goodhart vetoed=`{mg_rep.get('goodhart_vetoed')}`{pcc_suffix})",
             f"- **LLM 3-Stage Survival:** `{mg_rep.get('llm_survived', 0)}/{mg_rep.get('llm_attempts', 0)}` "
-            f"({_pct(mg_rep.get('llm_survival_rate'))}), rejections=`{mg_rep.get('rejection_breakdown', {})}`",
+            f"({_pct(mg_rep.get('llm_survival_rate'))}), rejections=`{mg_rep.get('rejection_breakdown', {})}`{rep_suffix}",
             f"- **Dev Accuracy / Budget Lift:** {_pct(mg_rep.get('baseline_dev_accuracy'))} → "
             f"**{_pct(mg_rep.get('best_dev_accuracy'))}** (`{mg_rep.get('baseline_mean_budget', 0):.2f}` → "
             f"`{mg_rep.get('best_pareto_budget', 0):.2f}`)",

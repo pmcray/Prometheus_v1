@@ -186,6 +186,15 @@ def _cross_entropy_bits(q: tuple[float, ...], p: tuple[float, ...]) -> float:
     return total / _LN2
 
 
+def _bernoulli_ce_bits(q: Sequence[float], p: Sequence[float]) -> float:
+    total = 0.0
+    for qi, pi in zip(q, p):
+        qc = min(max(float(qi), 1e-12), 1.0 - 1e-12)
+        pc = min(max(float(pi), 1e-12), 1.0 - 1e-12)
+        total -= qc * math.log(pc) + (1.0 - qc) * math.log(1.0 - pc)
+    return total / _LN2
+
+
 class StructuralAnalogyTransfer:
     """Hofstadter Slipnet-style structural analogy adapter across opaque symbol sets."""
 
@@ -210,10 +219,20 @@ class StructuralAnalogyTransfer:
         desc: StructuralDescriptor,
     ) -> tuple[float, float]:
         """Return ``(log_score, abs_fit_01)`` measuring structural analogy to ``asm``."""
-        prior = asm.regenerated_joint_prior()
-        null_bits = math.log(NUM_VALID_PROFILES) / _LN2
-        ce_bits = _cross_entropy_bits(belief.joint_probs, prior)
-        # Positive bits saved relative to uniform (clamped for stability)
+        asm_laws = tuple(getattr(asm, "law_names", LAW_NAMES))
+        is_tier1 = asm_laws == tuple(LAW_NAMES) and len(belief.law_probs) == len(LAW_NAMES)
+        lp = asm.law_probs()
+        asm_law_idx = {name: i for i, name in enumerate(asm_laws)}
+        if is_tier1:
+            prior = asm.regenerated_joint_prior()
+            null_bits = math.log(NUM_VALID_PROFILES) / _LN2
+            ce_bits = _cross_entropy_bits(belief.joint_probs, prior)
+        else:
+            null_bits = float(len(asm_laws))
+            q_vec = [float(belief.law_probs.get(name, 0.5)) for name in asm_laws]
+            p_vec = asm.regenerated_law_priors()
+            ce_bits = _bernoulli_ce_bits(q_vec, p_vec)
+        # Positive bits saved relative to uniform
         belief_gain = null_bits - ce_bits
 
         # Evidence-weighted invariant distance against assembly structural features
@@ -242,15 +261,14 @@ class StructuralAnalogyTransfer:
             total_w += w
 
         # Extra check against assembly's learned law probabilities for observed comm/inv signals
-        lp = asm.law_probs()
-        if desc.comm_pairs > 0:
+        if desc.comm_pairs > 0 and "commutative" in asm_law_idx:
             w = min(1.0, desc.comm_pairs / 2.0)
-            diff = desc.comm_agreement_rate - lp[_LAW_INDEX["commutative"]]
+            diff = desc.comm_agreement_rate - lp[asm_law_idx["commutative"]]
             weighted_sq += w * diff * diff
             total_w += w
-        if desc.f_inv_pairs > 0:
+        if desc.f_inv_pairs > 0 and "f_involution" in asm_law_idx:
             w = min(1.0, desc.f_inv_pairs / 2.0)
-            diff = desc.f_involution_rate - lp[_LAW_INDEX["f_involution"]]
+            diff = desc.f_involution_rate - lp[asm_law_idx["f_involution"]]
             weighted_sq += w * diff * diff
             total_w += w
 
@@ -268,7 +286,12 @@ class StructuralAnalogyTransfer:
 
         # Absolute fit combines structural feature similarity and belief agreement,
         # attenuated gently when the source assembly has never observed carrier size n_symbols.
-        law_l1 = sum(abs(belief.law_probs[name] - lp[k]) for k, name in enumerate(LAW_NAMES)) / len(LAW_NAMES)
+        common_laws = [name for name in asm_laws if name in belief.law_probs]
+        law_l1 = (
+            sum(abs(belief.law_probs[name] - lp[asm_law_idx[name]]) for name in common_laws) / len(common_laws)
+            if common_laws
+            else 0.5
+        )
         law_sim = max(0.0, 1.0 - 2.0 * law_l1)
         abs_fit = 0.55 * feat_sim + 0.45 * law_sim
         if s_tot > 0.0 and asm.size_counts.get(str(desc.n_symbols), 0.0) <= 0.0:
@@ -304,10 +327,13 @@ class StructuralAnalogyTransfer:
             elif o.action.kind == "transform":
                 t_cost = o.action.cost
 
-        asm_lp = {name: asm.law_probs()[k] for k, name in enumerate(LAW_NAMES)}
+        asm_laws = tuple(getattr(asm, "law_names", LAW_NAMES))
+        asm_lp = {name: asm.law_probs()[k] for k, name in enumerate(asm_laws)}
         # Rank laws where the analogy makes a strong claim yet current belief is still uncertain
         uncertain_laws: list[tuple[float, str]] = []
-        for name in LAW_NAMES:
+        for name in asm_laws:
+            if name not in belief.law_probs:
+                continue
             p_cur = belief.law_probs[name]
             p_asm = asm_lp[name]
             if 0.15 < p_cur < 0.85 and abs(p_asm - 0.5) >= 0.28:
@@ -415,6 +441,80 @@ class StructuralAnalogyTransfer:
                         if (fa, fb) not in op_map:
                             _add("combine", (fa, fb), c_cost)
                             break
+            elif law == "f_anti_homomorphism":
+                # Test f(op(a, b)) vs op(f(b), f(a))
+                for (a, b), c in sorted(op_map.items()):
+                    if a in f_map and b in f_map:
+                        if c not in f_map:
+                            _add("transform", (c,), t_cost)
+                            break
+                        fa, fb = f_map[a], f_map[b]
+                        if (fb, fa) not in op_map:
+                            _add("combine", (fb, fa), c_cost)
+                            break
+            elif law == "left_alternative":
+                # Complete (a*a)*b vs a*(a*b)
+                for (a, b), ab in sorted(op_map.items()):
+                    aa = op_map.get((a, a))
+                    if aa is not None:
+                        if (aa, b) not in op_map:
+                            _add("combine", (aa, b), c_cost)
+                            break
+                        if (a, ab) not in op_map:
+                            _add("combine", (a, ab), c_cost)
+                            break
+            elif law == "right_alternative":
+                # Complete (a*b)*b vs a*(b*b)
+                for (a, b), ab in sorted(op_map.items()):
+                    bb = op_map.get((b, b))
+                    if bb is not None:
+                        if (ab, b) not in op_map:
+                            _add("combine", (ab, b), c_cost)
+                            break
+                        if (a, bb) not in op_map:
+                            _add("combine", (a, bb), c_cost)
+                            break
+            elif law == "flexible":
+                # Complete (a*b)*a vs a*(b*a)
+                for (a, b), ab in sorted(op_map.items()):
+                    ba = op_map.get((b, a))
+                    if ba is not None:
+                        if (ab, a) not in op_map:
+                            _add("combine", (ab, a), c_cost)
+                            break
+                        if (a, ba) not in op_map:
+                            _add("combine", (a, ba), c_cost)
+                            break
+            elif law == "cancellative":
+                # Expand partially observed rows/columns to detect collisions
+                for a in symbols:
+                    obs_in_row = [b for b in symbols if (a, b) in op_map]
+                    if 1 <= len(obs_in_row) < len(symbols):
+                        for b in symbols:
+                            if (a, b) not in op_map:
+                                _add("combine", (a, b), c_cost)
+                                break
+                        break
+            elif law == "medial":
+                # Complete a partial medial witness (a*b)*(c*d) vs (a*c)*(b*d)
+                found_m = False
+                for (a, b), ab in sorted(op_map.items()):
+                    for (c, d), cd in sorted(op_map.items()):
+                        if b == c:
+                            continue
+                        ac = op_map.get((a, c))
+                        bd = op_map.get((b, d))
+                        if ac is not None and bd is not None:
+                            if (ab, cd) not in op_map:
+                                _add("combine", (ab, cd), c_cost)
+                                found_m = True
+                                break
+                            if (ac, bd) not in op_map:
+                                _add("combine", (ac, bd), c_cost)
+                                found_m = True
+                                break
+                    if found_m:
+                        break
             if len(suggestions) >= 3:
                 break
 
@@ -434,11 +534,21 @@ class StructuralAnalogyTransfer:
 
         desc = extract_descriptor(belief, observations)
 
+        valid_asms: list[Assembly] = [a for a in assemblies if isinstance(a, Assembly)]
+        if not valid_asms:
+            return None
+
+        target_laws = tuple(belief.law_probs.keys())
+        is_tier1_joint = target_laws == tuple(LAW_NAMES) and all(
+            tuple(getattr(a, "law_names", LAW_NAMES)) == tuple(LAW_NAMES) for a in valid_asms
+        )
+        uniform_prior = UNIFORM_JOINT_PRIOR if is_tier1_joint else tuple(0.5 for _ in target_laws)
+
         # Anti-dogmatism / law-shift guard: retract transfer bias on surprise spikes
         if desc.recent_max_surprise > self.params.surprise_veto_threshold:
             self.surprise_vetoes += 1
             return TransferHint(
-                prior_joint=UNIFORM_JOINT_PRIOR,
+                prior_joint=uniform_prior,
                 suggested_actions=(),
                 source_assembly_id=None,
                 confidence=0.0,
@@ -450,15 +560,11 @@ class StructuralAnalogyTransfer:
         horizon = self.params.min_observations + max(2 * self.params.max_probe_steps, 8)
         if len(observations) > horizon:
             return TransferHint(
-                prior_joint=UNIFORM_JOINT_PRIOR,
+                prior_joint=uniform_prior,
                 suggested_actions=(),
                 source_assembly_id=None,
                 confidence=0.0,
             )
-
-        valid_asms: list[Assembly] = [a for a in assemblies if isinstance(a, Assembly)]
-        if not valid_asms:
-            return None
 
         log_scores: list[float] = []
         abs_fits: list[float] = []
@@ -482,21 +588,6 @@ class StructuralAnalogyTransfer:
         if confidence < self.params.min_confidence:
             return None
 
-        # Mixture prior across matched assemblies, square-root tempered and
-        # annealed as direct observations accumulate so a single sharp assembly
-        # cannot inject an extreme prior-odds spike over noisy early evidence.
-        mix = [0.0] * NUM_VALID_PROFILES
-        for a, w in zip(valid_asms, weights):
-            if w < 1e-4:
-                continue
-            ap = a.regenerated_joint_prior()
-            for idx in range(NUM_VALID_PROFILES):
-                mix[idx] += w * ap[idx]
-
-        tempered = [math.sqrt(max(p, 1e-6)) for p in mix]
-        ts = sum(tempered)
-        tempered = [p / ts for p in tempered]
-
         excess_obs = max(0, len(observations) - self.params.min_observations)
         anneal = max(0.0, 1.0 - excess_obs / max(float(horizon - self.params.min_observations + 1), 1.0))
         # Evidence-gated ramp-up scaled to carrier size: larger carriers (n=7,8)
@@ -516,12 +607,53 @@ class StructuralAnalogyTransfer:
             max(self.params.max_prior_blend * confidence * anneal * evidence_weight * size_temper, 0.0),
             self.params.max_prior_blend,
         )
-        blended = tuple(
-            (1.0 - alpha) * UNIFORM_JOINT_PRIOR[i] + alpha * tempered[i]
-            for i in range(NUM_VALID_PROFILES)
-        )
-        bs = sum(blended)
-        blended = tuple(p / bs for p in blended)
+
+        if is_tier1_joint:
+            # Mixture prior across matched assemblies, square-root tempered and
+            # annealed as direct observations accumulate so a single sharp assembly
+            # cannot inject an extreme prior-odds spike over noisy early evidence.
+            mix = [0.0] * NUM_VALID_PROFILES
+            for a, w in zip(valid_asms, weights):
+                if w < 1e-4:
+                    continue
+                ap = a.regenerated_joint_prior()
+                for idx in range(NUM_VALID_PROFILES):
+                    mix[idx] += w * ap[idx]
+
+            tempered = [math.sqrt(max(p, 1e-6)) for p in mix]
+            ts = sum(tempered)
+            tempered = [p / ts for p in tempered]
+            blended = tuple(
+                (1.0 - alpha) * UNIFORM_JOINT_PRIOR[i] + alpha * tempered[i]
+                for i in range(NUM_VALID_PROFILES)
+            )
+            bs = sum(blended)
+            blended = tuple(p / bs for p in blended)
+        else:
+            n_laws = len(target_laws)
+            mix_m = [0.0] * n_laws
+            w_tot = [0.0] * n_laws
+            for a, w in zip(valid_asms, weights):
+                if w < 1e-4:
+                    continue
+                a_laws = tuple(getattr(a, "law_names", LAW_NAMES))
+                a_priors = a.regenerated_law_priors()
+                a_map = {name: a_priors[k] for k, name in enumerate(a_laws)}
+                for idx, name in enumerate(target_laws):
+                    if name in a_map:
+                        mix_m[idx] += w * a_map[name]
+                        w_tot[idx] += w
+            # Gentle square-root tempering in log-odds space (half-logit damping)
+            blended_list: list[float] = []
+            for idx in range(n_laws):
+                pm = (mix_m[idx] / w_tot[idx]) if w_tot[idx] > 1e-6 else 0.5
+                pm_clamped = min(max(pm, 1e-4), 1.0 - 1e-4)
+                # Half-temperature Bernoulli tempering: p^(1/2) / (p^(1/2) + (1-p)^(1/2))
+                sp1 = math.sqrt(pm_clamped)
+                sp0 = math.sqrt(1.0 - pm_clamped)
+                t_p = sp1 / (sp1 + sp0)
+                blended_list.append(min(max((1.0 - alpha) * 0.5 + alpha * t_p, 1e-4), 1.0 - 1e-4))
+            blended = tuple(blended_list)
 
         probes = self._suggest_discriminative_probes(best_asm, belief, observations)
 

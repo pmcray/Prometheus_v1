@@ -136,11 +136,14 @@ def build_repair_message(
     *,
     lean_compat: str = "4.9",
     use_mathlib: bool = False,
+    structural_hint: str | None = None,
 ) -> str:
     """Build an error-classified diagnostic repair prompt for Lean 4 self-correction."""
     err_cls = classify_lean_error(error)
     ml_tag = " + Mathlib" if use_mathlib else " stdlib"
     hint = _REPAIR_HINTS.get(err_cls, "").format(lean_compat=lean_compat, ml_tag=ml_tag)
+    if structural_hint and structural_hint.strip():
+        hint = f"{hint}{structural_hint.strip()}\n"
     return REPAIR_USER_TEMPLATE.format(error=(error or "").strip()[:1200], hint=hint)
 
 
@@ -164,6 +167,12 @@ class StructuralProofHints:
     f_homomorphism_counterexample: tuple[int, int] | None = None
     f_bijective_collision: tuple[int, int] | None = None
     f_missing_image: int | None = None
+    left_alt_counterexample: tuple[int, int] | None = None
+    right_alt_counterexample: tuple[int, int] | None = None
+    flexible_counterexample: tuple[int, int] | None = None
+    medial_counterexample: tuple[int, int, int, int] | None = None
+    cancellative_counterexample: tuple[str, int, int, int] | None = None
+    f_anti_homo_counterexample: tuple[int, int] | None = None
     op_fixed_points: tuple[int, ...] = ()
     f_fixed_points: tuple[int, ...] = ()
     is_latin: bool = False
@@ -337,6 +346,111 @@ def extract_structural_hints_from_tables(
                 f_missing = target_val
                 break
 
+    # Tier-3 extra law counterexamples (work on both complete and partial tables)
+    lalt_ce: tuple[int, int] | None = None
+    for a in range(n):
+        aa = op_table[a][a]
+        if aa is None:
+            continue
+        for b in range(n):
+            ab = op_table[a][b]
+            if ab is None:
+                continue
+            lhs, rhs = op_table[aa][b], op_table[a][ab]
+            if lhs is not None and rhs is not None and lhs != rhs:
+                lalt_ce = (a, b)
+                break
+        if lalt_ce is not None:
+            break
+
+    ralt_ce: tuple[int, int] | None = None
+    for a in range(n):
+        for b in range(n):
+            ab, bb = op_table[a][b], op_table[b][b]
+            if ab is None or bb is None:
+                continue
+            lhs, rhs = op_table[ab][b], op_table[a][bb]
+            if lhs is not None and rhs is not None and lhs != rhs:
+                ralt_ce = (a, b)
+                break
+        if ralt_ce is not None:
+            break
+
+    flex_ce: tuple[int, int] | None = None
+    for a in range(n):
+        for b in range(n):
+            ab, ba = op_table[a][b], op_table[b][a]
+            if ab is None or ba is None:
+                continue
+            lhs, rhs = op_table[ab][a], op_table[a][ba]
+            if lhs is not None and rhs is not None and lhs != rhs:
+                flex_ce = (a, b)
+                break
+        if flex_ce is not None:
+            break
+
+    medial_ce: tuple[int, int, int, int] | None = None
+    for a in range(n):
+        for b in range(n):
+            ab = op_table[a][b]
+            if ab is None:
+                continue
+            for c in range(n):
+                if c == b:
+                    continue
+                ac = op_table[a][c]
+                if ac is None:
+                    continue
+                for d in range(n):
+                    cd, bd = op_table[c][d], op_table[b][d]
+                    if cd is None or bd is None:
+                        continue
+                    lhs, rhs = op_table[ab][cd], op_table[ac][bd]
+                    if lhs is not None and rhs is not None and lhs != rhs:
+                        medial_ce = (a, b, c, d)
+                        break
+                if medial_ce is not None:
+                    break
+            if medial_ce is not None:
+                break
+        if medial_ce is not None:
+            break
+
+    canc_ce: tuple[str, int, int, int] | None = None
+    for a in range(n):
+        for b in range(n):
+            for c in range(b + 1, n):
+                ab, ac = op_table[a][b], op_table[a][c]
+                if ab is not None and ac is not None and ab == ac:
+                    canc_ce = ("left", a, b, c)
+                    break
+                ba, ca = op_table[b][a], op_table[c][a]
+                if ba is not None and ca is not None and ba == ca:
+                    canc_ce = ("right", a, b, c)
+                    break
+            if canc_ce is not None:
+                break
+        if canc_ce is not None:
+            break
+
+    fanti_ce: tuple[int, int] | None = None
+    for a in range(min(n, len(f_table))):
+        fa = f_table[a]
+        if fa is None:
+            continue
+        for b in range(min(n, len(f_table))):
+            fb = f_table[b]
+            ab = op_table[a][b]
+            if fb is None or ab is None or ab >= len(f_table):
+                continue
+            fab = f_table[ab]
+            fbfa = op_table[fb][fa]
+            if fab is not None and fbfa is not None and fab != fbfa:
+                fanti_ce = (a, b)
+                break
+        if fanti_ce is not None:
+            break
+
     return StructuralProofHints(
         n=n,
         identity_elem=identity_elem,
@@ -350,6 +464,12 @@ def extract_structural_hints_from_tables(
         f_homomorphism_counterexample=fhomo_ce,
         f_bijective_collision=fbij_col,
         f_missing_image=f_missing,
+        left_alt_counterexample=lalt_ce,
+        right_alt_counterexample=ralt_ce,
+        flexible_counterexample=flex_ce,
+        medial_counterexample=medial_ce,
+        cancellative_counterexample=canc_ce,
+        f_anti_homo_counterexample=fanti_ce,
         op_fixed_points=op_fixed,
         f_fixed_points=f_fixed,
         is_latin=is_latin,
@@ -456,9 +576,45 @@ def render_structural_hint(
                 lines.append(
                     f"- f_bijective non-surjective witness: b = {_fin_lit(hints.f_missing_image)} has no preimage."
                 )
+        elif name in ("not_left_alternative", "witness_not_left_alternative") and hints.left_alt_counterexample is not None:
+            a, b = hints.left_alt_counterexample
+            lines.append(
+                f"- left_alternative counterexample: a = {_fin_lit(a)}, b = {_fin_lit(b)} "
+                f"(op (op a a) b ≠ op a (op a b); instantiate via `intro h; have := h {_fin_lit(a)} {_fin_lit(b)}; revert this; decide`)."
+            )
+        elif name in ("not_right_alternative", "witness_not_right_alternative") and hints.right_alt_counterexample is not None:
+            a, b = hints.right_alt_counterexample
+            lines.append(
+                f"- right_alternative counterexample: a = {_fin_lit(a)}, b = {_fin_lit(b)} "
+                f"(op (op a b) b ≠ op a (op b b); instantiate via `intro h; have := h {_fin_lit(a)} {_fin_lit(b)}; revert this; decide`)."
+            )
+        elif name in ("not_flexible", "witness_not_flexible") and hints.flexible_counterexample is not None:
+            a, b = hints.flexible_counterexample
+            lines.append(
+                f"- flexible counterexample: a = {_fin_lit(a)}, b = {_fin_lit(b)} "
+                f"(op (op a b) a ≠ op a (op b a))."
+            )
+        elif name in ("not_medial", "witness_not_medial") and hints.medial_counterexample is not None:
+            a, b, c, d = hints.medial_counterexample
+            lines.append(
+                f"- medial counterexample: a={_fin_lit(a)}, b={_fin_lit(b)}, c={_fin_lit(c)}, d={_fin_lit(d)} "
+                f"(op (op a b) (op c d) ≠ op (op a c) (op b d))."
+            )
+        elif name in ("not_cancellative", "witness_not_cancellative") and hints.cancellative_counterexample is not None:
+            side, a, b, c = hints.cancellative_counterexample
+            lines.append(
+                f"- cancellative ({side}) collision witness: a={_fin_lit(a)}, b={_fin_lit(b)}, c={_fin_lit(c)} (b ≠ c)."
+            )
+        elif name in ("not_f_anti_homomorphism", "witness_not_f_anti_homomorphism") and hints.f_anti_homo_counterexample is not None:
+            a, b = hints.f_anti_homo_counterexample
+            lines.append(
+                f"- f_anti_homomorphism counterexample: a={_fin_lit(a)}, b={_fin_lit(b)} (f (op a b) ≠ op (f b) (f a))."
+            )
         elif name in (
             "commutative", "associative", "idempotent",
             "f_involution", "f_homomorphism", "f_injective", "f_surjective",
+            "left_alternative", "right_alternative", "flexible",
+            "medial", "cancellative", "f_anti_homomorphism",
         ):
             lines.append(
                 f"- {name} holds over finite Fin {hints.n}: `by decide` closes the decidable goal directly without heavy simp loops."
@@ -471,8 +627,53 @@ def render_structural_hint(
             "has_identity", "has_inverses", "not_commutative", "not_associative",
             "not_idempotent", "not_has_identity", "not_has_inverses",
             "not_f_involution", "not_f_homomorphism", "not_f_bijective",
+            "not_left_alternative", "not_right_alternative", "not_flexible",
+            "not_medial", "not_cancellative", "not_f_anti_homomorphism",
         ):
             _add_for(thm)
+    return "\n".join(lines)
+
+
+# Algebraic dependency map for advisory within-world proved-lemma handoff.
+_LEMMA_DEPENDENCIES: dict[str, tuple[str, ...]] = {
+    "has_inverses": ("has_identity",),
+    "not_has_inverses": ("not_has_identity", "has_identity", "idempotent"),
+    "f_surjective": ("f_injective", "f_involution"),
+    "not_f_bijective": ("not_f_involution",),
+    "left_alternative": ("associative",),
+    "right_alternative": ("associative", "commutative", "left_alternative"),
+    "flexible": ("associative", "commutative"),
+    "cancellative": ("associative", "has_inverses"),
+    "f_anti_homomorphism": ("commutative", "f_homomorphism"),
+    "not_f_anti_homomorphism": ("commutative", "not_f_homomorphism"),
+}
+
+
+def render_proved_lemma_context(
+    theorem_name: str,
+    proved_sigs: dict[str, str],
+    hints: StructuralProofHints | None = None,
+) -> str:
+    """Render advisory context listing already-proved theorems for the same world.
+
+    Strictly prompt-only guidance: every per-theorem Lean file stays completely
+    self-contained and passes the full statement-immutability validator.
+    """
+    deps = _LEMMA_DEPENDENCIES.get(theorem_name, ())
+    matched = [(dep, proved_sigs[dep]) for dep in deps if dep in proved_sigs]
+    if not matched:
+        return ""
+    lines = [
+        f"Already-verified algebraic facts for this exact world (useful context for `{theorem_name}` — keep this file self-contained):"
+    ]
+    for dep, sig in matched:
+        lines.append(f"- `{sig}` (already proved in this world)")
+    if theorem_name == "has_inverses" and "has_identity" in proved_sigs and hints is not None and hints.identity_elem is not None:
+        lines.append(f"- Reuse verified identity `e = {_fin_lit(hints.identity_elem)}` when instantiating `∃ e`.")
+    elif theorem_name == "not_has_inverses" and "not_has_identity" in proved_sigs:
+        lines.append("- Because `not_has_identity` holds, no two-sided identity exists (`by decide` closes immediately).")
+    elif theorem_name in ("left_alternative", "right_alternative", "flexible") and "associative" in proved_sigs:
+        lines.append("- Because `associative` holds on this world, this weaker identity follows directly (`by decide`).")
     return "\n".join(lines)
 
 
@@ -496,6 +697,8 @@ class ProverResult:
     repairs_used: int = 0
     used_mathlib: bool = False
     used_structural_hints: bool = False
+    used_lemma_handoff: bool = False
+    lemmas_handed_off: int = 0
     prove_mode: str = "whole_file"
     prompt_style: str = "standard"
 
@@ -816,6 +1019,7 @@ def _attempt_prove_template(
                                 err,
                                 lean_compat="4.9" if project_dir is not None else "4.34",
                                 use_mathlib=bool(use_lake_env),
+                                structural_hint=structural_hint,
                             ),
                         },
                     ]
@@ -843,6 +1047,7 @@ def run_prover_episode(
     on_theorem: Any = None,
     use_structural_hints: bool = False,
     structural_hints: StructuralProofHints | None = None,
+    use_lemma_handoff: bool = False,
 ) -> ProverResult:
     """Run one Lean proof-generation episode against *client* and verify with Lean.
 
@@ -922,6 +1127,7 @@ def run_prover_episode(
         world, include_proofs=False, lean_compat=lean_compat, use_mathlib=use_mathlib
     )
     proved_blocks: dict[str, str] = {}
+    proved_sigs: dict[str, str] = {}
     per_status: dict[str, bool] = {}
     per_repairs: dict[str, int] = {}
     per_win_turn: dict[str, int] = {}
@@ -929,17 +1135,24 @@ def run_prover_episode(
     extra_opens: list[str] = []
     total_attempts = 0
     total_repairs = 0
+    lemmas_handed_off = 0
     max_win_attempt = 1
     first_err: str | None = None
     first_kind: str | None = None
     n_total = len(thm_sources)
 
     for thm_idx, (thm_name, thm_tpl) in enumerate(thm_sources, start=1):
-        thm_hint = (
-            render_structural_hint(hints_obj, theorem_name=thm_name, lean_compat=lean_compat)
-            if hints_obj is not None
-            else None
-        )
+        hint_parts: list[str] = []
+        if hints_obj is not None:
+            rendered_h = render_structural_hint(hints_obj, theorem_name=thm_name, lean_compat=lean_compat)
+            if rendered_h:
+                hint_parts.append(rendered_h)
+        if use_lemma_handoff and proved_sigs:
+            lemma_ctx = render_proved_lemma_context(thm_name, proved_sigs, hints_obj)
+            if lemma_ctx:
+                hint_parts.append(lemma_ctx)
+                lemmas_handed_off += 1
+        thm_hint = "\n\n".join(hint_parts) if hint_parts else None
         ok, verified_src, used_att, win_att, err, kind, repairs, win_turn = _attempt_prove_template(
             thm_tpl,
             client,
@@ -962,6 +1175,11 @@ def run_prover_episode(
             blocks = extract_theorem_blocks(verified_src)
             if thm_name in blocks:
                 proved_blocks[thm_name] = blocks[thm_name]
+                for sig in _theorem_signatures(verified_src):
+                    toks = sig.split()
+                    if len(toks) >= 2 and toks[1] == thm_name:
+                        proved_sigs[thm_name] = sig
+                        break
                 per_status[thm_name] = True
                 thm_ok = True
                 thm_err_kind = None
@@ -1032,6 +1250,8 @@ def run_prover_episode(
                 repairs_used=total_repairs,
                 used_mathlib=use_mathlib,
                 used_structural_hints=hints_enabled,
+                used_lemma_handoff=bool(use_lemma_handoff),
+                lemmas_handed_off=lemmas_handed_off,
                 prove_mode=prove_mode,
                 prompt_style=resolved_style,
             )
@@ -1060,6 +1280,8 @@ def run_prover_episode(
                 repairs_used=total_repairs,
                 used_mathlib=use_mathlib,
                 used_structural_hints=hints_enabled,
+                used_lemma_handoff=bool(use_lemma_handoff),
+                lemmas_handed_off=lemmas_handed_off,
                 prove_mode=prove_mode,
                 prompt_style=resolved_style,
             )
@@ -1081,6 +1303,8 @@ def run_prover_episode(
             repairs_used=total_repairs,
             used_mathlib=use_mathlib,
             used_structural_hints=hints_enabled,
+            used_lemma_handoff=bool(use_lemma_handoff),
+            lemmas_handed_off=lemmas_handed_off,
             prove_mode=prove_mode,
             prompt_style=resolved_style,
         )
@@ -1104,6 +1328,8 @@ def run_prover_episode(
         repairs_used=total_repairs,
         used_mathlib=use_mathlib,
         used_structural_hints=hints_enabled,
+        used_lemma_handoff=bool(use_lemma_handoff),
+        lemmas_handed_off=lemmas_handed_off,
         prove_mode=prove_mode,
         prompt_style=resolved_style,
     )

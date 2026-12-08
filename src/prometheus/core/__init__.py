@@ -98,6 +98,7 @@ from .replay_benchmark import (
     ReplayMutationStep,
     ReplayRoundRecord,
     run_multigen_llm_replay,
+    run_proof_carrying_replay_v2,
 )
 from .strategies import (
     ADVISOR_PROMPT_TEMPLATES,
@@ -207,6 +208,7 @@ __all__ = [
     "run_law_shift_episode",
     "run_multigen_llm_replay",
     "run_offline_scorecard",
+    "run_proof_carrying_replay_v2",
     "select_ashby_forgetting_harness",
     "select_code_templates_for_reasons",
     "suggest_witness_confirmation_probes",

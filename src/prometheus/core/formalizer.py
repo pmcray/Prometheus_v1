@@ -44,6 +44,7 @@ from ..harness.prover import (
     validate_prover_source,
 )
 from ..lab.laws import LAW_NAMES
+from ..lab.tier3_worlds import TIER3_EXTRA_LAW_NAMES, TIER3_LAW_NAMES
 from ..lab.lean_layer import (
     _LEAN49_EXISTS_FIN,
     prover_lean_project_dir,
@@ -191,7 +192,11 @@ def reconstruct_model(
 # Constructive counterexample witness extraction (works on partial models!)
 # ---------------------------------------------------------------------------
 
-def extract_counterexample_witnesses(model: ReconstructedModel) -> dict[str, dict[str, Any]]:
+def extract_counterexample_witnesses(
+    model: ReconstructedModel,
+    *,
+    include_tier3: bool = False,
+) -> dict[str, dict[str, Any]]:
     """Find concrete observed counterexample witnesses for falsified laws.
 
     Every witness references ONLY cells that were actually observed (``!= None``).
@@ -364,6 +369,149 @@ def extract_counterexample_witnesses(model: ReconstructedModel) -> dict[str, dic
         if "f_bijective" in witnesses:
             break
 
+    if not include_tier3:
+        return witnesses
+
+    # 8. not_left_alternative: op(op(a, a), b) != op(a, op(a, b))
+    for a in range(n):
+        aa = op[a][a]
+        if aa is None:
+            continue
+        for b in range(n):
+            ab = op[a][b]
+            if ab is None:
+                continue
+            lhs, rhs = op[aa][b], op[a][ab]
+            if lhs is not None and rhs is not None and lhs != rhs:
+                witnesses["left_alternative"] = {
+                    "kind": "not_left_alternative",
+                    "a": a, "b": b, "aa": aa, "ab": ab, "lhs": lhs, "rhs": rhs,
+                    "symbols": {"a": syms[a], "b": syms[b], "lhs": syms[lhs], "rhs": syms[rhs]},
+                }
+                break
+        if "left_alternative" in witnesses:
+            break
+
+    # 9. not_right_alternative: op(op(a, b), b) != op(a, op(b, b))
+    for a in range(n):
+        for b in range(n):
+            ab, bb = op[a][b], op[b][b]
+            if ab is None or bb is None:
+                continue
+            lhs, rhs = op[ab][b], op[a][bb]
+            if lhs is not None and rhs is not None and lhs != rhs:
+                witnesses["right_alternative"] = {
+                    "kind": "not_right_alternative",
+                    "a": a, "b": b, "ab": ab, "bb": bb, "lhs": lhs, "rhs": rhs,
+                    "symbols": {"a": syms[a], "b": syms[b], "lhs": syms[lhs], "rhs": syms[rhs]},
+                }
+                break
+        if "right_alternative" in witnesses:
+            break
+
+    # 10. not_flexible: op(op(a, b), a) != op(a, op(b, a))
+    for a in range(n):
+        for b in range(n):
+            ab, ba = op[a][b], op[b][a]
+            if ab is None or ba is None:
+                continue
+            lhs, rhs = op[ab][a], op[a][ba]
+            if lhs is not None and rhs is not None and lhs != rhs:
+                witnesses["flexible"] = {
+                    "kind": "not_flexible",
+                    "a": a, "b": b, "ab": ab, "ba": ba, "lhs": lhs, "rhs": rhs,
+                    "symbols": {"a": syms[a], "b": syms[b], "lhs": syms[lhs], "rhs": syms[rhs]},
+                }
+                break
+        if "flexible" in witnesses:
+            break
+
+    # 11. not_medial: op(op(a, b), op(c, d)) != op(op(a, c), op(b, d))
+    for a in range(n):
+        for b in range(n):
+            ab = op[a][b]
+            if ab is None:
+                continue
+            for c in range(n):
+                if c == b:
+                    continue
+                ac = op[a][c]
+                if ac is None:
+                    continue
+                for d in range(n):
+                    cd, bd = op[c][d], op[b][d]
+                    if cd is None or bd is None:
+                        continue
+                    lhs, rhs = op[ab][cd], op[ac][bd]
+                    if lhs is not None and rhs is not None and lhs != rhs:
+                        witnesses["medial"] = {
+                            "kind": "not_medial",
+                            "a": a, "b": b, "c": c, "d": d,
+                            "ab": ab, "cd": cd, "ac": ac, "bd": bd,
+                            "lhs": lhs, "rhs": rhs,
+                            "symbols": {
+                                "a": syms[a], "b": syms[b], "c": syms[c], "d": syms[d],
+                                "lhs": syms[lhs], "rhs": syms[rhs],
+                            },
+                        }
+                        break
+                if "medial" in witnesses:
+                    break
+            if "medial" in witnesses:
+                break
+        if "medial" in witnesses:
+            break
+
+    # 12. not_cancellative: b != c with op(a,b)==op(a,c) or op(b,a)==op(c,a)
+    for a in range(n):
+        for b in range(n):
+            for c in range(b + 1, n):
+                ab, ac = op[a][b], op[a][c]
+                if ab is not None and ac is not None and ab == ac:
+                    witnesses["cancellative"] = {
+                        "kind": "not_cancellative_left",
+                        "a": a, "b": b, "c": c, "val": ab,
+                        "symbols": {"a": syms[a], "b": syms[b], "c": syms[c], "val": syms[ab]},
+                    }
+                    break
+                ba, ca = op[b][a], op[c][a]
+                if ba is not None and ca is not None and ba == ca:
+                    witnesses["cancellative"] = {
+                        "kind": "not_cancellative_right",
+                        "a": a, "b": b, "c": c, "val": ba,
+                        "symbols": {"a": syms[a], "b": syms[b], "c": syms[c], "val": syms[ba]},
+                    }
+                    break
+            if "cancellative" in witnesses:
+                break
+        if "cancellative" in witnesses:
+            break
+
+    # 13. not_f_anti_homomorphism: f(op(a, b)) != op(f(b), f(a))
+    for a in range(n):
+        fa = f[a]
+        if fa is None:
+            continue
+        for b in range(n):
+            fb = f[b]
+            ab = op[a][b]
+            if fb is None or ab is None:
+                continue
+            fab = f[ab]
+            fbfa = op[fb][fa]
+            if fab is not None and fbfa is not None and fab != fbfa:
+                witnesses["f_anti_homomorphism"] = {
+                    "kind": "not_f_anti_homomorphism",
+                    "a": a, "b": b, "ab": ab, "fa": fa, "fb": fb, "f_ab": fab, "op_fb_fa": fbfa,
+                    "symbols": {
+                        "a": syms[a], "b": syms[b],
+                        "f_ab": syms[fab], "op_fb_fa": syms[fbfa],
+                    },
+                }
+                break
+        if "f_anti_homomorphism" in witnesses:
+            break
+
     return witnesses
 
 
@@ -433,6 +581,36 @@ def _check_positive_law_on_complete(model: ReconstructedModel, law: str) -> bool
         )
     if law == "f_bijective":
         return model.f_complete and sorted(int(x) for x in f if x is not None) == list(range(n))
+    if law == "left_alternative":
+        return model.op_complete and all(
+            op[op[a][a]][b] == op[a][op[a][b]]  # type: ignore[index]
+            for a in range(n) for b in range(n)
+        )
+    if law == "right_alternative":
+        return model.op_complete and all(
+            op[op[a][b]][b] == op[a][op[b][b]]  # type: ignore[index]
+            for a in range(n) for b in range(n)
+        )
+    if law == "flexible":
+        return model.op_complete and all(
+            op[op[a][b]][a] == op[a][op[b][a]]  # type: ignore[index]
+            for a in range(n) for b in range(n)
+        )
+    if law == "medial":
+        return model.op_complete and all(
+            op[op[a][b]][op[c][d]] == op[op[a][c]][op[b][d]]  # type: ignore[index]
+            for a in range(n) for b in range(n) for c in range(n) for d in range(n)
+        )
+    if law == "cancellative":
+        return model.op_complete and all(
+            len({op[a][b] for b in range(n)}) == n and len({op[b][a] for b in range(n)}) == n
+            for a in range(n)
+        )
+    if law == "f_anti_homomorphism":
+        return model.op_complete and model.f_complete and all(
+            f[op[a][b]] == op[f[b]][f[a]]  # type: ignore[index]
+            for a in range(n) for b in range(n)
+        )
     return False
 
 
@@ -444,6 +622,7 @@ def build_observed_lean_source(
     include_proofs: bool = True,
     lean_compat: str = "4.34",
     use_mathlib: bool = False,
+    law_names: Sequence[str] | None = None,
 ) -> tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """Synthesize a self-contained Lean 4 source from *model*, *claims*, and *witnesses*.
 
@@ -509,7 +688,14 @@ def build_observed_lean_source(
     refuted: list[str] = []
     unverified: list[str] = []
 
-    for law in LAW_NAMES:
+    if law_names is not None:
+        active_laws = tuple(law_names)
+    elif any(k in claims for k in TIER3_EXTRA_LAW_NAMES):
+        active_laws = TIER3_LAW_NAMES
+    else:
+        active_laws = LAW_NAMES
+
+    for law in active_laws:
         claimed = bool(claims.get(law, False))
 
         # 1. Observed counterexample witness refutes the law (sound even under partial coverage!)
@@ -624,6 +810,107 @@ def build_observed_lean_source(
                 )
                 refuted.append(law)
                 continue
+            if kind == "not_left_alternative":
+                a, b, aa, ab = w["a"], w["b"], w["aa"], w["ab"]
+                theorems.append(
+                    "theorem witness_not_left_alternative : "
+                    "∃ a b aa ab : Fin N, "
+                    "opObs a a = some aa ∧ opObs a b = some ab ∧ "
+                    "opObs aa b ≠ opObs a ab ∧ opObs aa b ≠ none ∧ opObs a ab ≠ none"
+                    + (
+                        f" := ⟨⟨{a}, by decide⟩, ⟨{b}, by decide⟩, ⟨{aa}, by decide⟩, "
+                        f"⟨{ab}, by decide⟩, by decide⟩"
+                        if include_proofs else " := by sorry"
+                    )
+                )
+                refuted.append(law)
+                continue
+            if kind == "not_right_alternative":
+                a, b, ab, bb = w["a"], w["b"], w["ab"], w["bb"]
+                theorems.append(
+                    "theorem witness_not_right_alternative : "
+                    "∃ a b ab bb : Fin N, "
+                    "opObs a b = some ab ∧ opObs b b = some bb ∧ "
+                    "opObs ab b ≠ opObs a bb ∧ opObs ab b ≠ none ∧ opObs a bb ≠ none"
+                    + (
+                        f" := ⟨⟨{a}, by decide⟩, ⟨{b}, by decide⟩, ⟨{ab}, by decide⟩, "
+                        f"⟨{bb}, by decide⟩, by decide⟩"
+                        if include_proofs else " := by sorry"
+                    )
+                )
+                refuted.append(law)
+                continue
+            if kind == "not_flexible":
+                a, b, ab, ba = w["a"], w["b"], w["ab"], w["ba"]
+                theorems.append(
+                    "theorem witness_not_flexible : "
+                    "∃ a b ab ba : Fin N, "
+                    "opObs a b = some ab ∧ opObs b a = some ba ∧ "
+                    "opObs ab a ≠ opObs a ba ∧ opObs ab a ≠ none ∧ opObs a ba ≠ none"
+                    + (
+                        f" := ⟨⟨{a}, by decide⟩, ⟨{b}, by decide⟩, ⟨{ab}, by decide⟩, "
+                        f"⟨{ba}, by decide⟩, by decide⟩"
+                        if include_proofs else " := by sorry"
+                    )
+                )
+                refuted.append(law)
+                continue
+            if kind == "not_medial":
+                a, b, c, d = w["a"], w["b"], w["c"], w["d"]
+                ab, cd, ac, bd = w["ab"], w["cd"], w["ac"], w["bd"]
+                theorems.append(
+                    "theorem witness_not_medial : "
+                    "∃ a b c d ab cd ac bd : Fin N, "
+                    "opObs a b = some ab ∧ opObs c d = some cd ∧ "
+                    "opObs a c = some ac ∧ opObs b d = some bd ∧ "
+                    "opObs ab cd ≠ opObs ac bd ∧ opObs ab cd ≠ none ∧ opObs ac bd ≠ none"
+                    + (
+                        f" := ⟨⟨{a}, by decide⟩, ⟨{b}, by decide⟩, ⟨{c}, by decide⟩, ⟨{d}, by decide⟩, "
+                        f"⟨{ab}, by decide⟩, ⟨{cd}, by decide⟩, ⟨{ac}, by decide⟩, ⟨{bd}, by decide⟩, by decide⟩"
+                        if include_proofs else " := by sorry"
+                    )
+                )
+                refuted.append(law)
+                continue
+            if kind == "not_cancellative_left":
+                a, b, c = w["a"], w["b"], w["c"]
+                theorems.append(
+                    "theorem witness_not_cancellative : "
+                    "∃ a b c : Fin N, b ≠ c ∧ opObs a b = opObs a c ∧ opObs a b ≠ none"
+                    + (
+                        f" := ⟨⟨{a}, by decide⟩, ⟨{b}, by decide⟩, ⟨{c}, by decide⟩, by decide⟩"
+                        if include_proofs else " := by sorry"
+                    )
+                )
+                refuted.append(law)
+                continue
+            if kind == "not_cancellative_right":
+                a, b, c = w["a"], w["b"], w["c"]
+                theorems.append(
+                    "theorem witness_not_cancellative : "
+                    "∃ a b c : Fin N, b ≠ c ∧ opObs b a = opObs c a ∧ opObs b a ≠ none"
+                    + (
+                        f" := ⟨⟨{a}, by decide⟩, ⟨{b}, by decide⟩, ⟨{c}, by decide⟩, by decide⟩"
+                        if include_proofs else " := by sorry"
+                    )
+                )
+                refuted.append(law)
+                continue
+            if kind == "not_f_anti_homomorphism":
+                a, b, ab, fa, fb = w["a"], w["b"], w["ab"], w["fa"], w["fb"]
+                theorems.append(
+                    "theorem witness_not_f_anti_homomorphism : "
+                    "∃ a b ab fa fb : Fin N, "
+                    "opObs a b = some ab ∧ fObs a = some fa ∧ fObs b = some fb ∧ "
+                    "fObs ab ≠ opObs fb fa ∧ fObs ab ≠ none ∧ opObs fb fa ≠ none"
+                    + (
+                        f" := ⟨⟨{a}, by decide⟩, ⟨{b}, by decide⟩, ⟨{ab}, by decide⟩, "
+                        f"⟨{fa}, by decide⟩, ⟨{fb}, by decide⟩, by decide⟩"
+                        if include_proofs else " := by sorry"
+                    )
+                )
+                refuted.append(law)
+                continue
 
         # 2. Positive law on completely observed required table
         if claimed and _check_positive_law_on_complete(model, law):
@@ -650,12 +937,35 @@ def build_observed_lean_source(
                     f"theorem f_injective : ∀ a b : Fin N, f a = f b → a = b{proof}\n"
                     f"theorem f_surjective : ∀ b : Fin N, ∃ a : Fin N, f a = b{proof}"
                 )
+            elif law == "left_alternative":
+                theorems.append(f"theorem left_alternative : ∀ a b : Fin N, op (op a a) b = op a (op a b){proof}")
+            elif law == "right_alternative":
+                theorems.append(f"theorem right_alternative : ∀ a b : Fin N, op (op a b) b = op a (op b b){proof}")
+            elif law == "flexible":
+                theorems.append(f"theorem flexible : ∀ a b : Fin N, op (op a b) a = op a (op b a){proof}")
+            elif law == "medial":
+                theorems.append(
+                    f"theorem medial : ∀ a b c d : Fin N, op (op a b) (op c d) = op (op a c) (op b d){proof}"
+                )
+            elif law == "cancellative":
+                theorems.append(
+                    "theorem cancellative : "
+                    "(∀ a b c : Fin N, op a b = op a c → b = c) ∧ "
+                    f"(∀ a b c : Fin N, op b a = op c a → b = c){proof}"
+                )
+            elif law == "f_anti_homomorphism":
+                theorems.append(
+                    f"theorem f_anti_homomorphism : ∀ a b : Fin N, f (op a b) = op (f b) (f a){proof}"
+                )
             proved.append(law)
             continue
 
         # 3. Complete-table negative fallback (if not already caught by witness)
         if not claimed and not _check_positive_law_on_complete(model, law):
-            if law in ("commutative", "associative", "has_identity", "has_inverses") and model.op_complete:
+            if law in (
+                "commutative", "associative", "has_identity", "has_inverses",
+                "left_alternative", "right_alternative", "flexible", "medial", "cancellative",
+            ) and model.op_complete:
                 if law == "commutative":
                     theorems.append(f"theorem not_commutative : ¬∀ a b : Fin N, op a b = op b a{proof}")
                 elif law == "associative":
@@ -667,6 +977,22 @@ def build_observed_lean_source(
                         "theorem not_has_inverses : "
                         "¬(∃ e : Fin N, (∀ a : Fin N, op e a = a ∧ op a e = a) ∧ "
                         f"∀ a : Fin N, ∃ b : Fin N, op a b = e ∧ op b a = e){proof}"
+                    )
+                elif law == "left_alternative":
+                    theorems.append(f"theorem not_left_alternative : ¬∀ a b : Fin N, op (op a a) b = op a (op a b){proof}")
+                elif law == "right_alternative":
+                    theorems.append(f"theorem not_right_alternative : ¬∀ a b : Fin N, op (op a b) b = op a (op b b){proof}")
+                elif law == "flexible":
+                    theorems.append(f"theorem not_flexible : ¬∀ a b : Fin N, op (op a b) a = op a (op b a){proof}")
+                elif law == "medial":
+                    theorems.append(
+                        f"theorem not_medial : ¬∀ a b c d : Fin N, op (op a b) (op c d) = op (op a c) (op b d){proof}"
+                    )
+                elif law == "cancellative":
+                    theorems.append(
+                        "theorem not_cancellative : "
+                        "¬((∀ a b c : Fin N, op a b = op a c → b = c) ∧ "
+                        f"(∀ a b c : Fin N, op b a = op c a → b = c)){proof}"
                     )
                 refuted.append(law)
                 continue
@@ -684,8 +1010,13 @@ def build_observed_lean_source(
                     )
                 refuted.append(law)
                 continue
-            if law == "f_homomorphism" and model.op_complete and model.f_complete:
-                theorems.append(f"theorem not_f_homomorphism : ¬∀ a b : Fin N, f (op a b) = op (f a) (f b){proof}")
+            if law in ("f_homomorphism", "f_anti_homomorphism") and model.op_complete and model.f_complete:
+                if law == "f_homomorphism":
+                    theorems.append(f"theorem not_f_homomorphism : ¬∀ a b : Fin N, f (op a b) = op (f a) (f b){proof}")
+                else:
+                    theorems.append(
+                        f"theorem not_f_anti_homomorphism : ¬∀ a b : Fin N, f (op a b) = op (f b) (f a){proof}"
+                    )
                 refuted.append(law)
                 continue
 
@@ -795,11 +1126,13 @@ class Formalizer:
         """Reconstruct observed model, synthesize Lean 4 theorems/witnesses, and verify."""
         t0 = time.monotonic()
         model = reconstruct_model(symbols, observations)
-        witnesses = extract_counterexample_witnesses(model)
+        has_tier3 = any(k in claims for k in TIER3_EXTRA_LAW_NAMES)
+        active_laws = TIER3_LAW_NAMES if has_tier3 else LAW_NAMES
+        witnesses = extract_counterexample_witnesses(model, include_tier3=has_tier3)
 
         # Flag statistical claims contradicted by a concrete observed counterexample!
         contradicted = tuple(
-            law for law in LAW_NAMES
+            law for law in active_laws
             if bool(claims.get(law, False)) and law in witnesses
         )
 
@@ -969,11 +1302,13 @@ class Formalizer:
         Returns ``(refined_claims, flipped_laws, certificate)``.
         """
         model = reconstruct_model(symbols, observations)
-        witnesses = extract_counterexample_witnesses(model)
+        has_tier3 = any(k in claims for k in TIER3_EXTRA_LAW_NAMES)
+        active_laws = TIER3_LAW_NAMES if has_tier3 else LAW_NAMES
+        witnesses = extract_counterexample_witnesses(model, include_tier3=has_tier3)
         refined = dict(claims)
         flipped: list[str] = []
 
-        for law in LAW_NAMES:
+        for law in active_laws:
             if not bool(refined.get(law, False)) or law not in witnesses:
                 continue
             p_law = float(law_probs[law]) if (law_probs and law in law_probs) else None
@@ -1166,6 +1501,31 @@ def _witness_cells_confirmed(
     if kind == "not_f_bijective_collision":
         a, b = int(witness["a"]), int(witness["b"])
         return _f_ok(a) and _f_ok(b)
+    if kind == "not_left_alternative":
+        a, b, aa, ab = int(witness["a"]), int(witness["b"]), int(witness["aa"]), int(witness["ab"])
+        return _op_ok(a, a) and _op_ok(a, b) and _op_ok(aa, b) and _op_ok(a, ab)
+    if kind == "not_right_alternative":
+        a, b, ab, bb = int(witness["a"]), int(witness["b"]), int(witness["ab"]), int(witness["bb"])
+        return _op_ok(a, b) and _op_ok(b, b) and _op_ok(ab, b) and _op_ok(a, bb)
+    if kind == "not_flexible":
+        a, b, ab, ba = int(witness["a"]), int(witness["b"]), int(witness["ab"]), int(witness["ba"])
+        return _op_ok(a, b) and _op_ok(b, a) and _op_ok(ab, a) and _op_ok(a, ba)
+    if kind == "not_medial":
+        a, b, c, d = int(witness["a"]), int(witness["b"]), int(witness["c"]), int(witness["d"])
+        ab, cd, ac, bd = int(witness["ab"]), int(witness["cd"]), int(witness["ac"]), int(witness["bd"])
+        return (
+            _op_ok(a, b) and _op_ok(c, d) and _op_ok(a, c) and _op_ok(b, d)
+            and _op_ok(ab, cd) and _op_ok(ac, bd)
+        )
+    if kind == "not_cancellative_left":
+        a, b, c = int(witness["a"]), int(witness["b"]), int(witness["c"])
+        return _op_ok(a, b) and _op_ok(a, c)
+    if kind == "not_cancellative_right":
+        a, b, c = int(witness["a"]), int(witness["b"]), int(witness["c"])
+        return _op_ok(b, a) and _op_ok(c, a)
+    if kind == "not_f_anti_homomorphism":
+        a, b, ab, fa, fb = int(witness["a"]), int(witness["b"]), int(witness["ab"]), int(witness["fa"]), int(witness["fb"])
+        return _op_ok(a, b) and _f_ok(a) and _f_ok(b) and _f_ok(ab) and _op_ok(fb, fa)
     return False
 
 
@@ -1223,6 +1583,29 @@ def _witness_required_cells(
     elif kind == "not_f_bijective_collision":
         a, b = int(witness["a"]), int(witness["b"])
         f_cells.extend([a, b])
+    elif kind == "not_left_alternative":
+        a, b, aa, ab = int(witness["a"]), int(witness["b"]), int(witness["aa"]), int(witness["ab"])
+        op_cells.extend([(a, a), (a, b), (aa, b), (a, ab)])
+    elif kind == "not_right_alternative":
+        a, b, ab, bb = int(witness["a"]), int(witness["b"]), int(witness["ab"]), int(witness["bb"])
+        op_cells.extend([(a, b), (b, b), (ab, b), (a, bb)])
+    elif kind == "not_flexible":
+        a, b, ab, ba = int(witness["a"]), int(witness["b"]), int(witness["ab"]), int(witness["ba"])
+        op_cells.extend([(a, b), (b, a), (ab, a), (a, ba)])
+    elif kind == "not_medial":
+        a, b, c, d = int(witness["a"]), int(witness["b"]), int(witness["c"]), int(witness["d"])
+        ab, cd, ac, bd = int(witness["ab"]), int(witness["cd"]), int(witness["ac"]), int(witness["bd"])
+        op_cells.extend([(a, b), (c, d), (a, c), (b, d), (ab, cd), (ac, bd)])
+    elif kind == "not_cancellative_left":
+        a, b, c = int(witness["a"]), int(witness["b"]), int(witness["c"])
+        op_cells.extend([(a, b), (a, c)])
+    elif kind == "not_cancellative_right":
+        a, b, c = int(witness["a"]), int(witness["b"]), int(witness["c"])
+        op_cells.extend([(b, a), (c, a)])
+    elif kind == "not_f_anti_homomorphism":
+        a, b, ab, fa, fb = int(witness["a"]), int(witness["b"]), int(witness["ab"]), int(witness["fa"]), int(witness["fb"])
+        op_cells.extend([(a, b), (fb, fa)])
+        f_cells.extend([a, b, ab])
     return op_cells, f_cells
 
 
@@ -1252,11 +1635,13 @@ def suggest_witness_confirmation_probes(
     model = reconstruct_model(symbols, observations)
     if not model.op_counts or not model.f_counts:
         return []
-    witnesses = extract_counterexample_witnesses(model)
+    has_tier3 = any(k in claims for k in TIER3_EXTRA_LAW_NAMES)
+    active_laws = TIER3_LAW_NAMES if has_tier3 else LAW_NAMES
+    witnesses = extract_counterexample_witnesses(model, include_tier3=has_tier3)
     probes: list[ExperimentAction] = []
     seen: set[tuple[str, tuple[str, ...]]] = set()
 
-    for law in LAW_NAMES:
+    for law in active_laws:
         if not bool(claims.get(law, False)) or law not in witnesses:
             continue
         p_law = float(law_probs[law]) if (law_probs and law in law_probs) else None

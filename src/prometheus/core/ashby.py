@@ -520,6 +520,31 @@ def _validate_candidate_files(files: dict[str, str]) -> LoadedHarness | None:
             return None
 
 
+def _is_security_rejection(reasons: Sequence[str]) -> bool:
+    """Return True if *reasons* indicate a security/AST/policy violation (never coach/retry)."""
+    joined = " ".join(str(r).lower() for r in reasons)
+    # Benign syntax or runtime smoke errors are NOT security violations
+    if ("syntax" in joined or "parse" in joined) and "forbidden" not in joined:
+        return False
+    security_tokens = (
+        "governor",
+        "forbidden",
+        "import",
+        "dunder",
+        "attribute",
+        "escape",
+        "blocked",
+        "sandbox ast",
+        "exceeds",
+        "depth",
+        "node",
+        "builtin",
+        "disallowed",
+        "unsafe",
+    )
+    return any(tok in joined for tok in security_tokens)
+
+
 class AshbyProposer:
     """Generates, screens, and publishes governor-bound harness mutations."""
 
@@ -531,41 +556,29 @@ class AshbyProposer:
         max_generations: int = 10,
         enable_code_mutations: bool = False,
         code_mutation_smoke_test: bool = True,
+        code_repair_retries: int = 0,
     ) -> None:
         self.client = client
         self.event_log = event_log
         self.max_generations = int(max_generations)
         self.enable_code_mutations = bool(enable_code_mutations)
         self.code_mutation_smoke_test = bool(code_mutation_smoke_test)
+        self.code_repair_retries = max(0, int(code_repair_retries))
         self.last_llm_rejection_reasons: list[str] = []
+        self.last_llm_repairs_attempted: int = 0
+        self.last_llm_repaired: bool = False
 
-    def _propose_llm_candidate(
+    def _apply_llm_payload(
         self,
         current: LoadedHarness,
-        diagnosis: StressDiagnosis,
-    ) -> tuple[str, dict[str, str]] | None:
-        """Optionally ask the Cortex LLM for a JSON hyperparameter or sandboxed code refinement."""
-        self.last_llm_rejection_reasons = []
-        if self.client is None:
-            return None
-        messages = build_strategy_synthesis_messages(
-            stress_reasons=diagnosis.reasons,
-            violations=diagnosis.violations,
-            rolling_metrics=diagnosis.rolling_metrics,
-            current_config={
-                "efe_params": asdict(current.efe_params),
-                "memory_params": asdict(current.memory_params),
-                "transfer_params": asdict(current.transfer_params),
-                "mesh": asdict(current.mesh),
-            },
-            enable_code_mutations=self.enable_code_mutations,
-        )
-        try:
-            raw = self.client.chat_json(messages)
-        except ModelClientError:
-            return None
+        raw: Any,
+    ) -> tuple[dict[str, str] | None, list[str], str]:
+        """Validate one LLM JSON payload through all 3 stages.
+
+        Returns ``(files_or_none, rejection_reasons, failed_artifact_kind)``.
+        """
         if not isinstance(raw, dict):
-            return None
+            return (None, ["LLM response was not a JSON object"], "payload")
 
         base_files = _serialize_harness_files(
             efe=current.efe_params,
@@ -596,34 +609,113 @@ class AshbyProposer:
 
         if self.enable_code_mutations:
             raw_tool = raw.get("tool_source")
+            if raw_tool is not None and not isinstance(raw_tool, str):
+                return (None, ["tool_source must be a string"], "tool")
             if isinstance(raw_tool, str) and raw_tool.strip():
                 ok_tool, tool_reasons = validate_code_artifact(
                     raw_tool, "tool", run_smoke_test=self.code_mutation_smoke_test
                 )
                 if not ok_tool:
-                    self.last_llm_rejection_reasons = list(tool_reasons)
-                    return None
+                    return (None, list(tool_reasons), "tool")
                 base_files["harness/tools/strategy.py"] = raw_tool
                 mesh_obj = json.loads(base_files["harness/mesh/config.json"])
                 mesh_obj["use_tool_hook"] = True
                 base_files["harness/mesh/config.json"] = json.dumps(mesh_obj, indent=2, sort_keys=True) + "\n"
                 changed = True
             raw_eval = raw.get("evaluator_source")
+            if raw_eval is not None and not isinstance(raw_eval, str):
+                return (None, ["evaluator_source must be a string"], "evaluator")
             if isinstance(raw_eval, str) and raw_eval.strip():
                 ok_eval, eval_reasons = validate_code_artifact(
                     raw_eval, "evaluator", run_smoke_test=self.code_mutation_smoke_test
                 )
                 if not ok_eval:
-                    self.last_llm_rejection_reasons = list(eval_reasons)
-                    return None
+                    return (None, list(eval_reasons), "evaluator")
                 base_files["harness/evaluators/score.py"] = raw_eval
                 changed = True
 
         if not changed:
-            return None
+            return (None, ["no mutable fields changed"], "payload")
         if _validate_candidate_files(base_files) is None:
+            return (None, ["candidate harness validation failed"], "payload")
+        return (base_files, [], "")
+
+    def _propose_llm_candidate(
+        self,
+        current: LoadedHarness,
+        diagnosis: StressDiagnosis,
+    ) -> tuple[str, dict[str, str]] | None:
+        """Optionally ask the Cortex LLM for a JSON hyperparameter or sandboxed code refinement.
+
+        When ``code_repair_retries > 0``, benign syntax or smoke-test failures in
+        synthesized tool/evaluator code receive up to ``code_repair_retries``
+        sanitized diagnostic repair turns.  Security / AST-policy rejections are
+        NEVER retried.
+        """
+        self.last_llm_rejection_reasons = []
+        self.last_llm_repairs_attempted = 0
+        self.last_llm_repaired = False
+        if self.client is None:
             return None
-        return ("llm_refinement", base_files)
+        messages = build_strategy_synthesis_messages(
+            stress_reasons=diagnosis.reasons,
+            violations=diagnosis.violations,
+            rolling_metrics=diagnosis.rolling_metrics,
+            current_config={
+                "efe_params": asdict(current.efe_params),
+                "memory_params": asdict(current.memory_params),
+                "transfer_params": asdict(current.transfer_params),
+                "mesh": asdict(current.mesh),
+            },
+            enable_code_mutations=self.enable_code_mutations,
+        )
+        try:
+            raw = self.client.chat_json(messages)
+        except ModelClientError:
+            return None
+
+        files, rej_reasons, failed_kind = self._apply_llm_payload(current, raw)
+        if files is not None:
+            return ("llm_refinement", files)
+
+        self.last_llm_rejection_reasons = list(rej_reasons)
+
+        # Budgeted diagnostic repair retry ONLY for benign syntax/smoke failures on code artifacts
+        if (
+            self.enable_code_mutations
+            and self.code_repair_retries > 0
+            and failed_kind in ("tool", "evaluator")
+            and not _is_security_rejection(rej_reasons)
+        ):
+            convo = list(messages)
+            for _retry in range(self.code_repair_retries):
+                self.last_llm_repairs_attempted += 1
+                diag_text = "; ".join(str(r)[:180] for r in rej_reasons[:3])
+                repair_user = (
+                    f"Your previous `{failed_kind}` code failed validation ({diag_text}). "
+                    "Fix the syntax or runtime issue and reply ONLY with a valid JSON object "
+                    "containing clean, pure-Python sandboxed code (using `inputs.get(...)` and "
+                    "assigning `return_value`, with no forbidden imports or attributes)."
+                )
+                convo = [
+                    *convo,
+                    {"role": "assistant", "content": json.dumps(raw, sort_keys=True)[:2000] if isinstance(raw, dict) else "{}"},
+                    {"role": "user", "content": repair_user},
+                ]
+                try:
+                    raw = self.client.chat_json(convo)
+                except ModelClientError:
+                    return None
+                files, rej_reasons, failed_kind = self._apply_llm_payload(current, raw)
+                if files is not None:
+                    self.last_llm_rejection_reasons = []
+                    self.last_llm_repaired = True
+                    return ("llm_refinement", files)
+                self.last_llm_rejection_reasons = list(rej_reasons)
+                if failed_kind not in ("tool", "evaluator") or _is_security_rejection(rej_reasons):
+                    break
+
+        return None
 
     def generate_candidates(
         self,

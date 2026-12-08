@@ -61,6 +61,36 @@ def _acc_llr(
     return _acc_to_lbf(s1, s0, grid, float(temper), k_eff, math.log(len(grid)))
 
 
+def _acc_delta_inplace(
+    s1: float,
+    s0: list[float],
+    old_bf: float,
+    new_bf: float,
+    grid: tuple[float, ...],
+    p0: float,
+) -> float:
+    """Update ``(s1, s0)`` in-place after replacing a single witness BF ``old_bf -> new_bf``."""
+    if abs(old_bf - new_bf) < 1e-9:
+        return s1
+    inv_1mp0 = 1.0 / max(1.0 - p0, 1e-12)
+    _log = math.log
+    if old_bf != 1.0:
+        obp = old_bf if old_bf > 1e-15 else 1e-15
+        obn = _bf_minus(obp, p0, inv_1mp0)
+        s1 -= _log(obp)
+        for g, rho in enumerate(grid):
+            v = (1.0 - rho) * obp + rho * obn
+            s0[g] -= _log(v if v > 1e-15 else 1e-15)
+    if new_bf != 1.0:
+        nbp = new_bf if new_bf > 1e-15 else 1e-15
+        nbn = _bf_minus(nbp, p0, inv_1mp0)
+        s1 += _log(nbp)
+        for g, rho in enumerate(grid):
+            v = (1.0 - rho) * nbp + rho * nbn
+            s0[g] += _log(v if v > 1e-15 else 1e-15)
+    return s1
+
+
 def _acc_delta(
     s1: float,
     s0: list[float],
@@ -72,24 +102,26 @@ def _acc_delta(
     """Return updated ``(s1, s0)`` after replacing a single witness BF ``old_bf -> new_bf``."""
     if abs(old_bf - new_bf) < 1e-12:
         return s1, s0
-    inv_1mp0 = 1.0 / max(1.0 - p0, 1e-12)
-    _log = math.log
     out_s0 = list(s0)
-    if old_bf != 1.0:
-        obp = old_bf if old_bf > 1e-15 else 1e-15
-        obn = _bf_minus(obp, p0, inv_1mp0)
-        s1 -= _log(obp)
-        for g, rho in enumerate(grid):
-            v = (1.0 - rho) * obp + rho * obn
-            out_s0[g] -= _log(v if v > 1e-15 else 1e-15)
-    if new_bf != 1.0:
-        nbp = new_bf if new_bf > 1e-15 else 1e-15
-        nbn = _bf_minus(nbp, p0, inv_1mp0)
-        s1 += _log(nbp)
-        for g, rho in enumerate(grid):
-            v = (1.0 - rho) * nbp + rho * nbn
-            out_s0[g] += _log(v if v > 1e-15 else 1e-15)
-    return s1, out_s0
+    s1_n = _acc_delta_inplace(s1, out_s0, old_bf, new_bf, grid, p0)
+    return s1_n, out_s0
+
+
+def _softplus(x: float) -> float:
+    if x > 35.0:
+        return x
+    if x < -35.0:
+        return 0.0
+    if x >= 0.0:
+        return x + math.log1p(math.exp(-x))
+    return math.log1p(math.exp(x))
+
+
+def _lse3(a: float, b: float, c: float) -> float:
+    m = a if a >= b else b
+    if c > m:
+        m = c
+    return m + math.log(math.exp(a - m) + math.exp(b - m) + math.exp(c - m))
 
 
 def _bin_entropy_bits(p: float) -> float:
@@ -190,6 +222,262 @@ def _active_factors(
     return factors
 
 
+_FORB_IMP2 = frozenset({(1, 0)})
+_FORB_MUTEX2 = frozenset({(1, 1)})
+_FORB_AND_IMP3 = frozenset({(1, 1, 0)})
+_FORB_COND_IFF3 = frozenset({(1, 1, 0), (1, 0, 1)})
+
+
+class _CompiledFactorGraph:
+    """Pre-compiled algebraic factor graph for fast closed-form sum-product BP."""
+
+    __slots__ = ("m", "factors", "var_adj")
+
+    def __init__(
+        self,
+        m: int,
+        factors: Sequence[tuple[tuple[int, ...], frozenset[tuple[int, ...]]]],
+    ) -> None:
+        self.m = m
+        compiled: list[tuple[int, tuple[int, ...], frozenset[tuple[int, ...]]]] = []
+        var_adj: list[list[tuple[int, int]]] = [[] for _ in range(m)]
+        for fi, (scope, forbidden) in enumerate(factors):
+            k = len(scope)
+            if k == 2 and forbidden == _FORB_IMP2:
+                kind = 0
+            elif k == 2 and forbidden == _FORB_MUTEX2:
+                kind = 1
+            elif k == 2:
+                kind = 2
+            elif k == 3 and forbidden == _FORB_AND_IMP3:
+                kind = 3
+            elif k == 3 and forbidden == _FORB_COND_IFF3:
+                kind = 4
+            else:
+                kind = 5
+            compiled.append((kind, scope, forbidden))
+            for pos, vi in enumerate(scope):
+                var_adj[vi].append((fi, pos))
+        self.factors = tuple(compiled)
+        self.var_adj = tuple(tuple(adj) for adj in var_adj)
+
+    def run(
+        self,
+        raw_logits: Sequence[float],
+        *,
+        n_iters: int = 8,
+        damping: float = 0.5,
+        init_f2v: list[list[float]] | None = None,
+        return_f2v: bool = False,
+    ) -> list[float] | tuple[list[float], list[list[float]]]:
+        m = self.m
+        factors = self.factors
+        if not factors:
+            res = [_sigmoid(x) for x in raw_logits]
+            return (res, []) if return_f2v else res
+
+        if init_f2v is not None:
+            f2v = [list(row) for row in init_f2v]
+        else:
+            f2v = [[0.0] * len(scope) for _kind, scope, _forb in factors]
+
+        clamped = [
+            30.0 if x > 30.0 else (-30.0 if x < -30.0 else float(x))
+            for x in raw_logits
+        ]
+        var_adj = self.var_adj
+        sp = _softplus
+        one_m_d = 1.0 - damping
+
+        for _it in range(n_iters):
+            beliefs = [clamped[vi] for vi in range(m)]
+            for vi in range(m):
+                b_acc = beliefs[vi]
+                for fi, pos in var_adj[vi]:
+                    b_acc += f2v[fi][pos]
+                beliefs[vi] = b_acc
+
+            max_delta = 0.0
+            for fi, (kind, scope, forbidden) in enumerate(factors):
+                row_f = f2v[fi]
+                if kind == 0:
+                    # A => B (forbids (1, 0))
+                    c0 = beliefs[scope[0]] - row_f[0]
+                    c1 = beliefs[scope[1]] - row_f[1]
+                    if c0 > 30.0:
+                        c0 = 30.0
+                    elif c0 < -30.0:
+                        c0 = -30.0
+                    if c1 > 30.0:
+                        c1 = 30.0
+                    elif c1 < -30.0:
+                        c1 = -30.0
+                    n0 = -sp(-c1)
+                    n1 = sp(c0)
+                    if n0 > 24.0:
+                        n0 = 24.0
+                    elif n0 < -24.0:
+                        n0 = -24.0
+                    if n1 > 24.0:
+                        n1 = 24.0
+                    elif n1 < -24.0:
+                        n1 = -24.0
+                    u0 = damping * row_f[0] + one_m_d * n0
+                    u1 = damping * row_f[1] + one_m_d * n1
+                    d0 = abs(u0 - row_f[0])
+                    d1 = abs(u1 - row_f[1])
+                    if d0 > max_delta:
+                        max_delta = d0
+                    if d1 > max_delta:
+                        max_delta = d1
+                    row_f[0] = u0
+                    row_f[1] = u1
+                elif kind == 1:
+                    # ¬(A ∧ B) (forbids (1, 1))
+                    c0 = beliefs[scope[0]] - row_f[0]
+                    c1 = beliefs[scope[1]] - row_f[1]
+                    if c0 > 30.0:
+                        c0 = 30.0
+                    elif c0 < -30.0:
+                        c0 = -30.0
+                    if c1 > 30.0:
+                        c1 = 30.0
+                    elif c1 < -30.0:
+                        c1 = -30.0
+                    n0 = -sp(c1)
+                    n1 = -sp(c0)
+                    if n0 < -24.0:
+                        n0 = -24.0
+                    if n1 < -24.0:
+                        n1 = -24.0
+                    u0 = damping * row_f[0] + one_m_d * n0
+                    u1 = damping * row_f[1] + one_m_d * n1
+                    d0 = abs(u0 - row_f[0])
+                    d1 = abs(u1 - row_f[1])
+                    if d0 > max_delta:
+                        max_delta = d0
+                    if d1 > max_delta:
+                        max_delta = d1
+                    row_f[0] = u0
+                    row_f[1] = u1
+                elif kind == 3:
+                    # A ∧ B => C (forbids (1, 1, 0))
+                    c0 = beliefs[scope[0]] - row_f[0]
+                    c1 = beliefs[scope[1]] - row_f[1]
+                    c2 = beliefs[scope[2]] - row_f[2]
+                    c0 = 30.0 if c0 > 30.0 else (-30.0 if c0 < -30.0 else c0)
+                    c1 = 30.0 if c1 > 30.0 else (-30.0 if c1 < -30.0 else c1)
+                    c2 = 30.0 if c2 > 30.0 else (-30.0 if c2 < -30.0 else c2)
+                    sp0 = sp(c0)
+                    sp1 = sp(c1)
+                    sp2 = sp(c2)
+                    n0 = sp(c2 + sp1) - sp1 - sp2
+                    n1 = sp(c2 + sp0) - sp0 - sp2
+                    n2 = sp0 + sp1 - _lse3(0.0, c0, c1)
+                    for p, nm in ((0, n0), (1, n1), (2, n2)):
+                        if nm > 24.0:
+                            nm = 24.0
+                        elif nm < -24.0:
+                            nm = -24.0
+                        upd = damping * row_f[p] + one_m_d * nm
+                        d = abs(upd - row_f[p])
+                        if d > max_delta:
+                            max_delta = d
+                        row_f[p] = upd
+                elif kind == 4:
+                    # A => (B <=> C) (forbids (1, 1, 0), (1, 0, 1))
+                    c0 = beliefs[scope[0]] - row_f[0]
+                    c1 = beliefs[scope[1]] - row_f[1]
+                    c2 = beliefs[scope[2]] - row_f[2]
+                    c0 = 30.0 if c0 > 30.0 else (-30.0 if c0 < -30.0 else c0)
+                    c1 = 30.0 if c1 > 30.0 else (-30.0 if c1 < -30.0 else c1)
+                    c2 = 30.0 if c2 > 30.0 else (-30.0 if c2 < -30.0 else c2)
+                    sp0 = sp(c0)
+                    sp1 = sp(c1)
+                    sp2 = sp(c2)
+                    n0 = sp(c1 + c2) - sp1 - sp2
+                    n1 = sp(c2 + sp0) - _lse3(0.0, c0, c2)
+                    n2 = sp(c1 + sp0) - _lse3(0.0, c0, c1)
+                    for p, nm in ((0, n0), (1, n1), (2, n2)):
+                        if nm > 24.0:
+                            nm = 24.0
+                        elif nm < -24.0:
+                            nm = -24.0
+                        upd = damping * row_f[p] + one_m_d * nm
+                        d = abs(upd - row_f[p])
+                        if d > max_delta:
+                            max_delta = d
+                        row_f[p] = upd
+                elif kind == 2:
+                    c0 = max(-30.0, min(30.0, beliefs[scope[0]] - row_f[0]))
+                    c1 = max(-30.0, min(30.0, beliefs[scope[1]] - row_f[1]))
+                    w = (
+                        0.0 if (0, 0) not in forbidden else -math.inf,
+                        c1 if (0, 1) not in forbidden else -math.inf,
+                        c0 if (1, 0) not in forbidden else -math.inf,
+                        (c0 + c1) if (1, 1) not in forbidden else -math.inf,
+                    )
+                    m0_0 = _logsumexp((w[0], w[1]))
+                    m0_1 = (
+                        _logsumexp((w[2] - c0, w[3] - c0))
+                        if not (math.isinf(w[2]) and math.isinf(w[3]))
+                        else -math.inf
+                    )
+                    m1_0 = _logsumexp((w[0], w[2]))
+                    m1_1 = (
+                        _logsumexp((w[1] - c1, w[3] - c1))
+                        if not (math.isinf(w[1]) and math.isinf(w[3]))
+                        else -math.inf
+                    )
+                    for p, nm in ((0, max(-24.0, min(24.0, m0_1 - m0_0))), (1, max(-24.0, min(24.0, m1_1 - m1_0)))):
+                        upd = damping * row_f[p] + one_m_d * nm
+                        d = abs(upd - row_f[p])
+                        if d > max_delta:
+                            max_delta = d
+                        row_f[p] = upd
+                else:
+                    c0 = max(-30.0, min(30.0, beliefs[scope[0]] - row_f[0]))
+                    c1 = max(-30.0, min(30.0, beliefs[scope[1]] - row_f[1]))
+                    c2 = max(-30.0, min(30.0, beliefs[scope[2]] - row_f[2]))
+                    for target in range(3):
+                        s0_vals: list[float] = []
+                        s1_vals: list[float] = []
+                        for x0 in (0, 1):
+                            for x1 in (0, 1):
+                                for x2 in (0, 1):
+                                    if (x0, x1, x2) in forbidden:
+                                        continue
+                                    lw = (
+                                        (c0 if (x0 and target != 0) else 0.0)
+                                        + (c1 if (x1 and target != 1) else 0.0)
+                                        + (c2 if (x2 and target != 2) else 0.0)
+                                    )
+                                    if (x0, x1, x2)[target] == 0:
+                                        s0_vals.append(lw)
+                                    else:
+                                        s1_vals.append(lw)
+                        l0 = _logsumexp(s0_vals) if s0_vals else -30.0
+                        l1 = _logsumexp(s1_vals) if s1_vals else -30.0
+                        nm = max(-24.0, min(24.0, l1 - l0))
+                        upd = damping * row_f[target] + one_m_d * nm
+                        d = abs(upd - row_f[target])
+                        if d > max_delta:
+                            max_delta = d
+                        row_f[target] = upd
+            if max_delta < 1e-4:
+                break
+
+        out: list[float] = []
+        for vi in range(m):
+            acc = clamped[vi]
+            for fi, pos in var_adj[vi]:
+                acc += f2v[fi][pos]
+            out.append(_sigmoid(acc))
+        if return_f2v:
+            return out, f2v
+        return out
+
+
 def run_algebraic_bp(
     raw_logits: Sequence[float],
     factors: Sequence[tuple[tuple[int, ...], frozenset[tuple[int, ...]]]],
@@ -206,88 +494,10 @@ def run_algebraic_bp(
     m = len(raw_logits)
     if not factors:
         return [_sigmoid(x) for x in raw_logits]
-
-    f2v: list[list[float]] = [[0.0] * len(scope) for scope, _ in factors]
-    var_adj: list[list[tuple[int, int]]] = [[] for _ in range(m)]
-    for fi, (scope, _forb) in enumerate(factors):
-        for pos, vi in enumerate(scope):
-            var_adj[vi].append((fi, pos))
-
-    clamped = [max(-30.0, min(30.0, float(x))) for x in raw_logits]
-
-    for _it in range(n_iters):
-        beliefs = [
-            clamped[vi] + sum(f2v[fi][pos] for fi, pos in var_adj[vi])
-            for vi in range(m)
-        ]
-        max_delta = 0.0
-        for fi, (scope, forbidden) in enumerate(factors):
-            k = len(scope)
-            cav = [max(-30.0, min(30.0, beliefs[scope[p]] - f2v[fi][p])) for p in range(k)]
-            if k == 2:
-                c0, c1 = cav[0], cav[1]
-                w = (
-                    0.0 if (0, 0) not in forbidden else -math.inf,
-                    c1 if (0, 1) not in forbidden else -math.inf,
-                    c0 if (1, 0) not in forbidden else -math.inf,
-                    (c0 + c1) if (1, 1) not in forbidden else -math.inf,
-                )
-                m0_0 = _logsumexp((w[0], w[1]))
-                m0_1 = (
-                    _logsumexp((w[2] - c0, w[3] - c0))
-                    if not (math.isinf(w[2]) and math.isinf(w[3]))
-                    else -math.inf
-                )
-                m1_0 = _logsumexp((w[0], w[2]))
-                m1_1 = (
-                    _logsumexp((w[1] - c1, w[3] - c1))
-                    if not (math.isinf(w[1]) and math.isinf(w[3]))
-                    else -math.inf
-                )
-                new_msgs = (
-                    max(-24.0, min(24.0, m0_1 - m0_0)),
-                    max(-24.0, min(24.0, m1_1 - m1_0)),
-                )
-            else:
-                c0, c1, c2 = cav[0], cav[1], cav[2]
-                m_out = [0.0, 0.0, 0.0]
-                for target in range(3):
-                    s0_vals: list[float] = []
-                    s1_vals: list[float] = []
-                    for x0 in (0, 1):
-                        for x1 in (0, 1):
-                            for x2 in (0, 1):
-                                if (x0, x1, x2) in forbidden:
-                                    continue
-                                lw = (
-                                    (c0 if (x0 and target != 0) else 0.0)
-                                    + (c1 if (x1 and target != 1) else 0.0)
-                                    + (c2 if (x2 and target != 2) else 0.0)
-                                )
-                                if (x0, x1, x2)[target] == 0:
-                                    s0_vals.append(lw)
-                                else:
-                                    s1_vals.append(lw)
-                    l0 = _logsumexp(s0_vals) if s0_vals else -30.0
-                    l1 = _logsumexp(s1_vals) if s1_vals else -30.0
-                    m_out[target] = max(-24.0, min(24.0, l1 - l0))
-                new_msgs = (m_out[0], m_out[1], m_out[2])
-
-            for p in range(k):
-                old = f2v[fi][p]
-                updated = damping * old + (1.0 - damping) * new_msgs[p]
-                d = abs(updated - old)
-                if d > max_delta:
-                    max_delta = d
-                f2v[fi][p] = updated
-        if max_delta < 1e-4:
-            break
-
-    final_logits = [
-        clamped[vi] + sum(f2v[fi][pos] for fi, pos in var_adj[vi])
-        for vi in range(m)
-    ]
-    return [_sigmoid(x) for x in final_logits]
+    graph = _CompiledFactorGraph(m, factors)
+    res = graph.run(raw_logits, n_iters=n_iters, damping=damping)
+    assert isinstance(res, list)
+    return res
 
 
 def _consistent_map_claims(
@@ -408,6 +618,7 @@ class FactoredBayesianBackend:
         self._transform_cost: float = 0.5
         self._prior_logits: list[float] = [0.0] * len(self.law_names)
         self._factors: list[tuple[tuple[int, ...], frozenset[tuple[int, ...]]]] = []
+        self._bp_graph: _CompiledFactorGraph = _CompiledFactorGraph(len(self.law_names), ())
         self._op_counts: list[list[list[float]]] = []
         self._f_counts: list[list[float]] = []
         self._op_obs_total: list[list[int]] = []
@@ -426,6 +637,7 @@ class FactoredBayesianBackend:
         self._surprises: list[float] = []
         self._observations_count: int = 0
         self._high_surprise_cells: set[tuple[str, tuple[int, ...]]] = set()
+        self.shift_decay_count: int = 0
         self._noise_grid: tuple[float, ...] = ()
         self._noise_log_post: list[float] = []
         self._burst_prob: float = 0.0
@@ -534,6 +746,7 @@ class FactoredBayesianBackend:
         self._combine_cost = float(combine_cost)
         self._transform_cost = float(transform_cost)
         self._factors = _active_factors(self.law_names, self._n)
+        self._bp_graph = _CompiledFactorGraph(len(self.law_names), self._factors)
         self._op_counts = [
             [[0.0] * self._n for _ in range(self._n)] for _ in range(self._n)
         ]
@@ -550,6 +763,7 @@ class FactoredBayesianBackend:
         self._surprises = []
         self._observations_count = 0
         self._high_surprise_cells = set()
+        self.shift_decay_count = 0
 
         max_eps = max(self._noise, float(self.params.adaptive_noise_max))
         grid_pts = sorted({
@@ -714,6 +928,7 @@ class FactoredBayesianBackend:
                 if len(self._high_surprise_cells) >= max(1, int(self.params.changepoint_min_distinct_cells)):
                     self._decay_all_counts(min(gamma ** 4, 0.08))
                     self._high_surprise_cells.clear()
+                    self.shift_decay_count += 1
                     if self.params.adaptive_noise:
                         self._reset_noise_filter()
                     triggered_shift = True
@@ -739,67 +954,142 @@ class FactoredBayesianBackend:
         self._cached_belief = None
         return surprise
 
+    # ----- Exact rank-1 cell decomposition & table aggregates (O(n) exact witnesses) -----
+
+    @staticmethod
+    def _decomp_vec(vec: list[float]) -> tuple[float, tuple[tuple[int, float], ...]]:
+        """Decompose probability vector ``p`` into ``(q_min, sparse_deltas)`` with ``p[u] = q + d[u]``."""
+        q = min(vec)
+        deltas = tuple((u, v - q) for u, v in enumerate(vec) if v - q > 1e-12)
+        return q, deltas
+
+    def _build_table_aggregates(
+        self,
+        p_op: list[list[list[float]]],
+        p_f: list[list[float]],
+    ) -> tuple[
+        list[list[tuple[float, tuple[tuple[int, float], ...]]]],
+        list[tuple[float, tuple[tuple[int, float], ...]]],
+        list[list[float]],
+        list[list[float]],
+        list[float],
+        list[float],
+    ]:
+        """Precompute exact ``op`` row/col/total sums, ``f`` total sum, and rank-1 cell decompositions."""
+        n = self._n
+        dec_op = [[self._decomp_vec(p_op[i][j]) for j in range(n)] for i in range(n)]
+        dec_f = [self._decomp_vec(p_f[i]) for i in range(n)]
+        row_sum = [[0.0] * n for _ in range(n)]
+        col_sum = [[0.0] * n for _ in range(n)]
+        tot_sum = [0.0] * n
+        for u in range(n):
+            rs_u = row_sum[u]
+            row_u = p_op[u]
+            for v in range(n):
+                cs_v = col_sum[v]
+                cell = row_u[v]
+                for k in range(n):
+                    ck = cell[k]
+                    rs_u[k] += ck
+                    cs_v[k] += ck
+                    tot_sum[k] += ck
+        f_sum = [0.0] * n
+        for u in range(n):
+            fu = p_f[u]
+            for k in range(n):
+                f_sum[k] += fu[k]
+        return dec_op, dec_f, row_sum, col_sum, tot_sum, f_sum
+
     # ----- Exact single-witness evaluators (shared by belief & incremental EFE) -----
 
-    def _eval_assoc_bf(self, p_op: list[list[list[float]]], a: int, b: int, c: int) -> float:
+    def _eval_assoc_bf(
+        self,
+        p_op: list[list[list[float]]],
+        a: int,
+        b: int,
+        c: int,
+        *,
+        dec_op: list[list[tuple[float, tuple[tuple[int, float], ...]]]] | None = None,
+        row_sum: list[list[float]] | None = None,
+        col_sum: list[list[float]] | None = None,
+    ) -> float:
         n = self._n
+        if dec_op is not None and row_sum is not None and col_sum is not None:
+            q_ab, d_ab = dec_op[a][b]
+            q_bc, d_bc = dec_op[b][c]
+            cs_c = col_sum[c]
+            rs_a = row_sum[a]
+            dl = [q_ab * cs_c[k] for k in range(n)]
+            for u, du in d_ab:
+                cell_l = p_op[u][c]
+                for k in range(n):
+                    dl[k] += du * cell_l[k]
+            dr = [q_bc * rs_a[k] for k in range(n)]
+            row_a = p_op[a]
+            for u, du in d_bc:
+                cell_r = row_a[u]
+                for k in range(n):
+                    dr[k] += du * cell_r[k]
+            match = 0.0
+            for k in range(n):
+                match += dl[k] * dr[k]
+            return n * match
         pab = p_op[a][b]
         pbc = p_op[b][c]
         row_a = p_op[a]
+        dl = [0.0] * n
+        dr = [0.0] * n
+        for u in range(n):
+            wu = pab[u]
+            if wu > 1e-12:
+                cell_l = p_op[u][c]
+                for k in range(n):
+                    dl[k] += wu * cell_l[k]
+            wv = pbc[u]
+            if wv > 1e-12:
+                cell_r = row_a[u]
+                for k in range(n):
+                    dr[k] += wv * cell_r[k]
         match = 0.0
         for k in range(n):
-            dl = 0.0
-            dr = 0.0
-            for u in range(n):
-                dl += pab[u] * p_op[u][c][k]
-                dr += pbc[u] * row_a[u][k]
-            match += dl * dr
+            match += dl[k] * dr[k]
         return n * match
 
-    def _eval_lalt_bf(self, p_op: list[list[list[float]]], a: int, b: int) -> float:
-        n = self._n
-        paa = p_op[a][a]
-        pab = p_op[a][b]
-        row_a = p_op[a]
-        match = 0.0
-        for k in range(n):
-            dl = 0.0
-            dr = 0.0
-            for u in range(n):
-                dl += paa[u] * p_op[u][b][k]
-                dr += pab[u] * row_a[u][k]
-            match += dl * dr
-        return n * match
+    def _eval_lalt_bf(
+        self,
+        p_op: list[list[list[float]]],
+        a: int,
+        b: int,
+        *,
+        dec_op: list[list[tuple[float, tuple[tuple[int, float], ...]]]] | None = None,
+        row_sum: list[list[float]] | None = None,
+        col_sum: list[list[float]] | None = None,
+    ) -> float:
+        return self._eval_assoc_bf(p_op, a, a, b, dec_op=dec_op, row_sum=row_sum, col_sum=col_sum)
 
-    def _eval_ralt_bf(self, p_op: list[list[list[float]]], a: int, b: int) -> float:
-        n = self._n
-        pab = p_op[a][b]
-        pbb = p_op[b][b]
-        row_a = p_op[a]
-        match = 0.0
-        for k in range(n):
-            dl = 0.0
-            dr = 0.0
-            for u in range(n):
-                dl += pab[u] * p_op[u][b][k]
-                dr += pbb[u] * row_a[u][k]
-            match += dl * dr
-        return n * match
+    def _eval_ralt_bf(
+        self,
+        p_op: list[list[list[float]]],
+        a: int,
+        b: int,
+        *,
+        dec_op: list[list[tuple[float, tuple[tuple[int, float], ...]]]] | None = None,
+        row_sum: list[list[float]] | None = None,
+        col_sum: list[list[float]] | None = None,
+    ) -> float:
+        return self._eval_assoc_bf(p_op, a, b, b, dec_op=dec_op, row_sum=row_sum, col_sum=col_sum)
 
-    def _eval_flex_bf(self, p_op: list[list[list[float]]], a: int, b: int) -> float:
-        n = self._n
-        pab = p_op[a][b]
-        pba = p_op[b][a]
-        row_a = p_op[a]
-        match = 0.0
-        for k in range(n):
-            dl = 0.0
-            dr = 0.0
-            for u in range(n):
-                dl += pab[u] * p_op[u][a][k]
-                dr += pba[u] * row_a[u][k]
-            match += dl * dr
-        return n * match
+    def _eval_flex_bf(
+        self,
+        p_op: list[list[list[float]]],
+        a: int,
+        b: int,
+        *,
+        dec_op: list[list[tuple[float, tuple[tuple[int, float], ...]]]] | None = None,
+        row_sum: list[list[float]] | None = None,
+        col_sum: list[list[float]] | None = None,
+    ) -> float:
+        return self._eval_assoc_bf(p_op, a, b, a, dec_op=dec_op, row_sum=row_sum, col_sum=col_sum)
 
     def _eval_medial_bf(
         self,
@@ -809,6 +1099,11 @@ class FactoredBayesianBackend:
         c: int,
         d: int,
         obs_op: list[list[int]],
+        *,
+        dec_op: list[list[tuple[float, tuple[tuple[int, float], ...]]]] | None = None,
+        row_sum: list[list[float]] | None = None,
+        col_sum: list[list[float]] | None = None,
+        tot_sum: list[float] | None = None,
     ) -> float:
         # Exact skip: if none of the 4 inner cells are observed, inner posteriors are uniform
         if (
@@ -819,35 +1114,144 @@ class FactoredBayesianBackend:
         ):
             return 1.0
         n = self._n
+        if dec_op is not None and row_sum is not None and col_sum is not None and tot_sum is not None:
+            q_ab, d_ab = dec_op[a][b]
+            q_cd, d_cd = dec_op[c][d]
+            q_ac, d_ac = dec_op[a][c]
+            q_bd, d_bd = dec_op[b][d]
+            ql = q_ab * q_cd
+            qr = q_ac * q_bd
+            dl = [ql * tot_sum[k] for k in range(n)]
+            dr = [qr * tot_sum[k] for k in range(n)]
+            if q_ab > 0.0:
+                for v, dv in d_cd:
+                    w = q_ab * dv
+                    cs_v = col_sum[v]
+                    for k in range(n):
+                        dl[k] += w * cs_v[k]
+            if q_cd > 0.0:
+                for u, du in d_ab:
+                    w = q_cd * du
+                    rs_u = row_sum[u]
+                    for k in range(n):
+                        dl[k] += w * rs_u[k]
+            for u, du in d_ab:
+                row_u = p_op[u]
+                for v, dv in d_cd:
+                    w = du * dv
+                    cell = row_u[v]
+                    for k in range(n):
+                        dl[k] += w * cell[k]
+            if q_ac > 0.0:
+                for v, dv in d_bd:
+                    w = q_ac * dv
+                    cs_v = col_sum[v]
+                    for k in range(n):
+                        dr[k] += w * cs_v[k]
+            if q_bd > 0.0:
+                for u, du in d_ac:
+                    w = q_bd * du
+                    rs_u = row_sum[u]
+                    for k in range(n):
+                        dr[k] += w * rs_u[k]
+            for u, du in d_ac:
+                row_u = p_op[u]
+                for v, dv in d_bd:
+                    w = du * dv
+                    cell = row_u[v]
+                    for k in range(n):
+                        dr[k] += w * cell[k]
+            match = 0.0
+            for k in range(n):
+                match += dl[k] * dr[k]
+            return n * match
         pab = p_op[a][b]
         pcd = p_op[c][d]
         pac = p_op[a][c]
         pbd = p_op[b][d]
-        # Build dl[k] and dr[k] once over active (u, v) pairs
         dl = [0.0] * n
         dr = [0.0] * n
         for u in range(n):
-            row_u = p_op[u]
             pab_u = pab[u]
             pac_u = pac[u]
-            for v in range(n):
-                wl = pab_u * pcd[v]
-                wr = pac_u * pbd[v]
-                if wl > 1e-12 or wr > 1e-12:
-                    cell = row_u[v]
-                    for k in range(n):
-                        ck = cell[k]
-                        dl[k] += wl * ck
-                        dr[k] += wr * ck
+            if pab_u <= 1e-12 and pac_u <= 1e-12:
+                continue
+            row_u = p_op[u]
+            if pab_u > 1e-12:
+                for v in range(n):
+                    wl = pab_u * pcd[v]
+                    if wl > 1e-12:
+                        cell = row_u[v]
+                        for k in range(n):
+                            dl[k] += wl * cell[k]
+            if pac_u > 1e-12:
+                for v in range(n):
+                    wr = pac_u * pbd[v]
+                    if wr > 1e-12:
+                        cell = row_u[v]
+                        for k in range(n):
+                            dr[k] += wr * cell[k]
         match = 0.0
         for k in range(n):
             match += dl[k] * dr[k]
         return n * match
 
     def _eval_fhomo_bf(
-        self, p_op: list[list[list[float]]], p_f: list[list[float]], a: int, b: int
+        self,
+        p_op: list[list[list[float]]],
+        p_f: list[list[float]],
+        a: int,
+        b: int,
+        *,
+        dec_op: list[list[tuple[float, tuple[tuple[int, float], ...]]]] | None = None,
+        dec_f: list[tuple[float, tuple[tuple[int, float], ...]]] | None = None,
+        row_sum: list[list[float]] | None = None,
+        col_sum: list[list[float]] | None = None,
+        tot_sum: list[float] | None = None,
+        f_sum: list[float] | None = None,
     ) -> float:
         n = self._n
+        if (
+            dec_op is not None
+            and dec_f is not None
+            and row_sum is not None
+            and col_sum is not None
+            and tot_sum is not None
+            and f_sum is not None
+        ):
+            q_ab, d_ab = dec_op[a][b]
+            q_fa, d_fa = dec_f[a]
+            q_fb, d_fb = dec_f[b]
+            dl = [q_ab * f_sum[k] for k in range(n)]
+            for u, du in d_ab:
+                fu = p_f[u]
+                for k in range(n):
+                    dl[k] += du * fu[k]
+            qr = q_fa * q_fb
+            dr = [qr * tot_sum[k] for k in range(n)]
+            if q_fa > 0.0:
+                for v, dv in d_fb:
+                    w = q_fa * dv
+                    cs_v = col_sum[v]
+                    for k in range(n):
+                        dr[k] += w * cs_v[k]
+            if q_fb > 0.0:
+                for u, du in d_fa:
+                    w = q_fb * du
+                    rs_u = row_sum[u]
+                    for k in range(n):
+                        dr[k] += w * rs_u[k]
+            for u, du in d_fa:
+                row_u = p_op[u]
+                for v, dv in d_fb:
+                    w = du * dv
+                    cell = row_u[v]
+                    for k in range(n):
+                        dr[k] += w * cell[k]
+            match = 0.0
+            for k in range(n):
+                match += dl[k] * dr[k]
+            return n * match
         pfa = p_f[a]
         pfb = p_f[b]
         pab = p_op[a][b]
@@ -873,9 +1277,61 @@ class FactoredBayesianBackend:
         return n * match
 
     def _eval_fanti_bf(
-        self, p_op: list[list[list[float]]], p_f: list[list[float]], a: int, b: int
+        self,
+        p_op: list[list[list[float]]],
+        p_f: list[list[float]],
+        a: int,
+        b: int,
+        *,
+        dec_op: list[list[tuple[float, tuple[tuple[int, float], ...]]]] | None = None,
+        dec_f: list[tuple[float, tuple[tuple[int, float], ...]]] | None = None,
+        row_sum: list[list[float]] | None = None,
+        col_sum: list[list[float]] | None = None,
+        tot_sum: list[float] | None = None,
+        f_sum: list[float] | None = None,
     ) -> float:
         n = self._n
+        if (
+            dec_op is not None
+            and dec_f is not None
+            and row_sum is not None
+            and col_sum is not None
+            and tot_sum is not None
+            and f_sum is not None
+        ):
+            q_ab, d_ab = dec_op[a][b]
+            q_fa, d_fa = dec_f[a]
+            q_fb, d_fb = dec_f[b]
+            dl = [q_ab * f_sum[k] for k in range(n)]
+            for u, du in d_ab:
+                fu = p_f[u]
+                for k in range(n):
+                    dl[k] += du * fu[k]
+            qr = q_fb * q_fa
+            dr = [qr * tot_sum[k] for k in range(n)]
+            if q_fb > 0.0:
+                for v, dv in d_fa:
+                    w = q_fb * dv
+                    cs_v = col_sum[v]
+                    for k in range(n):
+                        dr[k] += w * cs_v[k]
+            if q_fa > 0.0:
+                for u, du in d_fb:
+                    w = q_fa * du
+                    rs_u = row_sum[u]
+                    for k in range(n):
+                        dr[k] += w * rs_u[k]
+            for u, du in d_fb:
+                row_u = p_op[u]
+                for v, dv in d_fa:
+                    w = du * dv
+                    cell = row_u[v]
+                    for k in range(n):
+                        dr[k] += w * cell[k]
+            match = 0.0
+            for k in range(n):
+                match += dl[k] * dr[k]
+            return n * match
         pfa = p_f[a]
         pfb = p_f[b]
         pab = p_op[a][b]
@@ -918,6 +1374,7 @@ class FactoredBayesianBackend:
         p0 = 1.0 / n
         llrs: dict[str, float] = {}
         caches: dict[str, tuple[list[float], float, list[float], float, float]] = {}
+        dec_op, dec_f, row_sum, col_sum, tot_sum, f_sum = self._build_table_aggregates(p_op, p_f)
 
         def _dot(u: Sequence[float], v: Sequence[float]) -> float:
             s = 0.0
@@ -938,7 +1395,10 @@ class FactoredBayesianBackend:
             caches["idempotent"] = (bfs, s1, s0, p0, 1.0)
 
         if "associative" in self._law_set:
-            bfs = [self._eval_assoc_bf(p_op, a, b, c) for a, b, c in self._assoc_triples]
+            bfs = [
+                self._eval_assoc_bf(p_op, a, b, c, dec_op=dec_op, row_sum=row_sum, col_sum=col_sum)
+                for a, b, c in self._assoc_triples
+            ]
             s1, s0 = _acc_init(bfs, grid, p0)
             alpha = 1.0 / (1.0 + 0.08 * n)
             llrs["associative"] = _acc_llr(s1, s0, alpha, len(bfs), grid)
@@ -966,7 +1426,13 @@ class FactoredBayesianBackend:
             caches["f_involution"] = (bfs, s1, s0, p0, 1.0)
 
         if "f_homomorphism" in self._law_set:
-            bfs = [self._eval_fhomo_bf(p_op, p_f, a, b) for a in range(n) for b in range(n)]
+            bfs = [
+                self._eval_fhomo_bf(
+                    p_op, p_f, a, b,
+                    dec_op=dec_op, dec_f=dec_f, row_sum=row_sum, col_sum=col_sum, tot_sum=tot_sum, f_sum=f_sum,
+                )
+                for a in range(n) for b in range(n)
+            ]
             s1, s0 = _acc_init(bfs, grid, p0)
             alpha = 1.0 / (1.0 + 0.10 * n)
             llrs["f_homomorphism"] = _acc_llr(s1, s0, alpha, len(bfs), grid)
@@ -984,21 +1450,30 @@ class FactoredBayesianBackend:
             caches["f_bijective"] = (bfs, s1, s0, p0_bij, 1.0)
 
         if "left_alternative" in self._law_set:
-            bfs = [self._eval_lalt_bf(p_op, a, b) for a in range(n) for b in range(n)]
+            bfs = [
+                self._eval_lalt_bf(p_op, a, b, dec_op=dec_op, row_sum=row_sum, col_sum=col_sum)
+                for a in range(n) for b in range(n)
+            ]
             s1, s0 = _acc_init(bfs, grid, p0)
             alpha = 1.0 / (1.0 + 0.12 * n)
             llrs["left_alternative"] = _acc_llr(s1, s0, alpha, len(bfs), grid)
             caches["left_alternative"] = (bfs, s1, s0, p0, alpha)
 
         if "right_alternative" in self._law_set:
-            bfs = [self._eval_ralt_bf(p_op, a, b) for a in range(n) for b in range(n)]
+            bfs = [
+                self._eval_ralt_bf(p_op, a, b, dec_op=dec_op, row_sum=row_sum, col_sum=col_sum)
+                for a in range(n) for b in range(n)
+            ]
             s1, s0 = _acc_init(bfs, grid, p0)
             alpha = 1.0 / (1.0 + 0.12 * n)
             llrs["right_alternative"] = _acc_llr(s1, s0, alpha, len(bfs), grid)
             caches["right_alternative"] = (bfs, s1, s0, p0, alpha)
 
         if "flexible" in self._law_set:
-            bfs = [self._eval_flex_bf(p_op, a, b) for a in range(n) for b in range(n)]
+            bfs = [
+                self._eval_flex_bf(p_op, a, b, dec_op=dec_op, row_sum=row_sum, col_sum=col_sum)
+                for a in range(n) for b in range(n)
+            ]
             s1, s0 = _acc_init(bfs, grid, p0)
             alpha = 1.0 / (1.0 + 0.12 * n)
             llrs["flexible"] = _acc_llr(s1, s0, alpha, len(bfs), grid)
@@ -1006,7 +1481,13 @@ class FactoredBayesianBackend:
 
         if "medial" in self._law_set:
             obs_op = self._op_obs_total
-            bfs = [self._eval_medial_bf(p_op, a, b, c, d, obs_op) for a, b, c, d in self._medial_quads]
+            bfs = [
+                self._eval_medial_bf(
+                    p_op, a, b, c, d, obs_op,
+                    dec_op=dec_op, row_sum=row_sum, col_sum=col_sum, tot_sum=tot_sum,
+                )
+                for a, b, c, d in self._medial_quads
+            ]
             s1, s0 = _acc_init(bfs, grid, p0)
             alpha = 1.0 / (1.0 + 0.20 * n)
             llrs["medial"] = _acc_llr(s1, s0, alpha, len(bfs), grid)
@@ -1024,7 +1505,13 @@ class FactoredBayesianBackend:
             caches["cancellative"] = (bfs, s1, s0, p0_c, alpha)
 
         if "f_anti_homomorphism" in self._law_set:
-            bfs = [self._eval_fanti_bf(p_op, p_f, a, b) for a in range(n) for b in range(n)]
+            bfs = [
+                self._eval_fanti_bf(
+                    p_op, p_f, a, b,
+                    dec_op=dec_op, dec_f=dec_f, row_sum=row_sum, col_sum=col_sum, tot_sum=tot_sum, f_sum=f_sum,
+                )
+                for a in range(n) for b in range(n)
+            ]
             s1, s0 = _acc_init(bfs, grid, p0)
             alpha = 1.0 / (1.0 + 0.10 * n)
             llrs["f_anti_homomorphism"] = _acc_llr(s1, s0, alpha, len(bfs), grid)
@@ -1065,6 +1552,60 @@ class FactoredBayesianBackend:
                 inv_llrs_e.append(0.0)
         return id_llrs_e, inv_llrs_e
 
+    def _build_dynamic_outer_indices(
+        self, p_op: list[list[list[float]]]
+    ) -> tuple[
+        list[list[set[int]]],
+        list[list[set[int]]],
+        list[list[set[int]]],
+        list[list[set[int]]],
+    ]:
+        """Map outer cells ``(u, c)`` / ``(a, v)`` of observed inner pairs to 2-hop witnesses."""
+        n = self._n
+        obs_op = self._op_obs_total
+        modes = [
+            [
+                max(range(n), key=p_op[i][j].__getitem__) if obs_op[i][j] > 0 else -1
+                for j in range(n)
+            ]
+            for i in range(n)
+        ]
+        dyn_assoc: list[list[set[int]]] = [[set() for _ in range(n)] for _ in range(n)]
+        if "associative" in self._law_set:
+            for wi, (a, b, c) in enumerate(self._assoc_triples):
+                u = modes[a][b]
+                v = modes[b][c]
+                if u >= 0 and v >= 0:
+                    dyn_assoc[u][c].add(wi)
+                    dyn_assoc[a][v].add(wi)
+
+        dyn_lalt: list[list[set[int]]] = [[set() for _ in range(n)] for _ in range(n)]
+        dyn_ralt: list[list[set[int]]] = [[set() for _ in range(n)] for _ in range(n)]
+        dyn_flex: list[list[set[int]]] = [[set() for _ in range(n)] for _ in range(n)]
+        want_la = "left_alternative" in self._law_set
+        want_ra = "right_alternative" in self._law_set
+        want_fl = "flexible" in self._law_set
+        if want_la or want_ra or want_fl:
+            for a in range(n):
+                u_aa = modes[a][a]
+                for b in range(n):
+                    wi = a * n + b
+                    u_ab = modes[a][b]
+                    if want_la and u_aa >= 0 and u_ab >= 0:
+                        dyn_lalt[u_aa][b].add(wi)
+                        dyn_lalt[a][u_ab].add(wi)
+                    if want_ra and u_ab >= 0:
+                        u_bb = modes[b][b]
+                        if u_bb >= 0:
+                            dyn_ralt[u_ab][b].add(wi)
+                            dyn_ralt[a][u_bb].add(wi)
+                    if want_fl and u_ab >= 0:
+                        u_ba = modes[b][a]
+                        if u_ba >= 0:
+                            dyn_flex[u_ab][a].add(wi)
+                            dyn_flex[a][u_ba].add(wi)
+        return dyn_assoc, dyn_lalt, dyn_ralt, dyn_flex
+
     def _incremental_op_llrs(
         self,
         i: int,
@@ -1073,6 +1614,18 @@ class FactoredBayesianBackend:
         p_f: list[list[float]],
         base_llrs: dict[str, float],
         caches: dict[str, tuple[list[float], float, list[float], float, float]],
+        *,
+        skip_laws: frozenset[str] = frozenset(),
+        dyn_assoc_ij: set[int] | None = None,
+        dyn_lalt_ij: set[int] | None = None,
+        dyn_ralt_ij: set[int] | None = None,
+        dyn_flex_ij: set[int] | None = None,
+        dec_op: list[list[tuple[float, tuple[tuple[int, float], ...]]]] | None = None,
+        dec_f: list[tuple[float, tuple[tuple[int, float], ...]]] | None = None,
+        row_sum: list[list[float]] | None = None,
+        col_sum: list[list[float]] | None = None,
+        tot_sum: list[float] | None = None,
+        f_sum: list[float] | None = None,
     ) -> dict[str, float]:
         """Update only witnesses touched by op[i][j] in O(|touched|) for fast EFE rollouts."""
         n = self._n
@@ -1085,29 +1638,41 @@ class FactoredBayesianBackend:
                 s += a * b
             return s
 
-        if "commutative" in caches and i != j:
+        if "commutative" in caches and "commutative" not in skip_laws and i != j:
             bfs, s1, s0, p0, alpha = caches["commutative"]
             wi = self._comm_idx[(i, j)]
             new_bf = n * _dot(p_op[i][j], p_op[j][i])
-            s1_n, s0_n = _acc_delta(s1, s0, bfs[wi], new_bf, grid, p0)
-            out["commutative"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
+            if abs(new_bf - bfs[wi]) >= 1e-9:
+                s0_n = list(s0)
+                s1_n = _acc_delta_inplace(s1, s0_n, bfs[wi], new_bf, grid, p0)
+                out["commutative"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
 
-        if "idempotent" in caches and i == j:
+        if "idempotent" in caches and "idempotent" not in skip_laws and i == j:
             bfs, s1, s0, p0, alpha = caches["idempotent"]
             new_bf = n * p_op[i][i][i]
-            s1_n, s0_n = _acc_delta(s1, s0, bfs[i], new_bf, grid, p0)
-            out["idempotent"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
+            if abs(new_bf - bfs[i]) >= 1e-9:
+                s0_n = list(s0)
+                s1_n = _acc_delta_inplace(s1, s0_n, bfs[i], new_bf, grid, p0)
+                out["idempotent"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
 
-        if "cancellative" in caches:
+        if "cancellative" in caches and "cancellative" not in skip_laws:
             bfs, s1, s0, p0, alpha = caches["cancellative"]
-            s1_n, s0_n = s1, list(s0)
+            s1_n = s1
+            s0_n: list[float] | None = None
             for wi in self._canc_by_cell[i][j]:
                 p1, p2 = self._canc_pairs[wi]
                 new_bf = (1.0 - _dot(p_op[p1[0]][p1[1]], p_op[p2[0]][p2[1]])) / p0
-                s1_n, s0_n = _acc_delta(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
-            out["cancellative"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
+                if abs(new_bf - bfs[wi]) >= 1e-9:
+                    if s0_n is None:
+                        s0_n = list(s0)
+                    s1_n = _acc_delta_inplace(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
+            if s0_n is not None:
+                out["cancellative"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
 
-        if "_id_inv" in caches:
+        if "_id_inv" in caches and (
+            ("has_identity" in self._law_set and "has_identity" not in skip_laws)
+            or ("has_inverses" in self._law_set and "has_inverses" not in skip_laws)
+        ):
             base_id_e, _, base_inv_e, _, _ = caches["_id_inv"]
             id_llrs_e = list(base_id_e)
             inv_llrs_e = list(base_inv_e)
@@ -1121,8 +1686,7 @@ class FactoredBayesianBackend:
                         bfs_id.append(n * p_op[a][e][a])
                 s1_e, s0_e = _acc_init(bfs_id, grid, p0_id)
                 id_llrs_e[e] = _acc_llr(s1_e, s0_e, 1.0, len(bfs_id), grid)
-            if "has_inverses" in self._law_set:
-                # Recompute inverse LLR only for top-2 candidate identities (exact for peaked e)
+            if "has_inverses" in self._law_set and "has_inverses" not in skip_laws:
                 p0_pair = 1.0 / (n * n)
                 p0_inv = 1.0 - (1.0 - p0_pair) ** n
                 top_e = sorted(range(n), key=lambda x: id_llrs_e[x], reverse=True)[:2]
@@ -1145,82 +1709,134 @@ class FactoredBayesianBackend:
                 out["has_inverses"] = _logsumexp([id_llrs_e[e] + inv_llrs_e[e] for e in range(n)]) - z_e
 
         obs_op = self._op_obs_total
-        if "associative" in caches:
+        if "associative" in caches and "associative" not in skip_laws:
             bfs, s1, s0, p0, alpha = caches["associative"]
-            s1_n, s0_n = s1, list(s0)
-            for wi in self._assoc_by_cell[i][j]:
+            s1_n = s1
+            s0_n = None
+            static_w = self._assoc_by_cell[i][j]
+            touched_w = (set(static_w) | dyn_assoc_ij) if dyn_assoc_ij else static_w
+            for wi in touched_w:
                 a, b, c = self._assoc_triples[wi]
-                # Only update when the companion inner cell is also observed (otherwise match ~ 1/n)
                 if obs_op[a][b] == 0 or obs_op[b][c] == 0:
                     continue
-                new_bf = self._eval_assoc_bf(p_op, a, b, c)
-                s1_n, s0_n = _acc_delta(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
-            out["associative"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
+                new_bf = self._eval_assoc_bf(
+                    p_op, a, b, c, dec_op=dec_op, row_sum=row_sum, col_sum=col_sum
+                )
+                if abs(new_bf - bfs[wi]) >= 1e-9:
+                    if s0_n is None:
+                        s0_n = list(s0)
+                    s1_n = _acc_delta_inplace(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
+            if s0_n is not None:
+                out["associative"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
 
-        if "left_alternative" in caches:
+        if "left_alternative" in caches and "left_alternative" not in skip_laws:
             bfs, s1, s0, p0, alpha = caches["left_alternative"]
-            s1_n, s0_n = s1, list(s0)
-            for wi in self._lalt_by_cell[i][j]:
+            s1_n = s1
+            s0_n = None
+            static_w = self._lalt_by_cell[i][j]
+            touched_w = (set(static_w) | dyn_lalt_ij) if dyn_lalt_ij else static_w
+            for wi in touched_w:
                 a, b = divmod(wi, n)
                 if obs_op[a][a] == 0 or obs_op[a][b] == 0:
                     continue
-                new_bf = self._eval_lalt_bf(p_op, a, b)
-                s1_n, s0_n = _acc_delta(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
-            out["left_alternative"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
+                new_bf = self._eval_lalt_bf(
+                    p_op, a, b, dec_op=dec_op, row_sum=row_sum, col_sum=col_sum
+                )
+                if abs(new_bf - bfs[wi]) >= 1e-9:
+                    if s0_n is None:
+                        s0_n = list(s0)
+                    s1_n = _acc_delta_inplace(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
+            if s0_n is not None:
+                out["left_alternative"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
 
-        if "right_alternative" in caches:
+        if "right_alternative" in caches and "right_alternative" not in skip_laws:
             bfs, s1, s0, p0, alpha = caches["right_alternative"]
-            s1_n, s0_n = s1, list(s0)
-            for wi in self._ralt_by_cell[i][j]:
+            s1_n = s1
+            s0_n = None
+            static_w = self._ralt_by_cell[i][j]
+            touched_w = (set(static_w) | dyn_ralt_ij) if dyn_ralt_ij else static_w
+            for wi in touched_w:
                 a, b = divmod(wi, n)
                 if obs_op[a][b] == 0 or obs_op[b][b] == 0:
                     continue
-                new_bf = self._eval_ralt_bf(p_op, a, b)
-                s1_n, s0_n = _acc_delta(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
-            out["right_alternative"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
+                new_bf = self._eval_ralt_bf(
+                    p_op, a, b, dec_op=dec_op, row_sum=row_sum, col_sum=col_sum
+                )
+                if abs(new_bf - bfs[wi]) >= 1e-9:
+                    if s0_n is None:
+                        s0_n = list(s0)
+                    s1_n = _acc_delta_inplace(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
+            if s0_n is not None:
+                out["right_alternative"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
 
-        if "flexible" in caches:
+        if "flexible" in caches and "flexible" not in skip_laws:
             bfs, s1, s0, p0, alpha = caches["flexible"]
-            s1_n, s0_n = s1, list(s0)
-            for wi in self._flex_by_cell[i][j]:
+            s1_n = s1
+            s0_n = None
+            static_w = self._flex_by_cell[i][j]
+            touched_w = (set(static_w) | dyn_flex_ij) if dyn_flex_ij else static_w
+            for wi in touched_w:
                 a, b = divmod(wi, n)
                 if obs_op[a][b] == 0 or obs_op[b][a] == 0:
                     continue
-                new_bf = self._eval_flex_bf(p_op, a, b)
-                s1_n, s0_n = _acc_delta(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
-            out["flexible"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
+                new_bf = self._eval_flex_bf(
+                    p_op, a, b, dec_op=dec_op, row_sum=row_sum, col_sum=col_sum
+                )
+                if abs(new_bf - bfs[wi]) >= 1e-9:
+                    if s0_n is None:
+                        s0_n = list(s0)
+                    s1_n = _acc_delta_inplace(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
+            if s0_n is not None:
+                out["flexible"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
 
-        if "medial" in caches:
+        if "medial" in caches and "medial" not in skip_laws:
             bfs, s1, s0, p0, alpha = caches["medial"]
-            s1_n, s0_n = s1, list(s0)
+            s1_n = s1
+            s0_n = None
             for wi in self._medial_by_cell[i][j]:
                 a, b, c, d = self._medial_quads[wi]
-                # Require at least 2 of the 4 inner cells observed for non-trivial medial EIG
                 n_inner_obs = (
                     (obs_op[a][b] > 0)
                     + (obs_op[c][d] > 0)
                     + (obs_op[a][c] > 0)
                     + (obs_op[b][d] > 0)
                 )
-                if n_inner_obs < 2:
+                if n_inner_obs < 3:
                     continue
-                new_bf = self._eval_medial_bf(p_op, a, b, c, d, obs_op)
-                s1_n, s0_n = _acc_delta(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
-            out["medial"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
+                new_bf = self._eval_medial_bf(
+                    p_op, a, b, c, d, obs_op,
+                    dec_op=dec_op, row_sum=row_sum, col_sum=col_sum, tot_sum=tot_sum,
+                )
+                if abs(new_bf - bfs[wi]) >= 1e-9:
+                    if s0_n is None:
+                        s0_n = list(s0)
+                    s1_n = _acc_delta_inplace(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
+            if s0_n is not None:
+                out["medial"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
 
-        if "f_homomorphism" in caches:
+        if "f_homomorphism" in caches and "f_homomorphism" not in skip_laws:
             bfs, s1, s0, p0, alpha = caches["f_homomorphism"]
             wi = i * n + j
-            new_bf = self._eval_fhomo_bf(p_op, p_f, i, j)
-            s1_n, s0_n = _acc_delta(s1, s0, bfs[wi], new_bf, grid, p0)
-            out["f_homomorphism"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
+            new_bf = self._eval_fhomo_bf(
+                p_op, p_f, i, j,
+                dec_op=dec_op, dec_f=dec_f, row_sum=row_sum, col_sum=col_sum, tot_sum=tot_sum, f_sum=f_sum,
+            )
+            if abs(new_bf - bfs[wi]) >= 1e-9:
+                s0_n = list(s0)
+                s1_n = _acc_delta_inplace(s1, s0_n, bfs[wi], new_bf, grid, p0)
+                out["f_homomorphism"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
 
-        if "f_anti_homomorphism" in caches:
+        if "f_anti_homomorphism" in caches and "f_anti_homomorphism" not in skip_laws:
             bfs, s1, s0, p0, alpha = caches["f_anti_homomorphism"]
             wi = i * n + j
-            new_bf = self._eval_fanti_bf(p_op, p_f, i, j)
-            s1_n, s0_n = _acc_delta(s1, s0, bfs[wi], new_bf, grid, p0)
-            out["f_anti_homomorphism"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
+            new_bf = self._eval_fanti_bf(
+                p_op, p_f, i, j,
+                dec_op=dec_op, dec_f=dec_f, row_sum=row_sum, col_sum=col_sum, tot_sum=tot_sum, f_sum=f_sum,
+            )
+            if abs(new_bf - bfs[wi]) >= 1e-9:
+                s0_n = list(s0)
+                s1_n = _acc_delta_inplace(s1, s0_n, bfs[wi], new_bf, grid, p0)
+                out["f_anti_homomorphism"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
 
         return out
 
@@ -1231,20 +1847,29 @@ class FactoredBayesianBackend:
         p_f: list[list[float]],
         base_llrs: dict[str, float],
         caches: dict[str, tuple[list[float], float, list[float], float, float]],
+        *,
+        skip_laws: frozenset[str] = frozenset(),
+        dec_op: list[list[tuple[float, tuple[tuple[int, float], ...]]]] | None = None,
+        dec_f: list[tuple[float, tuple[tuple[int, float], ...]]] | None = None,
+        row_sum: list[list[float]] | None = None,
+        col_sum: list[list[float]] | None = None,
+        tot_sum: list[float] | None = None,
+        f_sum: list[float] | None = None,
     ) -> dict[str, float]:
         n = self._n
         grid = self.params.violation_grid
         out = dict(base_llrs)
 
-        if "f_involution" in caches:
+        if "f_involution" in caches and "f_involution" not in skip_laws:
             bfs, _s1, _s0, p0, alpha = caches["f_involution"]
             new_bfs = [n * sum(p_f[a][u] * p_f[u][a] for u in range(n)) for a in range(n)]
             s1_n, s0_n = _acc_init(new_bfs, grid, p0)
             out["f_involution"] = _acc_llr(s1_n, s0_n, alpha, len(new_bfs), grid)
 
-        if "f_bijective" in caches:
+        if "f_bijective" in caches and "f_bijective" not in skip_laws:
             bfs, s1, s0, p0, alpha = caches["f_bijective"]
-            s1_n, s0_n = s1, list(s0)
+            s1_n = s1
+            s0_n: list[float] | None = None
             for other in range(n):
                 if other == i:
                     continue
@@ -1252,28 +1877,48 @@ class FactoredBayesianBackend:
                 wi = self._comm_idx[(a, b)]
                 dot_val = sum(p_f[a][k] * p_f[b][k] for k in range(n))
                 new_bf = (1.0 - dot_val) / p0
-                s1_n, s0_n = _acc_delta(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
-            out["f_bijective"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
+                if abs(new_bf - bfs[wi]) >= 1e-9:
+                    if s0_n is None:
+                        s0_n = list(s0)
+                    s1_n = _acc_delta_inplace(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
+            if s0_n is not None:
+                out["f_bijective"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
 
-        if "f_homomorphism" in caches:
+        if "f_homomorphism" in caches and "f_homomorphism" not in skip_laws:
             bfs, s1, s0, p0, alpha = caches["f_homomorphism"]
-            s1_n, s0_n = s1, list(s0)
+            s1_n = s1
+            s0_n = None
             touched = {i * n + b for b in range(n)} | {a * n + i for a in range(n)}
             for wi in touched:
                 a, b = divmod(wi, n)
-                new_bf = self._eval_fhomo_bf(p_op, p_f, a, b)
-                s1_n, s0_n = _acc_delta(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
-            out["f_homomorphism"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
+                new_bf = self._eval_fhomo_bf(
+                    p_op, p_f, a, b,
+                    dec_op=dec_op, dec_f=dec_f, row_sum=row_sum, col_sum=col_sum, tot_sum=tot_sum, f_sum=f_sum,
+                )
+                if abs(new_bf - bfs[wi]) >= 1e-9:
+                    if s0_n is None:
+                        s0_n = list(s0)
+                    s1_n = _acc_delta_inplace(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
+            if s0_n is not None:
+                out["f_homomorphism"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
 
-        if "f_anti_homomorphism" in caches:
+        if "f_anti_homomorphism" in caches and "f_anti_homomorphism" not in skip_laws:
             bfs, s1, s0, p0, alpha = caches["f_anti_homomorphism"]
-            s1_n, s0_n = s1, list(s0)
+            s1_n = s1
+            s0_n = None
             touched = {i * n + b for b in range(n)} | {a * n + i for a in range(n)}
             for wi in touched:
                 a, b = divmod(wi, n)
-                new_bf = self._eval_fanti_bf(p_op, p_f, a, b)
-                s1_n, s0_n = _acc_delta(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
-            out["f_anti_homomorphism"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
+                new_bf = self._eval_fanti_bf(
+                    p_op, p_f, a, b,
+                    dec_op=dec_op, dec_f=dec_f, row_sum=row_sum, col_sum=col_sum, tot_sum=tot_sum, f_sum=f_sum,
+                )
+                if abs(new_bf - bfs[wi]) >= 1e-9:
+                    if s0_n is None:
+                        s0_n = list(s0)
+                    s1_n = _acc_delta_inplace(s1_n, s0_n, bfs[wi], new_bf, grid, p0)
+            if s0_n is not None:
+                out["f_anti_homomorphism"] = _acc_llr(s1_n, s0_n, alpha, len(bfs), grid)
 
         return out
 
@@ -1299,7 +1944,8 @@ class FactoredBayesianBackend:
             self._prior_logits[k] + llrs.get(name, 0.0)
             for k, name in enumerate(self.law_names)
         ]
-        margs = run_algebraic_bp(raw_logits, self._factors)
+        margs = self._bp_graph.run(raw_logits)
+        assert isinstance(margs, list)
         law_probs = {name: margs[k] for k, name in enumerate(self.law_names)}
         entropy_bits = sum(_bin_entropy_bits(p) for p in margs)
         map_claims = _consistent_map_claims(self.law_names, law_probs, self._n)
@@ -1318,18 +1964,43 @@ class FactoredBayesianBackend:
         n = self._n
         p_op, p_f = self._all_posteriors()
         base_llrs, _, caches = self._compute_full_state(p_op, p_f)
+        dec_op, dec_f, row_sum, col_sum, tot_sum, f_sum = self._build_table_aggregates(p_op, p_f)
         base_logits = [
             self._prior_logits[k] + base_llrs.get(name, 0.0)
             for k, name in enumerate(self.law_names)
         ]
-        base_margs = run_algebraic_bp(base_logits, self._factors)
+        base_margs, base_f2v = self._bp_graph.run(base_logits, return_f2v=True)
         h_before = sum(_bin_entropy_bits(p) for p in base_margs)
+
+        # Universal laws already refuted (< 1e-3) cannot be overturned by a fresh unobserved cell;
+        # high-arity laws already settled (> 0.998, entropy < 0.02 bits) contribute negligible EIG.
+        base_marg_map = {name: base_margs[k] for k, name in enumerate(self.law_names)}
+        refuted_univ = frozenset(
+            name
+            for name, p in base_marg_map.items()
+            if name not in ("has_identity", "has_inverses") and p < 1e-3
+        )
+        settled_high_arity = frozenset(
+            name
+            for name in ("associative", "medial", "cancellative", "left_alternative", "right_alternative", "flexible")
+            if name in base_marg_map and base_marg_map[name] > 0.998
+        )
+        fresh_skip_laws = refuted_univ | settled_high_arity
+        reprobe_skip_laws = frozenset(
+            name
+            for name, p in base_marg_map.items()
+            if p < 1e-4 or p > 0.999
+        )
+        dyn_assoc, dyn_lalt, dyn_ralt, dyn_flex = self._build_dynamic_outer_indices(p_op)
 
         p_same, p_diff, lr = self._channel_params()
         diff = p_same - p_diff
         beta_law = float(self.params.beta_law)
         beta_cell = float(self.params.beta_cell)
         lam_cost = float(self.params.lambda_cost)
+        bp_graph = self._bp_graph
+        prior_logits = self._prior_logits
+        law_names = self.law_names
 
         scores: list[ActionScore] = []
         unobs_diag_cache: tuple[float, float] | None = None
@@ -1338,6 +2009,7 @@ class FactoredBayesianBackend:
 
         if remaining_budget + 1e-9 >= self._combine_cost:
             for i in range(n):
+                rs_i = row_sum[i]
                 for j in range(n):
                     act = ExperimentAction("combine", (self._symbols[i], self._symbols[j]), self._combine_cost)
                     cell_unobs = (
@@ -1345,6 +2017,10 @@ class FactoredBayesianBackend:
                         and self._op_obs_total[j][i] == 0
                         and self._f_obs_total[i] == 0
                         and self._f_obs_total[j] == 0
+                        and not dyn_assoc[i][j]
+                        and not dyn_lalt[i][j]
+                        and not dyn_ralt[i][j]
+                        and not dyn_flex[i][j]
                         and all(self._op_obs_total[i][x] == 0 and self._op_obs_total[x][j] == 0 for x in range(n))
                     )
                     if cell_unobs and i == j and unobs_diag_cache is not None:
@@ -1354,38 +2030,86 @@ class FactoredBayesianBackend:
                     else:
                         counts = self._op_counts[i][j]
                         orig_post = p_op[i][j]
-                        h_cell_before = _entropy_bits(orig_post)
-                        pred = [p_diff + diff * p for p in orig_post]
-                        exp_h_law = 0.0
-                        exp_h_cell = 0.0
-                        self._op_obs_total[i][j] += 1
-                        try:
-                            for y in range(n):
-                                py = pred[y]
-                                if py < 1e-9:
-                                    continue
-                                hyp_counts = list(counts)
-                                hyp_counts[y] += 1.0
-                                hyp_post = self._cell_posterior(hyp_counts, lr)
-                                p_op[i][j] = hyp_post
-                                exp_h_cell += py * _entropy_bits(hyp_post)
-                                upd_llrs = self._incremental_op_llrs(i, j, p_op, p_f, base_llrs, caches)
-                                hyp_logits = [
-                                    self._prior_logits[k] + upd_llrs.get(name, 0.0)
-                                    for k, name in enumerate(self.law_names)
-                                ]
-                                hyp_margs = run_algebraic_bp(hyp_logits, self._factors, n_iters=4)
-                                exp_h_law += py * sum(_bin_entropy_bits(p) for p in hyp_margs)
-                        finally:
-                            p_op[i][j] = orig_post
-                            self._op_obs_total[i][j] -= 1
-                        law_eig = max(0.0, h_before - exp_h_law)
-                        cell_eig = max(0.0, h_cell_before - exp_h_cell)
-                        if cell_unobs:
-                            if i == j:
-                                unobs_diag_cache = (law_eig, cell_eig)
-                            else:
-                                unobs_off_cache = (law_eig, cell_eig)
+                        if (
+                            self._op_obs_total[i][j] >= 2
+                            and max(orig_post) > 0.995
+                            and self._burst_prob < 0.25
+                        ):
+                            law_eig, cell_eig = 0.0, 0.0
+                        else:
+                            orig_dec = dec_op[i][j]
+                            cs_j = col_sum[j]
+                            h_cell_before = _entropy_bits(orig_post)
+                            pred = [p_diff + diff * p for p in orig_post]
+                            exp_h_law = 0.0
+                            exp_h_cell = 0.0
+                            skip_here = fresh_skip_laws if self._op_obs_total[i][j] == 0 else reprobe_skip_laws
+                            da_ij = dyn_assoc[i][j]
+                            dla_ij = dyn_lalt[i][j]
+                            dra_ij = dyn_ralt[i][j]
+                            dfl_ij = dyn_flex[i][j]
+                            y_schedule = tuple((y, pred[y]) for y in range(n) if pred[y] >= 1e-9)
+                            self._op_obs_total[i][j] += 1
+                            # Base row/col/tot excluding orig_post so each y updates in O(n)
+                            base_rs = [rs_i[k] - orig_post[k] for k in range(n)]
+                            base_cs = [cs_j[k] - orig_post[k] for k in range(n)]
+                            base_tot = [tot_sum[k] - orig_post[k] for k in range(n)]
+                            try:
+                                for y, py in y_schedule:
+                                    if py < 1e-9:
+                                        continue
+                                    hyp_counts = list(counts)
+                                    hyp_counts[y] += 1.0
+                                    hyp_post = self._cell_posterior(hyp_counts, lr)
+                                    p_op[i][j] = hyp_post
+                                    dec_op[i][j] = self._decomp_vec(hyp_post)
+                                    for k in range(n):
+                                        hk = hyp_post[k]
+                                        rs_i[k] = base_rs[k] + hk
+                                        cs_j[k] = base_cs[k] + hk
+                                        tot_sum[k] = base_tot[k] + hk
+                                    exp_h_cell += py * _entropy_bits(hyp_post)
+                                    upd_llrs = self._incremental_op_llrs(
+                                        i,
+                                        j,
+                                        p_op,
+                                        p_f,
+                                        base_llrs,
+                                        caches,
+                                        skip_laws=skip_here,
+                                        dyn_assoc_ij=da_ij,
+                                        dyn_lalt_ij=dla_ij,
+                                        dyn_ralt_ij=dra_ij,
+                                        dyn_flex_ij=dfl_ij,
+                                        dec_op=dec_op,
+                                        dec_f=dec_f,
+                                        row_sum=row_sum,
+                                        col_sum=col_sum,
+                                        tot_sum=tot_sum,
+                                        f_sum=f_sum,
+                                    )
+                                    hyp_logits = [
+                                        prior_logits[k] + upd_llrs.get(name, 0.0)
+                                        for k, name in enumerate(law_names)
+                                    ]
+                                    hyp_margs = bp_graph.run(hyp_logits, n_iters=3, init_f2v=base_f2v)
+                                    exp_h_law += py * sum(_bin_entropy_bits(p) for p in hyp_margs)
+                            finally:
+                                p_op[i][j] = orig_post
+                                dec_op[i][j] = orig_dec
+                                for k in range(n):
+                                    ok = orig_post[k]
+                                    rs_i[k] = base_rs[k] + ok
+                                    cs_j[k] = base_cs[k] + ok
+                                    tot_sum[k] = base_tot[k] + ok
+                                self._op_obs_total[i][j] -= 1
+                            law_eig = max(0.0, h_before - exp_h_law)
+                            cell_eig = max(0.0, h_cell_before - exp_h_cell)
+                            if cell_unobs:
+                                if i == j:
+                                    unobs_diag_cache = (law_eig, cell_eig)
+                                else:
+                                    unobs_off_cache = (law_eig, cell_eig)
                     efe = -(beta_law * law_eig + beta_cell * cell_eig) + lam_cost * self._combine_cost
                     scores.append(ActionScore(act, efe, law_eig, cell_eig, self._combine_cost))
 
@@ -1401,33 +2125,62 @@ class FactoredBayesianBackend:
                 else:
                     counts = self._f_counts[i]
                     orig_post = p_f[i]
-                    h_cell_before = _entropy_bits(orig_post)
-                    pred = [p_diff + diff * p for p in orig_post]
-                    exp_h_law = 0.0
-                    exp_h_cell = 0.0
-                    try:
-                        for y in range(n):
-                            py = pred[y]
-                            if py < 1e-9:
-                                continue
-                            hyp_counts = list(counts)
-                            hyp_counts[y] += 1.0
-                            hyp_post = self._cell_posterior(hyp_counts, lr)
-                            p_f[i] = hyp_post
-                            exp_h_cell += py * _entropy_bits(hyp_post)
-                            upd_llrs = self._incremental_f_llrs(i, p_op, p_f, base_llrs, caches)
-                            hyp_logits = [
-                                self._prior_logits[k] + upd_llrs.get(name, 0.0)
-                                for k, name in enumerate(self.law_names)
-                            ]
-                            hyp_margs = run_algebraic_bp(hyp_logits, self._factors, n_iters=4)
-                            exp_h_law += py * sum(_bin_entropy_bits(p) for p in hyp_margs)
-                    finally:
-                        p_f[i] = orig_post
-                    law_eig = max(0.0, h_before - exp_h_law)
-                    cell_eig = max(0.0, h_cell_before - exp_h_cell)
-                    if cell_unobs:
-                        unobs_f_cache = (law_eig, cell_eig)
+                    if (
+                        self._f_obs_total[i] >= 2
+                        and max(orig_post) > 0.995
+                        and self._burst_prob < 0.25
+                    ):
+                        law_eig, cell_eig = 0.0, 0.0
+                    else:
+                        orig_dec = dec_f[i]
+                        h_cell_before = _entropy_bits(orig_post)
+                        pred = [p_diff + diff * p for p in orig_post]
+                        exp_h_law = 0.0
+                        exp_h_cell = 0.0
+                        skip_here = fresh_skip_laws if self._f_obs_total[i] == 0 else reprobe_skip_laws
+                        base_fs = [f_sum[k] - orig_post[k] for k in range(n)]
+                        try:
+                            for y in range(n):
+                                py = pred[y]
+                                if py < 1e-9:
+                                    continue
+                                hyp_counts = list(counts)
+                                hyp_counts[y] += 1.0
+                                hyp_post = self._cell_posterior(hyp_counts, lr)
+                                p_f[i] = hyp_post
+                                dec_f[i] = self._decomp_vec(hyp_post)
+                                for k in range(n):
+                                    f_sum[k] = base_fs[k] + hyp_post[k]
+                                exp_h_cell += py * _entropy_bits(hyp_post)
+                                upd_llrs = self._incremental_f_llrs(
+                                    i,
+                                    p_op,
+                                    p_f,
+                                    base_llrs,
+                                    caches,
+                                    skip_laws=skip_here,
+                                    dec_op=dec_op,
+                                    dec_f=dec_f,
+                                    row_sum=row_sum,
+                                    col_sum=col_sum,
+                                    tot_sum=tot_sum,
+                                    f_sum=f_sum,
+                                )
+                                hyp_logits = [
+                                    prior_logits[k] + upd_llrs.get(name, 0.0)
+                                    for k, name in enumerate(law_names)
+                                ]
+                                hyp_margs = bp_graph.run(hyp_logits, n_iters=3, init_f2v=base_f2v)
+                                exp_h_law += py * sum(_bin_entropy_bits(p) for p in hyp_margs)
+                        finally:
+                            p_f[i] = orig_post
+                            dec_f[i] = orig_dec
+                            for k in range(n):
+                                f_sum[k] = base_fs[k] + orig_post[k]
+                        law_eig = max(0.0, h_before - exp_h_law)
+                        cell_eig = max(0.0, h_cell_before - exp_h_cell)
+                        if cell_unobs:
+                            unobs_f_cache = (law_eig, cell_eig)
                 efe = -(beta_law * law_eig + beta_cell * cell_eig) + lam_cost * self._transform_cost
                 scores.append(ActionScore(act, efe, law_eig, cell_eig, self._transform_cost))
 

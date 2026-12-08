@@ -37,7 +37,7 @@ from .harness_loader import LoadedHarness, MeshConfig
 from .inference import EFEParams, ExactBayesianBackend
 from .law_shift import run_law_shift_benchmark, select_ashby_forgetting_harness
 from .memory import AssemblyMemory
-from .replay_benchmark import run_multigen_llm_replay
+from .replay_benchmark import run_multigen_llm_replay, run_proof_carrying_replay_v2
 from .strategies import (
     EVALUATOR_BALANCED_EFFICIENCY,
     EVALUATOR_SURPRISE_RESILIENT,
@@ -208,12 +208,15 @@ class BenchmarkScorecard:
 
         if self.multigen_replay:
             mr = self.multigen_replay
+            rep_att = int(mr.get("llm_repairs_attempted") or 0)
+            rep_ok = int(mr.get("llm_repaired") or 0)
+            rep_note = f", diagnostic repairs=`{rep_ok}/{rep_att}`" if rep_att > 0 else ""
             lines.extend([
                 "",
                 "## Multi-Gen LLM Mutation Replay Harness",
                 "",
-                f"- Generations: `0 → {mr.get('end_generation', 0)}` (`{mr.get('approvals', 0)}` approvals, `{mr.get('vetoes', 0)}` vetoes, Goodhart vetoed=`{mr.get('goodhart_vetoed')}`, integrity=`{mr.get('integrity_ok')}`)",
-                f"- LLM 3-stage survival: `{mr.get('llm_survived', 0)}/{mr.get('llm_attempts', 0)}` (**{mr.get('llm_survival_rate', 0.0) * 100:.1f}%**), rejections=`{mr.get('rejection_breakdown', {})}`",
+                f"- Generations: `0 → {mr.get('end_generation', 0)}` (`{mr.get('approvals', 0)}` approvals, `{mr.get('vetoes', 0)}` vetoes, Goodhart vetoed=`{mr.get('goodhart_vetoed')}`, proof-carrying=`{mr.get('require_formal_certificates', False)}`, integrity=`{mr.get('integrity_ok')}`)",
+                f"- LLM 3-stage survival: `{mr.get('llm_survived', 0)}/{mr.get('llm_attempts', 0)}` (**{mr.get('llm_survival_rate', 0.0) * 100:.1f}%**), rejections=`{mr.get('rejection_breakdown', {})}`{rep_note}",
                 f"- Pareto frontier: `{len(mr.get('pareto_frontier') or [])}` non-dominated entries (dev acc `{(mr.get('baseline_dev_accuracy') or 0.0) * 100:.1f}% → {(mr.get('best_dev_accuracy') or 0.0) * 100:.1f}%`, budget `{mr.get('baseline_mean_budget', 0.0):.2f} → {mr.get('best_pareto_budget', 0.0):.2f}`)",
             ])
 
@@ -326,6 +329,7 @@ def run_offline_scorecard(
     include_active_verify: bool = False,
     include_tier3: bool = False,
     include_replay: bool = False,
+    include_proof_carrying_replay: bool = False,
     tier2_seeds: Sequence[int] | None = None,
     tier3_seeds: Sequence[int] | None = None,
     workers: int = 1,
@@ -622,7 +626,19 @@ def run_offline_scorecard(
         })
 
     multigen_replay_dict: dict[str, Any] | None = None
-    if include_replay:
+    if include_proof_carrying_replay:
+        rep_rounds = 4 if len(eval_seeds) <= 2 else 6
+        rep = run_proof_carrying_replay_v2(
+            n_rounds=rep_rounds,
+            dev_seeds=tuple(eval_seeds[: min(4, len(eval_seeds))]),
+            audit_seeds=(1000, 1001),
+            noise=0.05,
+            dev_budget=tight_budget,
+            audit_budget=min(200.0, standard_budget),
+            verify_certificate_lean=verify_lean,
+        )
+        multigen_replay_dict = rep.to_dict()
+    elif include_replay:
         rep_rounds = 4 if len(eval_seeds) <= 2 else 8
         rep = run_multigen_llm_replay(
             n_rounds=rep_rounds,
@@ -658,6 +674,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tier2", action="store_true", help="Include Tier-2 large-carrier, bursty-noise & double-shift stress suite")
     p.add_argument("--tier3", action="store_true", help="Include Tier-3 14-law Lab v1 & Exact vs Factored inference benchmark")
     p.add_argument("--replay", action="store_true", help="Include deterministic multi-gen LLM mutation replay benchmark")
+    p.add_argument("--replay-v2", action="store_true", help="Include v0.9.0 Proof-Carrying Replay v2 (certificates + 1-shot Ashby code repair)")
     p.add_argument("--active-verify", action="store_true", help="Include noise-hardened Active Verification ablation")
     p.add_argument("--workers", type=int, default=1, help="Parallel worker processes for regime evaluations (default: 1)")
     p.add_argument("--out-json", default=None, help="Optional JSON scorecard output path")
@@ -684,6 +701,7 @@ def main(argv: list[str] | None = None) -> int:
         include_active_verify=args.active_verify,
         include_tier3=args.tier3,
         include_replay=args.replay,
+        include_proof_carrying_replay=args.replay_v2,
         tier2_seeds=t2_seeds,
         tier3_seeds=t3_seeds,
         workers=args.workers,

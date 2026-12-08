@@ -180,18 +180,27 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
     for p_entry in (snap.get("prover_bakeoff") or []):
         plat = f"{p_entry['mean_latency_s']:.2f}s" if p_entry.get("mean_latency_s") is not None else "—"
         ml_tag = " +Mathlib" if p_entry.get("use_mathlib") else " (stdlib)"
-        mode_tag = f" [{p_entry.get('prove_mode')}]" if p_entry.get("prove_mode") and p_entry.get("prove_mode") != "whole_file" else ""
+        mode_parts = []
+        if p_entry.get("prove_mode") and p_entry.get("prove_mode") != "whole_file":
+            mode_parts.append(str(p_entry["prove_mode"]))
+        if p_entry.get("use_structural_hints"):
+            mode_parts.append("hints")
+        if p_entry.get("use_lemma_handoff"):
+            mode_parts.append("handoff")
+        mode_tag = f" [{'+'.join(mode_parts)}]" if mode_parts else ""
         thm_pct = (
             f" · thm {_fmt_pct(p_entry.get('mean_theorem_pass_rate'))}"
             if p_entry.get("mean_theorem_pass_rate") is not None
             else ""
         )
+        handoff_n = int(p_entry.get("total_lemmas_handed_off") or 0)
+        handoff_tag = f" · handoffs {handoff_n}" if (handoff_n > 0 or p_entry.get("use_lemma_handoff")) else ""
         prover_rows.append(
             "<tr>"
             f"<td>{_esc(p_entry['model_name'])}{_esc(mode_tag)}</td>"
             f"<td><code>{_esc(p_entry.get('lean_toolchain', '—'))}{_esc(ml_tag)}</code></td>"
             f"<td>{_esc(p_entry.get('n_proved', 0))}/{_esc(p_entry.get('n_worlds', 0))} "
-            f"(pass@{_esc(p_entry.get('attempts_per_world', 1))}){_esc(thm_pct)}</td>"
+            f"(pass@{_esc(p_entry.get('attempts_per_world', 1))}){_esc(thm_pct)}{_esc(handoff_tag)}</td>"
             f"<td>{_fmt_pct(p_entry.get('pass_rate'))} {_bar(p_entry.get('pass_rate'))}</td>"
             f"<td>{_esc(plat)}</td>"
             "</tr>"
@@ -441,6 +450,20 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
             rej_str = ", ".join(
                 f"{k}={v}" for k, v in sorted((mg_replay.get("rejection_breakdown") or {}).items())
             ) or "none"
+            rep_att = int(mg_replay.get("llm_repairs_attempted") or 0)
+            rep_ok = int(mg_replay.get("llm_repaired") or 0)
+            repair_kv = (
+                "<div class=\"kv\"><span class=\"muted\">Diagnostic code repairs</span>"
+                f"<span>{_esc(rep_ok)}/{_esc(rep_att)} recovered</span></div>"
+                if rep_att > 0
+                else ""
+            )
+            pcc_kv = (
+                "<div class=\"kv\"><span class=\"muted\">Proof-carrying replay</span>"
+                f"<span>{'required' if mg_replay.get('require_formal_certificates') else 'optional'}</span></div>"
+                if "require_formal_certificates" in mg_replay
+                else ""
+            )
             replay_meta = (
                 "<div class=\"grid\" style=\"margin-top:12px;margin-bottom:0\">"
                 "<div class=\"kv\"><span class=\"muted\">Replay generations</span>"
@@ -449,10 +472,12 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
                 "<div class=\"kv\"><span class=\"muted\">LLM 3-stage survival</span>"
                 f"<span>{_esc(mg_replay.get('llm_survived', 0))}/{_esc(mg_replay.get('llm_attempts', 0))} "
                 f"({_fmt_pct(mg_replay.get('llm_survival_rate'))})</span></div>"
+                f"{repair_kv}"
                 "<div class=\"kv\"><span class=\"muted\">Rejections</span>"
                 f"<span><code>{_esc(rej_str)}</code></span></div>"
                 "<div class=\"kv\"><span class=\"muted\">Goodhart probe vetoed</span>"
                 f"<span>{'yes' if mg_replay.get('goodhart_vetoed') else 'no'}</span></div>"
+                f"{pcc_kv}"
                 "</div>"
             )
         pareto_section = (

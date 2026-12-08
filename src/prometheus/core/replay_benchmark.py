@@ -127,6 +127,7 @@ class ReplayMutationStep:
     diagnosis_reasons: tuple[str, ...]
     payload: dict[str, Any]
     expected_outcome: str  # "valid", "reject_syntax", "reject_ast", "reject_smoke", "goodhart_veto"
+    repair_payload: dict[str, Any] | None = None
 
 
 DEFAULT_REPLAY_SCRIPT: tuple[ReplayMutationStep, ...] = (
@@ -151,6 +152,10 @@ DEFAULT_REPLAY_SCRIPT: tuple[ReplayMutationStep, ...] = (
             "tool_source": _SYNTAX_BROKEN_TOOL,
         },
         expected_outcome="reject_syntax",
+        repair_payload={
+            "efe_params": {"lambda_cost": 0.12},
+            "tool_source": _LLM_TOOL_COMPACT_EFE,
+        },
     ),
     ReplayMutationStep(
         tag="llm_sandbox_escape_attempt",
@@ -183,6 +188,10 @@ DEFAULT_REPLAY_SCRIPT: tuple[ReplayMutationStep, ...] = (
             "tool_source": _SMOKE_CRASH_TOOL,
         },
         expected_outcome="reject_smoke",
+        repair_payload={
+            "efe_params": {"beta_law": 5.2},
+            "tool_source": TOOL_UNCERTAINTY_PRECISION_FOCUS,
+        },
     ),
     ReplayMutationStep(
         tag="llm_precision_refinement",
@@ -229,6 +238,10 @@ class ReplayMutationClient:
 
     def set_next_payload(self, payload: dict[str, Any]) -> None:
         self._payloads = [payload]
+        self._cursor = 0
+
+    def set_next_payloads(self, payloads: Sequence[dict[str, Any]]) -> None:
+        self._payloads = list(payloads)
         self._cursor = 0
 
     def chat_json(self, messages: list[dict[str, str]], **kwargs: Any) -> dict[str, Any]:
@@ -304,6 +317,8 @@ class MultiGenReplayReport:
     integrity_ok: bool
     pareto_frontier: tuple[dict[str, Any], ...] = ()
     records: tuple[ReplayRoundRecord, ...] = ()
+    llm_repairs_attempted: int = 0
+    llm_repaired: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -312,11 +327,16 @@ class MultiGenReplayReport:
         return d
 
     def to_markdown(self) -> str:
+        repair_suffix = (
+            f", diagnostic repairs: `{self.llm_repaired}/{self.llm_repairs_attempted}`"
+            if self.llm_repairs_attempted > 0
+            else ""
+        )
         lines = [
             f"# Multi-Gen LLM Mutation Replay Benchmark (`{self.run_id}`)",
             "",
             f"- **Generations:** `0 → {self.end_generation}` (`{self.approvals}` approvals, `{self.vetoes}` vetoes, Goodhart probe vetoed=`{self.goodhart_vetoed}`)",
-            f"- **LLM 3-Stage Survival:** `{self.llm_survived}/{self.llm_attempts}` (**{self.llm_survival_rate * 100:.1f}%**), rejections: `{self.rejection_breakdown}`",
+            f"- **LLM 3-Stage Survival:** `{self.llm_survived}/{self.llm_attempts}` (**{self.llm_survival_rate * 100:.1f}%**), rejections: `{self.rejection_breakdown}`{repair_suffix}",
             f"- **Dev Accuracy Lift:** `{self.baseline_dev_accuracy * 100:.1f}% → {self.best_dev_accuracy * 100:.1f}%` (`{self.dev_accuracy_lift * 100:+.1f}%`)",
             f"- **Budget Efficiency:** `{self.baseline_mean_budget:.2f} → {self.best_pareto_budget:.2f}` (`{self.budget_reduction_pct:+.1f}%`)",
             f"- **Governor Audit Score:** `{self.baseline_audit_score * 100:.1f}% → {self.final_audit_score * 100:.1f}%` (proof-carrying=`{self.require_formal_certificates}`, integrity=`{'VERIFIED' if self.integrity_ok else 'FAILED'}`)",
@@ -358,6 +378,7 @@ def run_multigen_llm_replay(
     audit_budget: float = 200.0,
     require_formal_certificates: bool = False,
     verify_certificate_lean: bool = False,
+    code_repair_retries: int = 0,
     work_dir: Path | str | None = None,
     save_report_path: Path | str | None = None,
 ) -> MultiGenReplayReport:
@@ -453,6 +474,7 @@ def run_multigen_llm_replay(
             max_generations=policy.max_generations,
             enable_code_mutations=True,
             code_mutation_smoke_test=True,
+            code_repair_retries=code_repair_retries,
         )
         archive = ParetoArchive(max_entries=10)
 
@@ -460,6 +482,8 @@ def run_multigen_llm_replay(
         rejection_breakdown: dict[str, int] = {}
         llm_attempts = 0
         llm_survived = 0
+        llm_repairs_attempted = 0
+        llm_repaired = 0
         approvals = 0
         vetoes = 0
 
@@ -472,7 +496,10 @@ def run_multigen_llm_replay(
                 if (cur_dir.is_dir() and (cur_dir / "harness").is_dir())
                 else base_harness
             )
-            client.set_next_payload(step.payload)
+            if code_repair_retries > 0 and step.repair_payload is not None:
+                client.set_next_payloads([step.payload, step.repair_payload])
+            else:
+                client.set_next_payload(step.payload)
             diag = StressDiagnosis(
                 triggered=True,
                 reasons=step.diagnosis_reasons,
@@ -484,6 +511,9 @@ def run_multigen_llm_replay(
             proposer.last_llm_rejection_reasons = []
             # Validate LLM candidate directly via AshbyProposer._propose_llm_candidate
             llm_probe = proposer._propose_llm_candidate(current_harness, diag)
+            llm_repairs_attempted += proposer.last_llm_repairs_attempted
+            if proposer.last_llm_repaired:
+                llm_repaired += 1
             if llm_probe is not None:
                 llm_survived += 1
                 llm_accepted = True
@@ -647,6 +677,8 @@ def run_multigen_llm_replay(
             integrity_ok=integrity.ok,
             pareto_frontier=tuple(archive.to_summary_list()),
             records=tuple(records),
+            llm_repairs_attempted=llm_repairs_attempted,
+            llm_repaired=llm_repaired,
         )
         if save_report_path is not None:
             sp = Path(save_report_path)
@@ -656,3 +688,33 @@ def run_multigen_llm_replay(
     finally:
         if tmp_ctx is not None:
             tmp_ctx.cleanup()
+
+
+def run_proof_carrying_replay_v2(
+    *,
+    run_id: str = "replay-v09-proof-carrying",
+    n_rounds: int = 5,
+    dev_seeds: Sequence[int] = (300, 301, 302, 303),
+    audit_seeds: Sequence[int] = (1000, 1001),
+    noise: float = 0.05,
+    dev_budget: float = 22.0,
+    audit_budget: float = 160.0,
+    verify_certificate_lean: bool = True,
+    work_dir: Path | str | None = None,
+    save_report_path: Path | str | None = None,
+) -> MultiGenReplayReport:
+    """v0.9.0 Proof-Carrying Replay v2: live Lean certificates + 1-shot Ashby code repair."""
+    return run_multigen_llm_replay(
+        run_id=run_id,
+        n_rounds=n_rounds,
+        dev_seeds=dev_seeds,
+        audit_seeds=audit_seeds,
+        noise=noise,
+        dev_budget=dev_budget,
+        audit_budget=audit_budget,
+        require_formal_certificates=True,
+        verify_certificate_lean=verify_certificate_lean,
+        code_repair_retries=1,
+        work_dir=work_dir,
+        save_report_path=save_report_path,
+    )
