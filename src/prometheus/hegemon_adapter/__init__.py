@@ -59,6 +59,7 @@ from .runner import (
     HegemonMultiGenRunner,
     build_hegemon_baseline_bundle,
     evaluate_hegemon_audit_seeds,
+    evaluate_hegemon_transfer_suite,
     write_hegemon_audit_claims,
 )
 from .transfer import StrategicAnalogyTransfer, StrategicTransferHint
@@ -94,6 +95,7 @@ __all__ = [
     "build_hegemon_strategy_synthesis_messages",
     "classify_action_role",
     "evaluate_hegemon_audit_seeds",
+    "evaluate_hegemon_transfer_suite",
     "extract_strategic_observation",
     "extract_structural_signature",
     "load_hegemon_harness",

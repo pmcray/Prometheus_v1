@@ -782,6 +782,12 @@ def collect_snapshot(
     # Optional MLflow SQLite runs
     mlflow_runs = _collect_mlflow_runs(prom)
 
+    # Optional multi-domain vs-Transformer, ARC, Translation & Mundaneum knowledge telemetry
+    vs_tr_raw = _safe_read_json(ex / "vs_transformer_scorecard.json")
+    vs_transformer = vs_tr_raw if isinstance(vs_tr_raw, dict) else None
+    mundaneum_raw = _safe_read_json(ex / "mundaneum_report.json")
+    mundaneum_report = mundaneum_raw if isinstance(mundaneum_raw, dict) else None
+
     # Optional Hegemon multi-gen checkpoint & Rust replay audit details
     hegemon_raw = _safe_read_json(ex / "hegemon_multigen_checkpoint.json")
     hegemon_multigen = hegemon_raw if isinstance(hegemon_raw, dict) else None
@@ -904,6 +910,8 @@ def collect_snapshot(
         "multigen_replay": multigen_replay,
         "hegemon_multigen": hegemon_multigen,
         "hegemon_replay": hegemon_replay,
+        "vs_transformer": vs_transformer,
+        "mundaneum": mundaneum_report,
         "audit_integrity": audit_integrity,
         "episode_series": episode_series,
         "checkpoint_series": checkpoint_series,

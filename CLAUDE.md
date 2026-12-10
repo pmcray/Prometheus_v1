@@ -46,8 +46,8 @@ says otherwise.
 ## Commands
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
-pytest -q                     # 397 tests (including live Lean 4.34 & 4.9 compilation + Phase 1-5, v0.7.0 & v0.8.0 WP1-5 suites)
-pytest -q -k redteam          # 160 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, certificates, verifier, observatory)
+pytest -q                     # 470 tests (including live Lean 4.34 & 4.9 compilation + Hegemon, ARC-AGI, Beer VSM, Translation & Mundaneum suites)
+pytest -q -k redteam          # 188 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, certificates, verifier, observatory, hegemon, arc, mundaneum)
 prometheus-governor --help
 prometheus-governor verify --help
 prometheus-observatory --help
@@ -224,6 +224,41 @@ Done (code, tests, workstation deployment, and live Colab verification):
     `StrategicAnalogyTransfer` with anti-dogmatism surprise veto, closed-loop
     `HegemonCognitiveAgent`, cross-variant shift benchmark across all 7 Phase 8 variants, and
     dedicated red-team suite (`tests/test_redteam_hegemon.py`).
+  - **Continuous Multi-Hour Hegemon Campaign & Held-Out Transfer (`runner.py`, `deploy/init-hegemon-run.sh --campaign`, Cell 4l):**
+    Continuous `max_hours` / `max_rounds` loop, wait-window LLM candidate prefetching,
+    multi-sample GPU LLM population synthesis (`llm_candidates_per_round=4`, incumbent tool +
+    Pareto feedback, `code_repair_retries=2`), progressive 3-stage dev curriculum (`builder` →
+    `conqueror` → `sea_conqueror`), persistent `StrategicAssemblyMemory`, and `evaluate_hegemon_transfer_suite`
+    comparing zero-shot vs. with-memory transfer on unseen variants (`nuclear_armageddon`, `singularity`,
+    `tech_tree`, `new_units`, `classic`).
+- **Multi-Domain Cognitive Suite & Clean-Corpus Mundaneum Knowledge Engine (`benchmarks/v0.9_vs_transformer_scorecard.md`, `benchmarks/v0.9_mundaneum_report.json`):**
+  - **Workstream 1 — ARC-AGI Adapter & `ArcAuditBackend` (`src/prometheus/arc_adapter/`, `audit_backend="arc_agi"`):**
+    Immutable `RestrictedArcTask` Markov blanket, composable 19-primitive + inductive grid DSL with
+    Good's MDL scoring, Hofstadter colour-invariant `ArcAnalogyMemory` (`>2×` search speedup),
+    Friston Bayesian hypothesis posterior, Ashby 3-stage sandboxed Python synthesis fallback with
+    diagnostic repair, official ARC-AGI-1/2 JSON loader, `ArcAuditBackend` wired into `Governor`
+    and `verify_run_integrity()`, and red-team tests (`tests/test_redteam_arc.py`).
+  - **Workstream 2 — Explicit Stafford Beer VSM Systems 1–5 & Head-to-Head vs. Autoregressive Scorecard (`src/prometheus/core/vsm.py`, `vs_transformer.py`):**
+    `ViableSystemOrchestrator` with S1 operational units, S2 anti-oscillation damping, S3 budget
+    allocation + S3* sporadic Goodhart/sandbox audits, S4 shift/horizon scanner, and S5 immutable
+    ethos + algedonic red alerts. Unified `prometheus-benchmark --vs-transformer` scorecard wins
+    **4/4 domains** (**88.6% vs. 25.5%**, `+63.1%`: Hidden-Law `96.9% vs 52.1%`, ARC-AGI `100.0% vs 6.2%`,
+    Hegemon `57.6% vs 37.5%`, Structural Translation `100.0% vs 6.2%`).
+  - **Workstream 3 — Structural Translation & Compositional Grammar Induction (`src/prometheus/translation_adapter/`):**
+    Immutable `RestrictedTranslationTask`, Good's MDL lexicon + syntactic permutation + productive
+    morphological affix induction, Hofstadter vocabulary-invariant `TranslationAnalogyMemory` across
+    dialects, Friston OOV uncertainty flagging, and 1911-encyclopaedic ↔ 2027-modern register suite.
+  - **Workstream 4 — Clean-Corpus Mundaneum Knowledge Engine (`src/prometheus/knowledge/`):**
+    Cryptographic SHA-256 provenance, open-license allowlist, strict `pub_year <= 1914` Harris-era
+    enforcement, Project Gutenberg boilerplate stripping, exact + 5-gram shingle deduplication,
+    zero audit-split contamination (`tests/test_redteam_knowledge.py`), Paul Otlet's SQLite
+    colon-faceted UDC lattice (`MundaneumIndex`), Friston KL-surprise `1914_harris` vs. `2027_wikimedia`
+    `TemporalStratumEngine` (detecting 4 paradigm shifts vs. 2 enduring invariants), cross-facet
+    Hofstadter analogy discovery, blanket-safe `KnowledgeOracle`, and audited JSONL training shard export.
+  - **Observatory, `rclone-sync.sh` & 42-Cell Colab Notebook (Cells 4l, 4m, 4n):**
+    HTML/Markdown Observatory cards for Held-Out Transfer Progression, Multi-Domain vs-Transformer
+    Scorecard (with Beer VSM S1–S5), and Mundaneum `1914 vs. 2027` Paradigm Shifts, plus `--arc`,
+    `--translation`, `--knowledge`, and `--vs-transformer` CLI flags on `prometheus-benchmark`.
 
 Next (Live Colab GPU Execution — see `COLAB_RUNBOOK.md`):
 1. Run `prometheus-preflight` and `sudo bash deploy/upgrade-governor.sh` (dry-run preview before `--apply`), upload `dist/prometheus_v1-0.8.0-py3-none-any.whl` to Drive, and verify `run-001` via `prometheus-governor verify --exchange /var/lib/prometheus-governor/drive/run-001 --home /var/lib/prometheus-governor/home`.

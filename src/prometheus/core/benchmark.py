@@ -676,6 +676,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--replay", action="store_true", help="Include deterministic multi-gen LLM mutation replay benchmark")
     p.add_argument("--replay-v2", action="store_true", help="Include v0.9.0 Proof-Carrying Replay v2 (certificates + 1-shot Ashby code repair)")
     p.add_argument("--hegemon", action="store_true", help="Run standalone Hegemon Stage-1 + Stage-2 governed self-improvement & 7-variant transfer benchmark")
+    p.add_argument("--arc", action="store_true", help="Run standalone ARC-AGI MDL + Hofstadter transfer vs. autoregressive benchmark")
+    p.add_argument("--translation", action="store_true", help="Run standalone Structural Translation & 1911-register benchmark")
+    p.add_argument("--knowledge", action="store_true", help="Run standalone Mundaneum 1914 vs. 2027 clean-corpus & paradigm-shift benchmark")
+    p.add_argument("--vs-transformer", action="store_true", help="Run unified Prometheus (5 pillars + Beer VSM) vs. Autoregressive multi-domain scorecard")
     p.add_argument("--active-verify", action="store_true", help="Include noise-hardened Active Verification ablation")
     p.add_argument("--workers", type=int, default=1, help="Parallel worker processes for regime evaluations (default: 1)")
     p.add_argument("--out-json", default=None, help="Optional JSON scorecard output path")
@@ -684,6 +688,45 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.hegemon:
         return _run_hegemon_benchmark_cli(args)
+    if args.vs_transformer:
+        from .vs_transformer import render_vs_transformer_markdown, run_vs_transformer_scorecard
+
+        sc = run_vs_transformer_scorecard(
+            include_hegemon=True,
+            include_translation=True,
+            out_path=args.out_json,
+        )
+        md = render_vs_transformer_markdown(sc)
+        if args.out_md:
+            out_m = Path(args.out_md)
+            out_m.parent.mkdir(parents=True, exist_ok=True)
+            out_m.write_text(md, encoding="utf-8")
+        print(md)
+        return 0
+    if args.arc:
+        from ..arc_adapter import run_arc_benchmark
+
+        rep = run_arc_benchmark()
+        if args.out_json:
+            Path(args.out_json).write_text(json.dumps(rep, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(json.dumps(rep, indent=2, sort_keys=True))
+        return 0
+    if args.translation:
+        from ..translation_adapter import run_translation_benchmark
+
+        rep = run_translation_benchmark()
+        if args.out_json:
+            Path(args.out_json).write_text(json.dumps(rep, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(json.dumps(rep, indent=2, sort_keys=True))
+        return 0
+    if args.knowledge:
+        from ..knowledge import run_mundaneum_benchmark
+
+        rep = run_mundaneum_benchmark()
+        if args.out_json:
+            Path(args.out_json).write_text(json.dumps(rep, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(json.dumps(rep, indent=2, sort_keys=True))
+        return 0
 
     n_eval = 2 if args.quick else max(2, args.n_eval)
     n_train = 3 if args.quick else 12

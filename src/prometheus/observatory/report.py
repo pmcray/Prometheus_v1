@@ -331,6 +331,67 @@ def build_run_report_markdown(snapshot: dict[str, Any]) -> str:
                     f"`{rec.get('decision', '—')}` | `{rec.get('installed', False)}` |"
                 )
             lines.append("")
+            tr_hist = h_mg.get("transfer_history") or []
+            if tr_hist:
+                lines.extend([
+                    "### Held-Out Transfer Progression",
+                    "",
+                    "| Gen | Variant | Zero-Shot | With Memory | Δ vs Gen-0 | Memory Δ | Motifs | Hints / Vetoes |",
+                    "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+                ])
+                for ts_rec in tr_hist:
+                    d_g0 = float(ts_rec.get("delta_vs_gen0", 0.0)) * 100.0
+                    d_mem = float(ts_rec.get("memory_transfer_delta", 0.0)) * 100.0
+                    lines.append(
+                        f"| {ts_rec.get('generation', 0)} | `{ts_rec.get('variant_name', '—')}` | "
+                        f"{_pct(ts_rec.get('zero_shot_score'))} | {_pct(ts_rec.get('with_memory_score'))} | "
+                        f"{d_g0:+.1f}% | {d_mem:+.1f}% | {ts_rec.get('motifs_count', 0)} | "
+                        f"{ts_rec.get('transfer_hints_used', 0)}/{ts_rec.get('transfer_vetoes', 0)} |"
+                    )
+                lines.append("")
+
+    # Multi-domain Prometheus vs. Autoregressive Transformer Scorecard
+    vs_tr = snapshot.get("vs_transformer")
+    if isinstance(vs_tr, dict) and vs_tr.get("domains"):
+        lines.extend([
+            "## 11. Prometheus (5-Pillar + Beer VSM) vs. Pure Autoregressive Baseline",
+            "",
+            f"- **Domains Won:** `{vs_tr.get('prometheus_domain_wins', 0)}/{vs_tr.get('domains_evaluated', 0)}` | "
+            f"Mean Autoregressive `{_pct(vs_tr.get('mean_autoregressive_score'))}` vs. "
+            f"Prometheus `{_pct(vs_tr.get('mean_prometheus_score'))}`",
+            "",
+            "| Domain | Metric | Tasks | Autoregressive | Prometheus | Gain |",
+            "| --- | --- | ---: | ---: | ---: | ---: |",
+        ])
+        for dom in vs_tr["domains"]:
+            lines.append(
+                f"| `{dom.get('domain', '—')}` | `{dom.get('metric', '—')}` | {dom.get('n_tasks', 0)} | "
+                f"{_pct(dom.get('autoregressive_score'))} | {_pct(dom.get('prometheus_score'))} | "
+                f"{float(dom.get('delta', 0.0)) * 100:+.1f}% |"
+            )
+        lines.append("")
+
+    # Mundaneum 1914 vs. 2027 Knowledge Engine
+    mund = snapshot.get("mundaneum")
+    if isinstance(mund, dict) and mund.get("paradigm_shifts"):
+        lines.extend([
+            "## 12. Mundaneum Clean-Corpus Knowledge Engine (1914 Harris vs. 2027 Wikimedia)",
+            "",
+            f"- **Curated Docs:** `{mund.get('documents_accepted', 0)}` | "
+            f"**Paradigm Shifts:** `{mund.get('paradigm_shifts_detected', 0)}` | "
+            f"**Enduring Invariants:** `{mund.get('enduring_invariants_detected', 0)}` | "
+            f"**Cross-Facet Analogies:** `{len(mund.get('cross_facet_analogies') or [])}`",
+            "",
+            "| UDC | Concept | 1914 Belief | 2027 Belief | KL Surprise | Shift? |",
+            "| --- | --- | --- | --- | ---: | --- |",
+        ])
+        for srec in mund["paradigm_shifts"]:
+            lines.append(
+                f"| `{srec.get('udc_code', '—')}` | `{srec.get('subject', '—')}` | "
+                f"{srec.get('belief_1914', '—')} | {srec.get('belief_2027', '—')} | "
+                f"{float(srec.get('kl_surprise_bits', 0.0)):.2f} b | `{srec.get('is_paradigm_shift', False)}` |"
+            )
+        lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
 

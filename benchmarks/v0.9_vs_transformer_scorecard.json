@@ -1,0 +1,65 @@
+{
+  "benchmark": "prometheus_vs_autoregressive_transformer",
+  "domains": [
+    {
+      "autoregressive_score": 0.5208,
+      "delta": 0.448,
+      "domain": "hidden_law",
+      "mean_surprise": 1.0829,
+      "metric": "law_accuracy",
+      "n_tasks": 12,
+      "prometheus_score": 0.9688
+    },
+    {
+      "analogy_hit_rate": 0.9375,
+      "autoregressive_score": 0.0625,
+      "delta": 0.9375,
+      "domain": "arc_agi",
+      "metric": "exact_match",
+      "n_tasks": 16,
+      "prometheus_score": 1.0,
+      "transfer_speedup_x": 10.54
+    },
+    {
+      "autoregressive_score": 0.3747,
+      "delta": 0.2015,
+      "domain": "hegemon",
+      "mean_surprise": 0.0,
+      "metric": "composite_score",
+      "motifs_learned": 2,
+      "n_tasks": 4,
+      "prometheus_score": 0.5762
+    },
+    {
+      "autoregressive_score": 0.0625,
+      "delta": 0.9375,
+      "domain": "translation",
+      "metric": "exact_match",
+      "n_tasks": 16,
+      "prometheus_score": 1.0,
+      "token_accuracy": 1.0
+    }
+  ],
+  "domains_evaluated": 4,
+  "mean_autoregressive_score": 0.2551,
+  "mean_gain": 0.6311,
+  "mean_prometheus_score": 0.8862,
+  "mode": "offline_deterministic",
+  "prometheus_domain_wins": 4,
+  "vsm_summary": {
+    "algedonic_amber": 0,
+    "algedonic_red": 0,
+    "s2_oscillations_damped": 0,
+    "s3_star_audits_run": 2,
+    "s3_star_goodhart_flags": 0,
+    "s4_shifts_detected": 0,
+    "s5_vetoes": 0,
+    "total_steps": 4,
+    "units": {
+      "s1_arc_agi": "arc_agi",
+      "s1_hegemon": "hegemon",
+      "s1_hidden_law": "hidden_law",
+      "s1_translation": "translation"
+    }
+  }
+}

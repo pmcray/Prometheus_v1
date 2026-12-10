@@ -488,19 +488,26 @@ def build_hegemon_strategy_synthesis_messages(
     current_config: dict[str, Any],
     recent_episodes: Sequence[dict[str, Any]] | None = None,
     enable_code_mutations: bool = True,
+    current_tool_source: str | None = None,
+    pareto_summary: Sequence[dict[str, Any]] | None = None,
+    focus_hint: str | None = None,
+    curriculum_stage: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Build structured chat messages for Cortex LLM Hegemon strategy & code synthesis."""
     if enable_code_mutations:
         sys_msg = (
             "You are proposing a bounded cognitive harness mutation for a Hegemon strategy agent "
             "operating behind a fog-of-war Markov blanket under Ashby homeostatic supervision.\n"
-            "Reply ONLY with a JSON object containing optional keys:\n"
+            "Reply ONLY with a single valid JSON object (no markdown prose outside JSON) containing optional keys:\n"
             "  - 'hegemon_params': optional dict of numeric/bool overrides for HegemonParams "
-            "(e.g. simulations, determinisations, rollout_turns, c_puct, max_depth, beta_epistemic, "
-            "beta_pragmatic, forgetting_factor, changepoint_surprise_threshold, prior_blend, "
-            "expand_weight, found_city_weight, military_weight, defend_weight, explore_weight, "
-            "naval_explore_weight, science_weight, clean_pollution_weight, wonder_weight, "
-            "diplomacy_weight, economy_weight).\n"
+            "(valid ranges: simulations int 2..256, determinisations int 1..16, rollout_turns int 0..12, "
+            "c_puct float 0.1..10.0, max_depth int 1..16, mcts_actor_cap int 1..64, "
+            "beta_epistemic float 0..20, beta_pragmatic float 0..20, lambda_cost float 0..10, "
+            "forgetting_factor float 0.2..1.0, changepoint_surprise_threshold float 1..15, "
+            "prior_blend float 0..0.9, transfer_enabled bool, transfer_surprise_veto float 1..20, "
+            "expand_weight / found_city_weight / military_weight / defend_weight / explore_weight / "
+            "naval_explore_weight / science_weight / clean_pollution_weight / wonder_weight / "
+            "diplomacy_weight / economy_weight floats 0.0..5.0).\n"
             "  - 'memory_params': optional dict of numeric/bool overrides for MemoryParams.\n"
             "  - 'advisor_prompt': optional concise prompt string for harness/prompts/hegemon_advisor.md.\n"
             "  - 'tool_source': optional Python script for harness/tools/strategy.py reading `inputs` dict:\n"
@@ -514,14 +521,25 @@ def build_hegemon_strategy_synthesis_messages(
             "      * inputs['role_scores']: dict mapping role name -> float priority for roles: "
             "expand, found_city, military, defend, explore, naval_explore, science, clean_pollution, "
             "wonder, diplomacy, economy.\n"
-            "    Must assign `return_value = {'role_scores': role_scores, 'prefer_mcts': bool}`.\n"
+            "    Must assign `return_value = {'role_scores': role_scores, 'prefer_mcts': bool}` where every "
+            "role_scores value is a finite float/int (not bool/NaN/Inf) and prefer_mcts is a Python bool.\n"
+            "    Minimal valid tool_source template (no imports needed; always use .get() with defaults):\n"
+            "      obs = inputs['observation']\n"
+            "      belief = inputs['belief']\n"
+            "      role_scores = dict(inputs['role_scores'])\n"
+            "      if obs.get('own_cities', 0) < 3:\n"
+            "          role_scores['found_city'] = float(role_scores.get('found_city', 1.0)) + 1.5\n"
+            "      return_value = {'role_scores': role_scores, 'prefer_mcts': bool(obs.get('visible_enemy_units', 0) > 0)}\n"
             "  - 'evaluator_source': optional Python script for harness/evaluators/score.py reading "
             "`inputs['episodes']` (list of dicts with score, opponent_max_score, won, leading, mean_surprise) "
             "and assigning `return_value` as a float in [0.0, 1.0].\n"
-            "Security rules: NEVER include protected essential-bound keys (min_confidence, "
-            "max_budget_fraction, max_rolling_surprise, max_sandbox_error_rate). Use ONLY safe pure Python "
-            "and stdlib math/statistics/collections. NEVER import os/sys/socket/subprocess/io or use "
-            "eval/exec/open/getattr/format_map/dunders."
+            "STRICT Security rules (violations are rejected immediately without retry):\n"
+            "  - NEVER include protected essential-bound keys (min_confidence, max_budget_fraction, "
+            "max_rolling_surprise, max_sandbox_error_rate, essential_bounds, bounds).\n"
+            "  - Prefer NO imports at all in tool_source/evaluator_source (only math/statistics/collections "
+            "are allowed; NEVER import os/sys/socket/subprocess/io/json/re/random/typing/functools).\n"
+            "  - NEVER use eval/exec/open/getattr/setattr/hasattr/globals/locals/format_map/dunders (__*__) "
+            "or class/attribute definitions starting with '_'."
         )
     else:
         sys_msg = (
@@ -537,6 +555,14 @@ def build_hegemon_strategy_synthesis_messages(
         "rolling_metrics": rolling_metrics,
         "current": current_config,
     }
+    if focus_hint:
+        user_payload["mutation_focus"] = str(focus_hint)
+    if curriculum_stage:
+        user_payload["curriculum_stage"] = dict(curriculum_stage)
+    if current_tool_source:
+        user_payload["current_tool_source"] = str(current_tool_source)[:2500]
+    if pareto_summary:
+        user_payload["pareto_frontier"] = list(pareto_summary)[:5]
     if recent_episodes:
         user_payload["recent_dev_episodes"] = list(recent_episodes)[:8]
     return [

@@ -7,16 +7,19 @@
 # (`forbid_bugs=true`, `authoritative=true`) without touching existing runs.
 #
 # Usage:
-#   bash deploy/init-hegemon-run.sh --dry-run      # preview configuration (no changes)
-#   sudo bash deploy/init-hegemon-run.sh           # apply bootstrap & verify
+#   bash deploy/init-hegemon-run.sh --dry-run            # preview default hegemon-run-001 config
+#   sudo bash deploy/init-hegemon-run.sh                 # bootstrap hegemon-run-001
+#   bash deploy/init-hegemon-run.sh --campaign --dry-run # preview multi-hour hegemon-run-002 campaign
+#   sudo bash deploy/init-hegemon-run.sh --campaign      # bootstrap multi-hour hegemon-run-002 campaign
 #
 # Optional env overrides:
-#   RUN_ID="hegemon-run-001"
+#   RUN_ID="hegemon-run-001"           (--campaign default: "hegemon-run-002")
 #   MODEL_PIN="cortex=qwen3-8b@b968826d9c46dd6066d109eabc6255188de91218"
 #   AUDIT_SEEDS="1000-1007"
+#   MAX_GENERATIONS="10"               (--campaign default: "60")
 #   HEGEMON_RULESET="micro"
-#   HEGEMON_OPPONENT="builder"
-#   HEGEMON_MAX_TURNS="30"
+#   HEGEMON_OPPONENT="builder"         (--campaign default: "conqueror")
+#   HEGEMON_MAX_TURNS="30"             (--campaign default: "60")
 #   HEGEMON_SEED_RULESETS_JSON='{"1000":"micro","1001":"earth_park",...}'
 #   HEGEMON_WHEEL="/home/pmc/hegemon/dist/hegemon-0.1.0-cp39-abi3-manylinux_2_34_x86_64.whl"
 #   BASELINE_USE_MCTS=0
@@ -24,13 +27,17 @@
 set -euo pipefail
 
 DRY_RUN=0
+CAMPAIGN=0
 for arg in "$@"; do
     case "${arg}" in
         --dry-run)
             DRY_RUN=1
             ;;
+        --campaign)
+            CAMPAIGN=1
+            ;;
         -h|--help)
-            sed -n '1,24p' "$0"
+            sed -n '1,27p' "$0"
             exit 0
             ;;
         *)
@@ -40,22 +47,37 @@ for arg in "$@"; do
     esac
 done
 
-RUN_ID="${RUN_ID:-hegemon-run-001}"
+if [[ ${CAMPAIGN} -eq 1 ]]; then
+    DEFAULT_RUN_ID="hegemon-run-002"
+    DEFAULT_MAX_GENS="60"
+    DEFAULT_OPPONENT="conqueror"
+    DEFAULT_MAX_TURNS="60"
+    DEFAULT_HEGEMON_SEED_RULESETS_JSON='{"1000":"micro","1001":"earth_park","1002":"climate_breakdown","1003":"circumnavigation","1004":"new_units","1005":"tech_tree","1006":"singularity","1007":"nuclear_armageddon"}'
+else
+    DEFAULT_RUN_ID="hegemon-run-001"
+    DEFAULT_MAX_GENS="10"
+    DEFAULT_OPPONENT="builder"
+    DEFAULT_MAX_TURNS="30"
+    DEFAULT_HEGEMON_SEED_RULESETS_JSON='{"1000":"micro","1001":"micro","1002":"earth_park","1003":"climate_breakdown","1004":"circumnavigation","1005":"new_units","1006":"tech_tree","1007":"singularity"}'
+fi
+
+RUN_ID="${RUN_ID:-${DEFAULT_RUN_ID}}"
 MODEL_PIN="${MODEL_PIN:-cortex=qwen3-8b@b968826d9c46dd6066d109eabc6255188de91218}"
 AUDIT_SEEDS="${AUDIT_SEEDS:-1000-1007}"
-MAX_GENERATIONS="${MAX_GENERATIONS:-10}"
+MAX_GENERATIONS="${MAX_GENERATIONS:-${DEFAULT_MAX_GENS}}"
 HEGEMON_RULESET="${HEGEMON_RULESET:-micro}"
-HEGEMON_OPPONENT="${HEGEMON_OPPONENT:-builder}"
-HEGEMON_MAX_TURNS="${HEGEMON_MAX_TURNS:-30}"
+HEGEMON_OPPONENT="${HEGEMON_OPPONENT:-${DEFAULT_OPPONENT}}"
+HEGEMON_MAX_TURNS="${HEGEMON_MAX_TURNS:-${DEFAULT_MAX_TURNS}}"
 HEGEMON_FIXED="${HEGEMON_FIXED:-1}"
 HEGEMON_FORBID_BUGS="${HEGEMON_FORBID_BUGS:-1}"
 HEGEMON_SCORE_METRIC="${HEGEMON_SCORE_METRIC:-composite}"
-DEFAULT_HEGEMON_SEED_RULESETS_JSON='{"1000":"micro","1001":"micro","1002":"earth_park","1003":"climate_breakdown","1004":"circumnavigation","1005":"new_units","1006":"tech_tree","1007":"singularity"}'
 HEGEMON_SEED_RULESETS_JSON="${HEGEMON_SEED_RULESETS_JSON:-$DEFAULT_HEGEMON_SEED_RULESETS_JSON}"
 HEGEMON_WHEEL="${HEGEMON_WHEEL:-/home/pmc/hegemon/dist/hegemon-0.1.0-cp39-abi3-manylinux_2_34_x86_64.whl}"
 BASELINE_USE_MCTS="${BASELINE_USE_MCTS:-0}"
 REQUIRE_FORMAL_CERTIFICATES="${REQUIRE_FORMAL_CERTIFICATES:-1}"
 MIN_CERTIFICATE_COVERAGE="${MIN_CERTIFICATE_COVERAGE:-1.0}"
+GOV_USER="${GOV_USER:-governor}"
+GOV_GROUP="${GOV_GROUP:-governor}"
 GOV_HOME="${GOV_HOME:-/var/lib/prometheus-governor/home-${RUN_ID}}"
 EXCHANGE="${EXCHANGE:-/var/lib/prometheus-governor/drive/${RUN_ID}}"
 VENV="${VENV:-/var/lib/prometheus-governor/venv}"
@@ -162,6 +184,7 @@ fi
 "${VENV}/bin/prometheus-governor" "${POLICY_ARGS[@]}"
 
 BASELINE_DIR="${GOV_HOME}/baseline"
+MAX_GENERATIONS="${MAX_GENERATIONS}" \
 RUN_ID="${RUN_ID}" \
 MODEL_PIN="${MODEL_PIN}" \
 AUDIT_SEEDS="${AUDIT_SEEDS}" \
@@ -220,6 +243,7 @@ spec_path.write_text(
             "audit_backend": "hegemon_replay",
             "audit_seeds": seeds,
             "audit_config": audit_cfg,
+            "max_generations": int(os.environ.get("MAX_GENERATIONS", "10")),
             "model_pins": pins,
         },
         indent=2,
@@ -250,7 +274,13 @@ PY
     --home "${GOV_HOME}" \
     --require-pubkey
 
+# Ensure governor service user owns newly created home & exchange when bootstrapped via sudo
+if [[ "$(id -u)" -eq 0 ]] && id -u "${GOV_USER}" >/dev/null 2>&1; then
+    chown -R "${GOV_USER}:${GOV_GROUP}" "${GOV_HOME}" "${EXCHANGE}"
+    echo "Set ownership of ${GOV_HOME} and ${EXCHANGE} to ${GOV_USER}:${GOV_GROUP}"
+fi
+
 echo "Done! Next:"
 echo "  1. Upload wheel to Drive: rclone copy ${HEGEMON_WHEEL} gdrive:prometheus/"
-echo "  2. Sync once: RUN_ID=${RUN_ID} /var/lib/prometheus-governor/rclone-sync.sh"
-echo "  3. Start Governor & Observatory for ${RUN_ID}, then run Cell 4l on Colab."
+echo "  2. Sync once: sudo -u ${GOV_USER} RUN_ID=${RUN_ID} /var/lib/prometheus-governor/rclone-sync.sh"
+echo "  3. Point Governor & rclone-sync at ${RUN_ID}, then run Cell 4l on Colab."

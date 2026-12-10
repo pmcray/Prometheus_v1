@@ -76,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--min-certificate-coverage", type=float, default=1.0,
                    help="minimum fraction of audit seeds with verified certificates (default 1.0)")
     s.add_argument("--audit-backend", default="hidden_law",
-                   choices=["hidden_law", "hegemon_replay"],
+                   choices=["hidden_law", "hegemon_replay", "arc_agi"],
                    help="governor audit verification backend (default hidden_law)")
     s.add_argument("--audit-config-json", default=None,
                    help="optional JSON object with backend-specific audit config (e.g. Hegemon ruleset/opponent/max_turns)")

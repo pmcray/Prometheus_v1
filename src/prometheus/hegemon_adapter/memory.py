@@ -325,8 +325,9 @@ class StrategicAssemblyMemory:
         p.write_text(json.dumps(self.to_dict(), indent=2, sort_keys=True), encoding="utf-8")
 
     @classmethod
-    def load(cls, path: Path | str, params: MemoryParams | None = None) -> "StrategicAssemblyMemory":
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    def from_dict(
+        cls, raw: dict[str, Any], params: MemoryParams | None = None
+    ) -> "StrategicAssemblyMemory":
         mem = cls(params=params)
         mem._next_id = int(raw.get("next_id", 1))
         mem.total_episodes_seen = int(raw.get("total_episodes_seen", 0))
@@ -334,6 +335,11 @@ class StrategicAssemblyMemory:
         mem.total_merges = int(raw.get("total_merges", 0))
         mem.motifs = [StrategicMotif.from_dict(m) for m in raw.get("motifs", [])]
         return mem
+
+    @classmethod
+    def load(cls, path: Path | str, params: MemoryParams | None = None) -> "StrategicAssemblyMemory":
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        return cls.from_dict(raw, params=params)
 
 
 __all__ = [

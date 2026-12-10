@@ -38,6 +38,10 @@ rclone copy "${REMOTE}" "${LOCAL}" --max-depth 1 \
     --include "tier3_benchmark.json" \
     --include "multigen_replay.json" \
     --include "hegemon_multigen_checkpoint.json" \
+    --include "vs_transformer_scorecard.json" \
+    --include "arc_benchmark.json" \
+    --include "translation_benchmark.json" \
+    --include "mundaneum_report.json" \
     --include "prover_*.json" \
     --include "bakeoff_*.json" \
     --include "memory_state.json" \

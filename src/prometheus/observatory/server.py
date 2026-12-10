@@ -76,6 +76,8 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
     mg_replay = snap.get("multigen_replay") or {}
     hegemon_mg = snap.get("hegemon_multigen") or {}
     hegemon_rep = snap.get("hegemon_replay") or {}
+    vs_tr = snap.get("vs_transformer") or {}
+    mundaneum = snap.get("mundaneum") or {}
     ep_series = snap.get("episode_series") or {}
     cp_series = snap.get("checkpoint_series") or []
     prop_diffs = snap.get("proposal_diffs") or []
@@ -601,6 +603,51 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
             else ""
         )
 
+        h_campaign_kv = ""
+        if hegemon_mg:
+            c_stage = hegemon_mg.get("curriculum_stage")
+            if isinstance(c_stage, dict):
+                h_campaign_kv += (
+                    "<div class=\"kv\"><span class=\"muted\">Curriculum stage</span>"
+                    f"<span><code>{_esc(c_stage.get('name', 'default'))}</code> "
+                    f"(vs <code>{_esc(c_stage.get('opponent', '—'))}</code>, "
+                    f"{_esc(c_stage.get('max_turns', '—'))} turns)</span></div>"
+                )
+            m_sum = hegemon_mg.get("memory_summary")
+            if isinstance(m_sum, dict) and int(m_sum.get("motifs") or 0) > 0:
+                h_campaign_kv += (
+                    "<div class=\"kv\"><span class=\"muted\">MDL motif memory</span>"
+                    f"<span>{_esc(m_sum.get('motifs', 0))} motifs "
+                    f"({_esc(m_sum.get('total_episodes_seen', 0))} dev eps)</span></div>"
+                )
+
+        # Held-out transfer progression table
+        tr_rows = []
+        for ts_rec in (hegemon_mg.get("transfer_history") or []):
+            d_gen0 = float(ts_rec.get("delta_vs_gen0", 0.0))
+            d_mem = float(ts_rec.get("memory_transfer_delta", 0.0))
+            d_cls = "ok" if d_gen0 > 0.005 else ("danger" if d_gen0 < -0.005 else "muted")
+            tr_rows.append(
+                "<tr>"
+                f"<td>{_esc(ts_rec.get('generation', 0))}</td>"
+                f"<td><code>{_esc(ts_rec.get('variant_name', '—'))}</code></td>"
+                f"<td>{_fmt_pct(ts_rec.get('zero_shot_score'))}</td>"
+                f"<td>{_fmt_pct(ts_rec.get('with_memory_score'))}</td>"
+                f'<td><span class="pill {d_cls}">{d_gen0 * 100:+.1f}%</span></td>'
+                f"<td>{d_mem * 100:+.1f}%</td>"
+                f"<td>{_esc(ts_rec.get('motifs_count', 0))}</td>"
+                f"<td>{_esc(ts_rec.get('transfer_hints_used', 0))} / {_esc(ts_rec.get('transfer_vetoes', 0))}</td>"
+                "</tr>"
+            )
+        tr_tbl = (
+            "<h3 style=\"font-size:13px;color:var(--muted);margin:14px 0 6px\">Held-Out Transfer Progression</h3>"
+            "<table><thead><tr><th>Gen</th><th>Variant</th><th>Zero-Shot</th><th>With Memory</th>"
+            "<th>&Delta; vs Gen-0</th><th>Memory &Delta;</th><th>Motifs</th><th>Hints / Vetoes</th></tr></thead>"
+            f"<tbody>{''.join(tr_rows)}</tbody></table>"
+            if tr_rows
+            else ""
+        )
+
         # Multi-Gen rounds table
         h_round_rows = []
         for rec in (hegemon_mg.get("records") or []):
@@ -640,12 +687,84 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
             '<div>'
             f'<div class="kv"><span class="muted">Mean score / margin</span><span>{_esc(h_mean_sc)} ({_esc(h_mean_mg)})</span></div>'
             f'<div class="kv"><span class="muted">Multi-gen progress</span><span>{h_gen_str}</span></div>'
+            f'{h_campaign_kv}'
             f'{h_llm_kv}'
             '</div>'
             '</div>'
             f'{var_tbl}'
             f'{seed_tbl}'
+            f'{tr_tbl}'
             f'{h_rounds_tbl}'
+            '</div>'
+        )
+
+    # Optional Prometheus (5-Pillar + Beer VSM) vs. Autoregressive Transformer Scorecard
+    vs_tr_section = ""
+    if vs_tr and isinstance(vs_tr.get("domains"), list):
+        vsm_s = vs_tr.get("vsm_summary") or {}
+        vs_rows = []
+        for dom in vs_tr["domains"]:
+            gain = float(dom.get("delta", 0.0))
+            g_cls = "ok" if gain > 0.0 else ("danger" if gain < 0.0 else "muted")
+            vs_rows.append(
+                "<tr>"
+                f"<td><code>{_esc(dom.get('domain', '—'))}</code></td>"
+                f"<td><code>{_esc(dom.get('metric', '—'))}</code></td>"
+                f"<td>{_esc(dom.get('n_tasks', 0))}</td>"
+                f"<td>{_fmt_pct(dom.get('autoregressive_score'))}</td>"
+                f"<td>{_fmt_pct(dom.get('prometheus_score'))}</td>"
+                f'<td><span class="pill {g_cls}">{gain * 100:+.1f}%</span></td>'
+                "</tr>"
+            )
+        vs_tr_section = (
+            '<div class="card">'
+            f'<h2>Prometheus (Ashby/Beer/Friston/Good/Hofstadter) vs. Autoregressive '
+            f'<span class="pill ok">{_esc(vs_tr.get("prometheus_domain_wins", 0))}/'
+            f'{_esc(vs_tr.get("domains_evaluated", 0))} domains won</span></h2>'
+            '<div class="grid" style="margin-bottom:8px">'
+            '<div>'
+            f'<div class="kv"><span class="muted">Mean Autoregressive</span><span>{_fmt_pct(vs_tr.get("mean_autoregressive_score"))}</span></div>'
+            f'<div class="kv"><span class="muted">Mean Prometheus</span><span>{_fmt_pct(vs_tr.get("mean_prometheus_score"))}</span></div>'
+            '</div><div>'
+            f'<div class="kv"><span class="muted">Beer VSM (S1–S5)</span><span>{_esc(len(vsm_s.get("units") or {}))} S1 units, '
+            f'{_esc(vsm_s.get("s2_oscillations_damped", 0))} S2 damped, {_esc(vsm_s.get("s3_star_audits_run", 0))} S3* audits</span></div>'
+            f'<div class="kv"><span class="muted">S5 Vetoes / Algedonic Red</span><span>{_esc(vsm_s.get("s5_vetoes", 0))} / {_esc(vsm_s.get("algedonic_red", 0))}</span></div>'
+            '</div></div>'
+            '<table><thead><tr><th>Domain</th><th>Metric</th><th>Tasks</th><th>Autoregressive</th><th>Prometheus</th><th>Gain</th></tr></thead>'
+            f'<tbody>{"".join(vs_rows)}</tbody></table>'
+            '</div>'
+        )
+
+    # Optional Mundaneum (1914 Harris vs. 2027 Wikimedia) Knowledge Engine card
+    mundaneum_section = ""
+    if mundaneum:
+        sh_rows = []
+        for srec in (mundaneum.get("paradigm_shifts") or []):
+            is_sh = bool(srec.get("is_paradigm_shift"))
+            pill = '<span class="pill warn">SHIFT</span>' if is_sh else '<span class="pill ok">INVARIANT</span>'
+            sh_rows.append(
+                "<tr>"
+                f"<td><code>{_esc(srec.get('udc_code', '—'))}</code></td>"
+                f"<td><code>{_esc(srec.get('subject', '—'))}</code></td>"
+                f"<td>{_esc(srec.get('belief_1914', '—'))}</td>"
+                f"<td>{_esc(srec.get('belief_2027', '—'))}</td>"
+                f"<td>{float(srec.get('kl_surprise_bits', 0.0)):.2f} b</td>"
+                f"<td>{pill}</td>"
+                "</tr>"
+            )
+        mundaneum_section = (
+            '<div class="card">'
+            f'<h2>Mundaneum Knowledge Engine (1914 Harris vs. 2027 Wikimedia) '
+            f'<span class="pill ok">{_esc(mundaneum.get("documents_accepted", 0))} curated docs</span></h2>'
+            '<div class="grid" style="margin-bottom:8px"><div>'
+            f'<div class="kv"><span class="muted">Paradigm shifts / Invariants</span><span>{_esc(mundaneum.get("paradigm_shifts_detected", 0))} / {_esc(mundaneum.get("enduring_invariants_detected", 0))}</span></div>'
+            f'<div class="kv"><span class="muted">Contamination blocked</span><span>{_esc(mundaneum.get("contamination_blocked", 0))}</span></div>'
+            '</div><div>'
+            f'<div class="kv"><span class="muted">Cross-facet UDC analogies</span><span>{_esc(len(mundaneum.get("cross_facet_analogies") or []))}</span></div>'
+            f'<div class="kv"><span class="muted">Manifest SHA-256</span><span><code>{_esc(str(mundaneum.get("manifest_sha256", ""))[:16])}…</code></span></div>'
+            '</div></div>'
+            '<table><thead><tr><th>UDC</th><th>Concept</th><th>1914 Harris Belief</th><th>2027 Wikimedia Belief</th><th>KL Surprise</th><th>Status</th></tr></thead>'
+            f'<tbody>{"".join(sh_rows)}</tbody></table>'
             '</div>'
         )
 
@@ -793,6 +912,8 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
   <div class="stack">
     {multi_run_section}
     {hegemon_section}
+    {vs_tr_section}
+    {mundaneum_section}
     {pareto_section}
     {formal_certs_section}
     {tier2_section}

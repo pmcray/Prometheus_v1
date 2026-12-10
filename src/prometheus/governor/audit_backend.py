@@ -397,9 +397,126 @@ class HegemonReplayAuditBackend:
         return ([], n_verified)
 
 
+class ArcAuditBackend:
+    """Authoritative ARC-AGI exact-match audit backend for the workstation Governor.
+
+    Rebuilds held-out ARC tasks deterministically from ``policy.audit_seeds``
+    (via ``generate_arc_task(seed)``) or from a governor-local ``task_dir``
+    configured in ``policy.audit_config``, and scores submitted test-output
+    grids strictly by exact match. Rejects extra seeds, missing seeds,
+    malformed grids, booleans, and out-of-range colours fail-closed.
+    """
+
+    name: str = "arc_agi"
+
+    def score_proposal(
+        self,
+        proposal_dir: Path,
+        policy: Policy,
+        claims_raw: Any,
+    ) -> AuditResult:
+        del proposal_dir
+        from ..arc_adapter.blanket import generate_arc_task, load_arc_json, normalize_grid
+
+        if not isinstance(claims_raw, dict):
+            raise AuditError("ARC audit_claims.json must be a JSON object keyed by seed")
+        seeds = list(policy.audit_seeds)
+        if not seeds:
+            raise AuditError("audit suite is empty")
+
+        seed_strs = {str(s) for s in seeds}
+        extra_keys = sorted(k for k in claims_raw if str(k) not in seed_strs)
+        if extra_keys:
+            raise AuditError(f"audit_claims.json contains non-audit seed keys: {extra_keys[:5]}")
+
+        cfg = dict(policy.audit_config or {})
+        task_dir_raw = cfg.get("task_dir")
+        task_dir = Path(task_dir_raw) if task_dir_raw else None
+
+        exact_total = 0
+        per_seed: list[dict[str, Any]] = []
+        for seed in seeds:
+            skey = str(seed)
+            if skey not in claims_raw:
+                raise AuditError(f"missing ARC audit prediction for seed {seed}")
+            if task_dir is not None:
+                tpath = task_dir / f"{seed}.json"
+                if tpath.is_symlink() or not tpath.is_file():
+                    raise AuditError(f"ARC task file missing or symlinked: {tpath}")
+                task = load_arc_json(tpath)
+            else:
+                task = generate_arc_task(int(seed))
+            if task.test_outputs is None:
+                raise AuditError(f"ARC audit task {task.task_id} has no ground-truth test_outputs")
+
+            raw_entry = claims_raw[skey]
+            # Accept either {"predictions": [grid, ...]} or a raw list of grids
+            if isinstance(raw_entry, dict):
+                raw_preds = raw_entry.get("predictions")
+            else:
+                raw_preds = raw_entry
+            if not isinstance(raw_preds, list) or len(raw_preds) != len(task.test_outputs):
+                raise AuditError(
+                    f"seed {seed}: expected {len(task.test_outputs)} predicted test grid(s)"
+                )
+            norm_preds = []
+            for gi, rg in enumerate(raw_preds):
+                try:
+                    norm_preds.append(normalize_grid(rg))
+                except ValueError as exc:
+                    raise AuditError(f"seed {seed} grid {gi}: invalid grid ({exc})") from exc
+
+            matched = all(p == t for p, t in zip(norm_preds, task.test_outputs))
+            if matched:
+                exact_total += 1
+            per_seed.append(
+                {
+                    "seed": int(seed),
+                    "task_id": task.task_id,
+                    "family": task.family,
+                    "exact": matched,
+                }
+            )
+
+        score = exact_total / len(seeds)
+        return AuditResult(
+            score=score,
+            verified_count=len(seeds),
+            total_count=len(seeds),
+            details={
+                "backend": self.name,
+                "exact_matches": exact_total,
+                "n_seeds": len(seeds),
+                "per_seed": per_seed,
+            },
+        )
+
+    def check_certificates(
+        self,
+        proposal_dir: Path,
+        policy: Policy,
+        claims_raw: Any,
+        *,
+        verify_lean: bool | None = None,
+        audit_result: AuditResult | None = None,
+    ) -> tuple[list[str], int]:
+        del verify_lean
+        cert_path = Path(proposal_dir) / "audit_certificates.json"
+        if cert_path.is_symlink():
+            return (["audit_certificates.json must not be a symlink"], 0)
+        if audit_result is not None and audit_result.details.get("backend") == self.name:
+            return ([], audit_result.verified_count)
+        try:
+            res = self.score_proposal(proposal_dir, policy, claims_raw)
+        except AuditError as exc:
+            return ([f"arc audit verification failed: {exc}"], 0)
+        return ([], res.verified_count)
+
+
 _BACKENDS: dict[str, type[Any]] = {
     "hidden_law": HiddenLawAuditBackend,
     "hegemon_replay": HegemonReplayAuditBackend,
+    "arc_agi": ArcAuditBackend,
 }
 
 
@@ -413,6 +530,7 @@ def get_audit_backend(policy: Policy) -> AuditBackend:
 
 
 __all__ = [
+    "ArcAuditBackend",
     "AuditBackend",
     "AuditResult",
     "HegemonReplayAuditBackend",

@@ -1,0 +1,134 @@
+{
+  "benchmark": "mundaneum_1914_vs_2027_knowledge_engine",
+  "contamination_blocked": 0,
+  "cross_facet_analogies": [
+    {
+      "predicate": "structural_principle",
+      "shared_pattern": "feedback_homeostasis",
+      "subject_a": "biological_adaptation",
+      "subject_b": "cybernetic_governance",
+      "udc_a": "57",
+      "udc_b": "62"
+    },
+    {
+      "predicate": "structural_principle",
+      "shared_pattern": "wave_field_conservation",
+      "subject_a": "electromagnetism",
+      "subject_b": "plate_tectonics",
+      "udc_a": "53",
+      "udc_b": "55"
+    }
+  ],
+  "documents_accepted": 13,
+  "documents_rejected": 0,
+  "enduring_invariants_detected": 2,
+  "exact_duplicates_dropped": 0,
+  "manifest_sha256": "d519a237125d59af5e2ac17eefd357b801c18dbd71f4d0d77627489e8b80c632",
+  "mdl_summary": {
+    "claim_count": 17,
+    "mdl_compression_ratio_x": 1.8,
+    "raw_corpus_bytes": 2279,
+    "structured_claim_bytes": 1266
+  },
+  "near_duplicates_dropped": 0,
+  "paradigm_shifts": [
+    {
+      "belief_1914": "cooling_crust_contraction",
+      "belief_2027": "plate_tectonics_mantle_convection",
+      "is_paradigm_shift": true,
+      "kl_surprise_bits": 3.7844,
+      "predicate": "mechanism",
+      "sources_1914": [
+        "eb1911_geology_002"
+      ],
+      "sources_2027": [
+        "wiki2027_plate_tectonics"
+      ],
+      "subject": "continental_motion",
+      "udc_code": "55"
+    },
+    {
+      "belief_1914": "luminiferous_aether",
+      "belief_2027": "vacuum_quantum_electromagnetic_field",
+      "is_paradigm_shift": true,
+      "kl_surprise_bits": 3.7844,
+      "predicate": "medium",
+      "sources_1914": [
+        "eb1911_aether_001"
+      ],
+      "sources_2027": [
+        "wiki2027_relativity_qft"
+      ],
+      "subject": "light_propagation",
+      "udc_code": "53"
+    },
+    {
+      "belief_1914": "antisepsis_and_sera",
+      "belief_2027": "targeted_antibiotics_and_vaccines",
+      "is_paradigm_shift": true,
+      "kl_surprise_bits": 3.7807,
+      "predicate": "primary_therapy",
+      "sources_1914": [
+        "gutenberg_bacteriology_1912"
+      ],
+      "sources_2027": [
+        "wiki2027_antibiotics"
+      ],
+      "subject": "bacterial_infection_treatment",
+      "udc_code": "61"
+    },
+    {
+      "belief_1914": "plum_pudding_electron_sphere",
+      "belief_2027": "quantum_nuclear_quark_standard_model",
+      "is_paradigm_shift": true,
+      "kl_surprise_bits": 3.7102,
+      "predicate": "model",
+      "sources_1914": [
+        "eb1911_atom_003"
+      ],
+      "sources_2027": [
+        "wiki2027_standard_model"
+      ],
+      "subject": "atomic_structure",
+      "udc_code": "53"
+    },
+    {
+      "belief_1914": "natural_selection",
+      "belief_2027": "natural_selection",
+      "is_paradigm_shift": false,
+      "kl_surprise_bits": 0.0,
+      "predicate": "mechanism",
+      "sources_1914": [
+        "gutenberg_darwin_1859"
+      ],
+      "sources_2027": [
+        "wiki2027_evolution_dna"
+      ],
+      "subject": "biological_adaptation",
+      "udc_code": "57"
+    },
+    {
+      "belief_1914": "maxwell_equations",
+      "belief_2027": "maxwell_equations",
+      "is_paradigm_shift": false,
+      "kl_surprise_bits": 0.0,
+      "predicate": "governing_law",
+      "sources_1914": [
+        "eb1911_aether_001"
+      ],
+      "sources_2027": [
+        "wiki2027_relativity_qft"
+      ],
+      "subject": "electromagnetism",
+      "udc_code": "53"
+    }
+  ],
+  "paradigm_shifts_detected": 4,
+  "shards_manifest": null,
+  "shared_concepts_compared": 6,
+  "udc_main_class_counts": {
+    "0": 3,
+    "5": 8,
+    "6": 3
+  }
+}
