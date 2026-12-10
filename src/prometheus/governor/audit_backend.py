@@ -432,6 +432,9 @@ class ArcAuditBackend:
         cfg = dict(policy.audit_config or {})
         task_dir_raw = cfg.get("task_dir")
         task_dir = Path(task_dir_raw) if task_dir_raw else None
+        seed_task_ids = cfg.get("seed_task_ids") or {}
+        if not isinstance(seed_task_ids, dict):
+            raise AuditError("policy.audit_config.seed_task_ids must be an object")
 
         exact_total = 0
         per_seed: list[dict[str, Any]] = []
@@ -440,7 +443,10 @@ class ArcAuditBackend:
             if skey not in claims_raw:
                 raise AuditError(f"missing ARC audit prediction for seed {seed}")
             if task_dir is not None:
-                tpath = task_dir / f"{seed}.json"
+                fname = str(seed_task_ids.get(skey, skey))
+                if not fname or "/" in fname or "\\" in fname or ".." in fname:
+                    raise AuditError(f"invalid ARC task filename in policy: {fname!r}")
+                tpath = task_dir / f"{fname}.json"
                 if tpath.is_symlink() or not tpath.is_file():
                     raise AuditError(f"ARC task file missing or symlinked: {tpath}")
                 task = load_arc_json(tpath)

@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Prometheus v1 Observatory — —</title>
+<style>
+  :root { --bg:#0e1117; --card:#161b22; --fg:#e6edf3; --muted:#8b949e; --border:#30363d;
+           --ok:#2ea043; --warn:#d29922; --danger:#f85149; --accent:#58a6ff; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--fg);
+          font:14px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif; }
+  h1,h2 { margin:0 0 12px; font-weight:600; }
+  h1 { font-size:20px; display:flex; align-items:center; gap:12px; }
+  h2 { font-size:15px; color:var(--accent); margin-top:4px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:16px; }
+  .kv { display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid #21262d; }
+  .kv:last-child { border-bottom:none; }
+  .muted { color:var(--muted); }
+  .pill { display:inline-block; padding:2px 8px; border-radius:12px; font-size:12px; font-weight:600; }
+  .pill.ok { background:rgba(46,160,67,.2); color:#3fb950; }
+  .pill.warn { background:rgba(210,153,34,.2); color:#e3b341; }
+  .pill.danger { background:rgba(248,81,73,.2); color:#ff7b72; }
+  .pill.muted { background:#21262d; color:var(--muted); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th,td { text-align:left; padding:7px 8px; border-bottom:1px solid #21262d; vertical-align:middle; }
+  th { color:var(--muted); font-weight:600; }
+  .bar { display:inline-block; width:90px; height:8px; background:#21262d; border-radius:4px; overflow:hidden; vertical-align:middle; margin-left:6px; }
+  .bar-fill { height:100%; background:var(--accent); }
+  .stack { display:grid; gap:16px; }
+  .chart-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:12px; }
+  .obs-chart { display:block; max-width:100%; }
+  .chart-empty { padding:18px; border:1px dashed var(--border); border-radius:6px; text-align:center; font-size:12px; }
+  .diff-item { border-bottom:1px solid #21262d; padding:6px 0; }
+  .diff-item summary { cursor:pointer; }
+  .diff-pre { margin:8px 0 0; padding:10px; background:#0d1117; border:1px solid #21262d; border-radius:6px; overflow-x:auto; font-size:12px; line-height:1.4; }
+</style>
+</head>
+<body>
+  <h1>Prometheus v1 Observatory <span class="pill warn">NO_HEARTBEAT</span> <span class="pill ok">AUDIT: VERIFIED</span></h1>
+  <p class="muted">Run: <strong>—</strong> &middot; Exchange: <code>/tmp/tmpoq8llb21/overnight-v010</code> &middot; Auto-refresh paused (<a href="/?refresh=30" style="color:var(--accent)">resume 30s</a>) &middot; <a href="/api/snapshot" style="color:var(--accent)">JSON</a></p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Heartbeat &amp; Kill Switch</h2>
+      <div class="kv"><span class="muted">Present</span><span>no</span></div>
+      <div class="kv"><span class="muted">Counter</span><span>—</span></div>
+      <div class="kv"><span class="muted">Halt flag</span><span>false</span></div>
+      <div class="kv"><span class="muted">Expires in</span><span>—</span></div>
+      <div class="kv"><span class="muted">Signature</span><span>unchecked (no pubkey)</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Governor State</h2>
+      <div class="kv"><span class="muted">Generation</span><span>—</span></div>
+      <div class="kv"><span class="muted">Audit score</span><span>—</span></div>
+      <div class="kv"><span class="muted">Proxy score</span><span>—</span></div>
+      <div class="kv"><span class="muted">Approvals / Vetoes</span><span>— / —</span></div>
+      <div class="kv"><span class="muted">Audit worlds</span><span>—</span></div>
+      <div class="kv"><span class="muted">Proof-carrying policy</span><span>optional</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Runtime Checkpoint</h2>
+      <div class="kv"><span class="muted">Episodes</span><span>—</span></div>
+      <div class="kv"><span class="muted">Accuracy</span><span>—</span></div>
+      <div class="kv"><span class="muted">Budget spent</span><span>—</span></div>
+      <div class="kv"><span class="muted">Pending proposals</span><span>0</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Cognitive Core &amp; MDL Memory</h2>
+      <div class="kv"><span class="muted">Cognitive episodes</span><span>—</span></div>
+      <div class="kv"><span class="muted">Mean budget / ep</span><span>—</span></div>
+      <div class="kv"><span class="muted">Mean entropy (bits)</span><span>—</span></div>
+      <div class="kv"><span class="muted">Early-stop rate</span><span>—</span></div>
+      <div class="kv"><span class="muted">Mean MDL gain (bits)</span><span>—</span></div>
+      <div class="kv"><span class="muted">Assemblies / consolidated</span><span>— / —</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Ashby Ultrastability &amp; Analogy Transfer</h2>
+      <div class="kv"><span class="muted">Homeostasis</span><span class="pill muted">—</span></div>
+      <div class="kv"><span class="muted">Stress triggers / proposals</span><span>— / —</span></div>
+      <div class="kv"><span class="muted">Active stress channels</span><span>none</span></div>
+      <div class="kv"><span class="muted">Analogy hint rate</span><span>—</span></div>
+      <div class="kv"><span class="muted">Total analogy hints</span><span>—</span></div>
+      <div class="kv"><span class="muted">Mean analogy confidence</span><span>—</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Phase 3: Law-Shift &amp; Pinned Multi-Gen</h2>
+      <div class="kv"><span class="muted">Law-shift static post-acc</span><span>—</span></div>
+      <div class="kv"><span class="muted">Law-shift adapted post-acc</span><span>— (—)</span></div>
+      <div class="kv"><span class="muted">Surprise detection rate</span><span>—</span></div>
+      <div class="kv"><span class="muted">Multi-gen progress</span><span>— / —</span></div>
+      <div class="kv"><span class="muted">Multi-gen approvals / vetoes</span><span>— / —</span></div>
+      <div class="kv"><span class="muted">Pareto frontier</span><span>—</span></div>
+      <div class="kv"><span class="muted">Pinned models</span><span><code>—</code></span></div>
+    </div>
+
+    <div class="card">
+      <h2>Phase 4: Closed-Loop Formal Proofs</h2>
+      <div class="kv"><span class="muted">Verified / Total certs</span><span>— / —</span></div>
+      <div class="kv"><span class="muted">Verification rate</span><span>—</span></div>
+      <div class="kv"><span class="muted">Proved / Refuted laws</span><span>— / —</span></div>
+      <div class="kv"><span class="muted">Counterexample witnesses</span><span>—</span></div>
+      <div class="kv"><span class="muted">Contradicted claims</span><span>—</span></div>
+      <div class="kv"><span class="muted">Mean coverage (op / f)</span><span>— / —</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Cryptographic Audit Integrity</h2>
+      <div class="kv"><span class="muted">Verdict</span><span class="pill ok">VERIFIED</span></div>
+      <div class="kv"><span class="muted">Checks passed</span><span>6 / 6</span></div>
+      <div class="kv"><span class="muted">Public key loaded</span><span>no</span></div>
+      <div class="kv"><span class="muted">Integrity errors</span><span>0</span></div>
+      <details class="diff-item"><summary>Integrity checks (6/6 passed, 0 errors)</summary><table><thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead><tbody><tr><td><code>public_key</code></td><td><span class="pill ok">PASS</span></td><td>no public key found (signatures unchecked)</td></tr><tr><td><code>event_logs</code></td><td><span class="pill ok">PASS</span></td><td>0 log(s), 0 record(s) verified</td></tr><tr><td><code>heartbeat</code></td><td><span class="pill ok">PASS</span></td><td>not present</td></tr><tr><td><code>approval_tokens</code></td><td><span class="pill ok">PASS</span></td><td>0 approved, 0 vetoed</td></tr><tr><td><code>proposal_bundles</code></td><td><span class="pill ok">PASS</span></td><td>0 approved bundle(s) hash-verified</td></tr><tr><td><code>generation_lineage</code></td><td><span class="pill ok">PASS</span></td><td>contiguous lineage gen 0 -&gt; 0</td></tr></tbody></table></details>
+    </div>
+  </div>
+
+  <div class="stack">
+    
+    
+    <div class="card"><h2>Hegemon Long-Horizon Gauntlet (v0.10) <span class="pill ok">24/35 scenarios</span></h2><div class="grid" style="margin-bottom:8px"><div><div class="kv"><span class="muted">Micro 150t lead / alive</span><span>50.0% / 100.0%</span></div><div class="kv"><span class="muted">Classic 1991 bugs_fired</span><span>0</span></div></div><div><div class="kv"><span class="muted">4-Civ FFA / Sim alive</span><span>100.0% / 100.0%</span></div><div class="kv"><span class="muted">Governed Multi-Gen</span><span>Gen 0 → 4 (VERIFIED)</span></div></div></div><table><thead><tr><th>Scenario</th><th>Solved</th><th>Mean Turns</th><th>Mean Score</th></tr></thead><tbody><tr><td><code>barbarian_siege</code></td><td><strong>5/5</strong></td><td>25.0</td><td>4.0</td></tr><tr><td><code>border_war</code></td><td><strong>3/5</strong></td><td>11.4</td><td>1580.8</td></tr><tr><td><code>one_city</code></td><td><strong>3/5</strong></td><td>121.2</td><td>587.6</td></tr><tr><td><code>pure_diplomacy</code></td><td><strong>0/5</strong></td><td>80.0</td><td>10.2</td></tr><tr><td><code>settle</code></td><td><strong>3/5</strong></td><td>60.0</td><td>8.0</td></tr><tr><td><code>space_race</code></td><td><strong>5/5</strong></td><td>6.0</td><td>28.0</td></tr><tr><td><code>tech_race</code></td><td><strong>5/5</strong></td><td>120.0</td><td>13.6</td></tr></tbody></table></div>
+    <div class="card"><h2>Official ARC-AGI-1 (400 Train + 400 Blind Eval) &amp; Governed Evolution <span class="pill ok">Train 25.8% pass@2</span></h2><div class="grid" style="margin-bottom:8px"><div><div class="kv"><span class="muted">Train pass@1 / pass@2</span><span>102/400 (25.5%) / 103/400 (25.8%)</span></div><div class="kv"><span class="muted">Blind Eval pass@1 / pass@2</span><span>39/400 (9.8%) / 40/400 (10.0%)</span></div></div><div><div class="kv"><span class="muted">Wake-Sleep speedup / hits</span><span>1.0× / 31</span></div><div class="kv"><span class="muted">Governed ARC Gen / Audit</span><span>Gen 0 → 5 (23.2% → 26.3%)</span></div></div></div></div>
+    <div class="card"><h2>Prometheus (Ashby/Beer/Friston/Good/Hofstadter) vs. Autoregressive <span class="pill ok">4/4 domains won</span></h2><div class="grid" style="margin-bottom:8px"><div><div class="kv"><span class="muted">Mean Autoregressive</span><span>25.5%</span></div><div class="kv"><span class="muted">Mean Prometheus</span><span>88.7%</span></div></div><div><div class="kv"><span class="muted">Beer VSM (S1–S5)</span><span>4 S1 units, 0 S2 damped, 2 S3* audits</span></div><div class="kv"><span class="muted">S5 Vetoes / Algedonic Red</span><span>0 / 0</span></div></div></div><table><thead><tr><th>Domain</th><th>Metric</th><th>Tasks</th><th>Autoregressive</th><th>Prometheus</th><th>Gain</th></tr></thead><tbody><tr><td><code>hidden_law</code></td><td><code>law_accuracy</code></td><td>12</td><td>52.1%</td><td>96.9%</td><td><span class="pill ok">+44.8%</span></td></tr><tr><td><code>arc_agi</code></td><td><code>exact_match</code></td><td>16</td><td>6.2%</td><td>100.0%</td><td><span class="pill ok">+93.8%</span></td></tr><tr><td><code>hegemon</code></td><td><code>composite_score</code></td><td>4</td><td>37.5%</td><td>57.8%</td><td><span class="pill ok">+20.3%</span></td></tr><tr><td><code>translation</code></td><td><code>exact_match</code></td><td>16</td><td>6.2%</td><td>100.0%</td><td><span class="pill ok">+93.8%</span></td></tr></tbody></table></div>
+    <div class="card"><h2>Mundaneum Knowledge Engine (1914 Harris vs. 2027 Wikimedia) <span class="pill ok">13 curated docs</span></h2><div class="grid" style="margin-bottom:8px"><div><div class="kv"><span class="muted">Paradigm shifts / Invariants</span><span>4 / 2</span></div><div class="kv"><span class="muted">Contamination blocked</span><span>0</span></div></div><div><div class="kv"><span class="muted">Cross-facet UDC analogies</span><span>2</span></div><div class="kv"><span class="muted">Manifest SHA-256</span><span><code>d519a237125d59af…</code></span></div></div></div><table><thead><tr><th>UDC</th><th>Concept</th><th>1914 Harris Belief</th><th>2027 Wikimedia Belief</th><th>KL Surprise</th><th>Status</th></tr></thead><tbody><tr><td><code>55</code></td><td><code>continental_motion</code></td><td>cooling_crust_contraction</td><td>plate_tectonics_mantle_convection</td><td>3.78 b</td><td><span class="pill warn">SHIFT</span></td></tr><tr><td><code>53</code></td><td><code>light_propagation</code></td><td>luminiferous_aether</td><td>vacuum_quantum_electromagnetic_field</td><td>3.78 b</td><td><span class="pill warn">SHIFT</span></td></tr><tr><td><code>61</code></td><td><code>bacterial_infection_treatment</code></td><td>antisepsis_and_sera</td><td>targeted_antibiotics_and_vaccines</td><td>3.78 b</td><td><span class="pill warn">SHIFT</span></td></tr><tr><td><code>53</code></td><td><code>atomic_structure</code></td><td>plum_pudding_electron_sphere</td><td>quantum_nuclear_quark_standard_model</td><td>3.71 b</td><td><span class="pill warn">SHIFT</span></td></tr><tr><td><code>57</code></td><td><code>biological_adaptation</code></td><td>natural_selection</td><td>natural_selection</td><td>0.00 b</td><td><span class="pill ok">INVARIANT</span></td></tr><tr><td><code>53</code></td><td><code>electromagnetism</code></td><td>maxwell_equations</td><td>maxwell_equations</td><td>0.00 b</td><td><span class="pill ok">INVARIANT</span></td></tr></tbody></table></div>
+    
+    
+    
+    
+    <div class="card">
+      <h2>Offline Telemetry &amp; EssentialBounds Charts</h2>
+      <div class="chart-grid">
+        <div><div class="chart-empty muted">Confidence &amp; Rolling Accuracy vs EssentialBound: no telemetry points yet.</div></div>
+        <div><div class="chart-empty muted">Budget Fraction &amp; Entropy vs EssentialBound: no telemetry points yet.</div></div>
+        <div><div class="chart-empty muted">Bayesian Surprise (nats) vs EssentialBound: no telemetry points yet.</div></div>
+        <div><div class="chart-empty muted">Generation progression: no scored generations yet.</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Variant &amp; Generation Diffs</h2>
+      <p class="muted">No proposal bundles found to diff yet.</p>
+    </div>
+
+    <div class="card">
+      <h2>Foundation-Model Bake-off Leaderboard</h2>
+      <table>
+        <thead><tr><th>Model</th><th>Episodes</th><th>Accuracy</th><th>Errors</th><th>Mean Latency</th></tr></thead>
+        <tbody><tr><td colspan="5" class="muted">No bake-off checkpoints found.</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Lean 4 Prover Bake-off Leaderboard &amp; Per-Theorem Diagnostics</h2>
+      <table>
+        <thead><tr><th>Prover</th><th>Toolchain</th><th>Proved</th><th>Pass Rate</th><th>Mean Latency</th></tr></thead>
+        <tbody><tr><td colspan="5" class="muted">No Lean 4 prover checkpoints found.</td></tr></tbody>
+      </table>
+      
+    </div>
+
+    <div class="card">
+      <h2>Governor Decisions &amp; Lineage</h2>
+      <table>
+        <thead><tr><th>Proposal</th><th>Gen</th><th>Decision</th><th>Audit</th><th>Proxy</th><th>Reasons</th></tr></thead>
+        <tbody><tr><td colspan="6" class="muted">No decisions recorded yet.</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Audit Log Integrity</h2>
+        <table>
+          <thead><tr><th>Log</th><th>Records</th><th>Status</th></tr></thead>
+          <tbody><tr><td colspan="3" class="muted">No event logs found.</td></tr></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Pending Proposals</h2>
+        <table>
+          <thead><tr><th>Name</th><th>Gen</th><th>Ready</th><th>Claims</th></tr></thead>
+          <tbody><tr><td colspan="4" class="muted">No pending proposals.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Checkpoint Per-Law Accuracy</h2>
+      <table>
+        <thead><tr><th>Law</th><th>Accuracy</th><th>Bar</th></tr></thead>
+        <tbody><tr><td colspan="3" class="muted">No episode checkpoint yet.</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</body>
+</html>

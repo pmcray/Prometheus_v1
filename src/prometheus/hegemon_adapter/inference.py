@@ -199,9 +199,14 @@ class StrategicBelief:
     map_regime: str
     map_opponent: str
     mean_confidence: float
+    rival_map_archetypes: dict[int, str] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.rival_map_archetypes is None:
+            object.__setattr__(self, "rival_map_archetypes", {})
 
     def to_summary_dict(self) -> dict[str, object]:
-        return {
+        out: dict[str, object] = {
             "regime_probs": {k: round(v, 4) for k, v in self.regime_probs.items()},
             "opponent_probs": {k: round(v, 4) for k, v in self.opponent_probs.items()},
             "entropy_bits": round(self.entropy_bits, 4),
@@ -211,6 +216,9 @@ class StrategicBelief:
             "map_opponent": self.map_opponent,
             "mean_confidence": round(self.mean_confidence, 4),
         }
+        if self.rival_map_archetypes:
+            out["rival_map_archetypes"] = {str(k): v for k, v in sorted(self.rival_map_archetypes.items())}
+        return out
 
 
 @dataclass(frozen=True)
@@ -234,6 +242,7 @@ class StrategicActiveInference:
         self._surprises: list[float] = []
         self._changepoints: int = 0
         self._step_count: int = 0
+        self._rival_posteriors: dict[int, list[float]] = {}
 
     def reset(
         self,
@@ -255,6 +264,7 @@ class StrategicActiveInference:
         self._surprises = []
         self._changepoints = 0
         self._step_count = 0
+        self._rival_posteriors = {}
 
     def blend_prior(
         self,
@@ -312,11 +322,11 @@ class StrategicActiveInference:
                 ll[idx["climate_breakdown"]] -= 0.9
                 ll[idx["earth_park"]] -= 1.1
 
-        # 3. Early warming / sun indicator
-        if obs.warming_bouts > 0 or obs.sun_indicator >= 2:
-            ll[idx["climate_breakdown"]] += 1.4
-            ll[idx["nuclear_armageddon"]] += 0.7
-            ll[idx["earth_park"]] += 0.6
+        # 3. Early warming / sun indicator / climate clue
+        if obs.warming_bouts > 0 or obs.sun_indicator >= 2 or obs.seen_climate_clue:
+            ll[idx["climate_breakdown"]] += 1.6
+            ll[idx["nuclear_armageddon"]] += 0.5
+            ll[idx["earth_park"]] += 0.4
 
         # 4. Circumnavigation bonus
         if obs.circumnavigation_score > 0:
@@ -349,19 +359,23 @@ class StrategicActiveInference:
         if obs.wonder_score > 0 and obs.wonder_score % 40 == 0 and obs.wonder_score >= 40:
             ll[idx["earth_park"]] += 0.55
 
-        # 7. Weak Occam preference for classic_standard when many turns pass with no variant signal
+        # 7. Weak Occam preference for classic_standard only after genuine mid-game
+        #    evidence has accumulated without any variant-specific signal
         if (
-            obs.turn >= 6
+            obs.turn >= 18
+            and obs.own_techs >= 3
             and obs.peace_score == 0
             and obs.circumnavigation_score == 0
             and not obs.seen_new_units
             and not obs.seen_tech_tree_advances
             and not obs.seen_singularity_clues
             and not obs.seen_early_nuclear_clue
+            and not obs.seen_no_sdi_clue
+            and not obs.seen_climate_clue
             and obs.polluted_seen == 0
         ):
             ll[idx["classic_standard"]] += 0.14
-            ll[idx["earth_park"]] -= 0.30
+            ll[idx["earth_park"]] -= 0.35
 
         return ll
 
@@ -370,18 +384,27 @@ class StrategicActiveInference:
         ll = [0.0] * _N_OPPONENTS
         idx = {name: i for i, name in enumerate(OPPONENT_ARCHETYPES)}
 
+        # Separate non-barbarian enemy units from barbarian raiders
+        rival_vis_units = max(0, obs.visible_enemy_units - obs.barbarian_units_seen)
+
         if obs.visible_enemy_sea_units > 0:
-            ll[idx["seafaring_raider"]] += 2.0
+            ll[idx["seafaring_raider"]] += 2.2
             ll[idx["aggressive_conqueror"]] += 0.4
             ll[idx["passive_idle"]] -= 1.2
 
-        if obs.at_war_rivals > 0 or obs.visible_enemy_units >= 2:
+        if obs.threatened_cities > 0 and rival_vis_units > 0:
+            ll[idx["aggressive_conqueror"]] += 1.8
+            ll[idx["seafaring_raider"]] += 0.9
+            ll[idx["peaceful_builder"]] -= 0.6
+            ll[idx["passive_idle"]] -= 1.6
+
+        if obs.at_war_rivals > 0 or rival_vis_units >= 2:
             ll[idx["aggressive_conqueror"]] += 1.4
             ll[idx["seafaring_raider"]] += 0.8
             ll[idx["random_erratic"]] += 0.2
             ll[idx["peaceful_builder"]] -= 0.4
             ll[idx["passive_idle"]] -= 1.4
-        elif obs.visible_enemy_units == 1:
+        elif rival_vis_units == 1:
             ll[idx["aggressive_conqueror"]] += 0.5
             ll[idx["peaceful_builder"]] += 0.5
             ll[idx["random_erratic"]] += 0.3
@@ -396,12 +419,50 @@ class StrategicActiveInference:
             ll[idx["peaceful_builder"]] += 0.9
             ll[idx["passive_idle"]] -= 0.8
 
-        if obs.turn >= 8 and obs.known_rivals == 0 and obs.explored_fraction >= 0.20:
-            ll[idx["passive_idle"]] += 0.45
-            ll[idx["peaceful_builder"]] += 0.25
-            ll[idx["aggressive_conqueror"]] -= 0.25
+        if obs.turn >= 14 and obs.known_rivals == 0 and obs.explored_fraction >= 0.25:
+            ll[idx["passive_idle"]] += 0.35
+            ll[idx["peaceful_builder"]] += 0.30
+            ll[idx["aggressive_conqueror"]] -= 0.20
 
         return ll
+
+    def _update_rival_posteriors(self, obs: StrategicObservation) -> None:
+        """Track an independent Bayesian opponent-archetype posterior per visible rival."""
+        idx = {name: i for i, name in enumerate(OPPONENT_ARCHETYPES)}
+        ff = max(0.2, min(1.0, float(self.params.forgetting_factor)))
+        u = 1.0 / _N_OPPONENTS
+        for r_idx, at_war, is_peace, vis_u, vis_c, vis_sea in obs.rivals_detail:
+            post = self._rival_posteriors.get(r_idx, [u] * _N_OPPONENTS)
+            ll = [0.0] * _N_OPPONENTS
+            if vis_sea > 0:
+                ll[idx["seafaring_raider"]] += 2.2
+                ll[idx["passive_idle"]] -= 1.2
+            if at_war or vis_u >= 2:
+                ll[idx["aggressive_conqueror"]] += 1.5
+                ll[idx["seafaring_raider"]] += 0.7
+                ll[idx["peaceful_builder"]] -= 0.5
+                ll[idx["passive_idle"]] -= 1.5
+            elif vis_u == 1:
+                ll[idx["aggressive_conqueror"]] += 0.4
+                ll[idx["peaceful_builder"]] += 0.5
+                ll[idx["passive_idle"]] -= 0.6
+            if is_peace and not at_war:
+                ll[idx["peaceful_builder"]] += 1.2
+                ll[idx["aggressive_conqueror"]] -= 0.7
+            if vis_c > 0 and not at_war:
+                ll[idx["peaceful_builder"]] += 0.9
+                ll[idx["passive_idle"]] -= 0.9
+            mx = max(ll)
+            lik = [math.exp(max(-12.0, x - mx)) for x in ll]
+            tempered = [ff * p + (1.0 - ff) * u for p in post]
+            self._rival_posteriors[r_idx] = _normalise([tempered[i] * lik[i] for i in range(_N_OPPONENTS)])
+
+    def rival_beliefs(self) -> dict[int, dict[str, float]]:
+        """Return per-rival opponent-archetype posterior distributions."""
+        return {
+            r_idx: {OPPONENT_ARCHETYPES[i]: post[i] for i in range(_N_OPPONENTS)}
+            for r_idx, post in sorted(self._rival_posteriors.items())
+        }
 
     def observe(self, obs: StrategicObservation) -> float:
         """Assimilate one fog-safe turn observation; return Bayesian surprise (nats)."""
@@ -446,6 +507,8 @@ class StrategicActiveInference:
         tempered = [ff * p + (1.0 - ff) * u for p in self._joint]
         unnorm = [tempered[i] * joint_lik[i] for i in range(_N_JOINT)]
         self._joint = _normalise(unnorm)
+        if obs.rivals_detail:
+            self._update_rival_posteriors(obs)
         return surprise
 
     def belief(self) -> StrategicBelief:
@@ -471,6 +534,10 @@ class StrategicActiveInference:
         cert_r = 1.0 - (h_r / max_h_r)
         cert_o = 1.0 - (h_o / max_h_o)
         mean_conf = 0.5 + 0.5 * (0.55 * cert_r + 0.45 * cert_o)
+        rival_maps = {
+            r_idx: OPPONENT_ARCHETYPES[max(range(_N_OPPONENTS), key=lambda i: post[i])]
+            for r_idx, post in sorted(self._rival_posteriors.items())
+        }
         return StrategicBelief(
             regime_probs=r_probs,
             opponent_probs=o_probs,
@@ -481,6 +548,7 @@ class StrategicActiveInference:
             map_regime=map_r,
             map_opponent=map_o,
             mean_confidence=min(1.0, max(0.5, mean_conf)),
+            rival_map_archetypes=rival_maps,
         )
 
     def score_roles(
@@ -504,14 +572,34 @@ class StrategicActiveInference:
                 prag += op * _OPPONENT_ROLE_MODIFIER[o_name][role]
             prag = max(0.05, min(1.35, prag))
 
-            # Context modulation strictly from fog-safe StrategicObservation
+            # Context & game-phase modulation strictly from fog-safe StrategicObservation
+            if obs.turn < 35:
+                if role in ("found_city", "expand"):
+                    prag += 0.20
+                elif role == "explore":
+                    prag += 0.12
+            elif obs.turn < 110:
+                if role in ("science", "economy"):
+                    prag += 0.12
+            else:
+                if role in ("science", "wonder"):
+                    prag += 0.18
+                if role == "clean_pollution" and (obs.polluted_seen > 0 or obs.warming_bouts > 0):
+                    prag += 0.30
+
             if role == "found_city" and obs.own_cities < 3:
                 prag += 0.25
-            if role == "clean_pollution" and obs.polluted_seen > 0:
+            if role == "clean_pollution" and (obs.polluted_seen > 0 or obs.warming_bouts > 0):
                 prag += 0.35
-            if role == "defend" and obs.visible_enemy_units > 0:
+            if role == "defend" and (obs.visible_enemy_units > 0 or obs.threatened_cities > 0):
+                prag += 0.25 + (0.25 if obs.threatened_cities > 0 else 0.0)
+            if role == "military" and obs.threatened_cities > 0:
+                prag += 0.20
+            if role == "naval_explore" and obs.own_sea_units == 0 and (
+                bel.regime_probs["circumnavigation"] > 0.20 or obs.own_coastal_cities > 0
+            ):
                 prag += 0.25
-            if role == "naval_explore" and obs.own_sea_units == 0 and bel.regime_probs["circumnavigation"] > 0.25:
+            if role == "science" and obs.own_spaceship_parts > 0:
                 prag += 0.30
 
             # Epistemic value: proportional to current regime & opponent entropy

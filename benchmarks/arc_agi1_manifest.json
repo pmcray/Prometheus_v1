@@ -1,0 +1,27 @@
+{
+  "content_hash_overlap_count": 1,
+  "cross_split_duplicate_hashes": {
+    "fc5436bdcbc0e8e85f97b3bc8da562a892700148c7a9d6c2c0ce86e65eda6133": [
+      [
+        "training",
+        "40853293"
+      ],
+      [
+        "evaluation",
+        "070dd51e"
+      ]
+    ]
+  },
+  "id_overlap_count": 0,
+  "source": "/home/pmc/Prometheus_v0_PoC/data/arc",
+  "splits": {
+    "evaluation": {
+      "count": 400,
+      "sha256_of_manifest": "a97adeb9cb384e9f918f675ead1ec7677bd4506086faae57d9ce22e3a5a38d11"
+    },
+    "training": {
+      "count": 400,
+      "sha256_of_manifest": "48d567e5bd5e1f946ddaab3fd98e6a1d89ffdc83199a50384c3a065573cde72c"
+    }
+  }
+}

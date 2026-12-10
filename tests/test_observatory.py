@@ -189,3 +189,66 @@ def test_http_server_and_cli_snapshot(setup, capsys):
     assert rc == 0
     parsed = json.loads(capsys.readouterr().out)
     assert parsed["state"]["generation"] == 0
+
+
+def test_observatory_renders_v010_hegemon_gauntlet_and_arc_official_cards(tmp_path: Path):
+    from prometheus.observatory.collector import collect_snapshot
+    from prometheus.observatory.report import build_run_report_markdown
+    from prometheus.observatory.server import render_dashboard_html
+
+    ex = tmp_path / "exchange"
+    ex.mkdir()
+    (ex / "hegemon_gauntlet.json").write_text(
+        json.dumps({
+            "benchmark": "hegemon_long_horizon_gauntlet_v010",
+            "tracks": {
+                "track_a_scenarios": {
+                    "total_solved": 24,
+                    "total_episodes": 35,
+                    "overall_solve_rate": 0.6857,
+                    "scenarios_with_solves": 6,
+                    "total_scenarios": 7,
+                    "per_scenario": {"space_race": {"solved": 5, "total": 5, "mean_turns": 6.0, "mean_score": 28.0}},
+                },
+                "track_b_micro_150": {"overall": {"lead_rate": 0.5, "alive_rate": 1.0}},
+                "track_c_classic_150": {"max_turns": 150, "fixed_overall": {"composite_score": 0.4169}, "classic_1991": {"total_bugs_fired": 0}},
+                "track_e_multipolar_and_simultaneous": {"ffa_4civ_micro": {"alive_rate": 1.0}, "simultaneous_micro": {"alive_rate": 1.0, "lead_rate": 0.6667}, "vsm_total_steps": 900},
+                "track_f_governed_multigen": {"run_id": "overnight-hegemon-v010", "final_generation": 4, "final_audit_score": 0.5271, "verify_integrity_ok": True},
+            },
+        }),
+        encoding="utf-8",
+    )
+    (ex / "arc_official_eval.json").write_text(
+        json.dumps({
+            "training": {"n_tasks": 400, "prometheus_pass1": 102, "prometheus_pass1_rate": 0.255, "prometheus_pass2": 103, "prometheus_pass2_rate": 0.2575, "autoregressive_pass1_rate": 0.015},
+            "evaluation_blind": {"n_tasks": 400, "prometheus_transfer_pass1": 39, "prometheus_transfer_pass1_rate": 0.0975, "prometheus_transfer_pass2": 40, "prometheus_transfer_pass2_rate": 0.10, "transfer_search_speedup_x": 1.0, "transfer_analogy_hits": 31},
+        }),
+        encoding="utf-8",
+    )
+    (ex / "arc_governed_campaign.json").write_text(
+        json.dumps({
+            "run_id": "overnight-arc-v010",
+            "final_generation": 5,
+            "gen0_audit_score": 0.2323,
+            "final_audit_score": 0.2626,
+            "goodhart_probe_vetoed": True,
+            "verify_integrity_ok": True,
+        }),
+        encoding="utf-8",
+    )
+
+    snap = collect_snapshot(ex)
+    assert snap["hegemon_gauntlet"] is not None
+    assert snap["arc_official"] is not None
+    assert snap["arc_governed"] is not None
+
+    html = render_dashboard_html(snap)
+    assert "Hegemon Long-Horizon Gauntlet (v0.10)" in html
+    assert "Official ARC-AGI-1" in html
+    assert "space_race" in html
+
+    md = build_run_report_markdown(snap)
+    assert "Hegemon Long-Horizon" in md
+    assert "Official ARC-AGI-1" in md
+    assert "overnight-arc-v010" in md
+

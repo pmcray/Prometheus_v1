@@ -782,11 +782,17 @@ def collect_snapshot(
     # Optional MLflow SQLite runs
     mlflow_runs = _collect_mlflow_runs(prom)
 
-    # Optional multi-domain vs-Transformer, ARC, Translation & Mundaneum knowledge telemetry
+    # Optional multi-domain vs-Transformer, ARC, Translation, Hegemon Gauntlet & Mundaneum telemetry
     vs_tr_raw = _safe_read_json(ex / "vs_transformer_scorecard.json")
     vs_transformer = vs_tr_raw if isinstance(vs_tr_raw, dict) else None
     mundaneum_raw = _safe_read_json(ex / "mundaneum_report.json")
     mundaneum_report = mundaneum_raw if isinstance(mundaneum_raw, dict) else None
+    hg_gauntlet_raw = _safe_read_json(ex / "hegemon_gauntlet.json")
+    hegemon_gauntlet = hg_gauntlet_raw if isinstance(hg_gauntlet_raw, dict) else None
+    arc_off_raw = _safe_read_json(ex / "arc_official_eval.json")
+    arc_official = arc_off_raw if isinstance(arc_off_raw, dict) else None
+    arc_gov_raw = _safe_read_json(ex / "arc_governed_campaign.json")
+    arc_governed = arc_gov_raw if isinstance(arc_gov_raw, dict) else None
 
     # Optional Hegemon multi-gen checkpoint & Rust replay audit details
     hegemon_raw = _safe_read_json(ex / "hegemon_multigen_checkpoint.json")
@@ -910,6 +916,9 @@ def collect_snapshot(
         "multigen_replay": multigen_replay,
         "hegemon_multigen": hegemon_multigen,
         "hegemon_replay": hegemon_replay,
+        "hegemon_gauntlet": hegemon_gauntlet,
+        "arc_official": arc_official,
+        "arc_governed": arc_governed,
         "vs_transformer": vs_transformer,
         "mundaneum": mundaneum_report,
         "audit_integrity": audit_integrity,

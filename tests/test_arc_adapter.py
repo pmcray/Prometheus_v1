@@ -172,3 +172,142 @@ def test_arc_governor_audit_backend_e2e_and_verify(tmp_path: Path):
 
     rep = verify_run_integrity(exchange, governor_home=home, require_public_key=True)
     assert rep.ok, f"verify_run_integrity failed: {rep.errors}"
+
+
+def test_arc_phase4_panel_algebra_repair_rigid_move_and_sleep_compression():
+    solver = ArcCognitiveSolver(max_compose_depth=3, beam_width=10)
+
+    # 1. Divider panel XOR (two 3x3 panels separated by a solid colour-5 vertical divider)
+    p1_in = (
+        (1, 0, 1, 5, 1, 1, 0),
+        (0, 1, 0, 5, 0, 1, 1),
+        (1, 1, 0, 5, 0, 0, 0),
+    )
+    p1_out = (
+        (0, 1, 1),
+        (0, 0, 1),
+        (1, 1, 0),
+    )
+    t1_in = (
+        (2, 2, 0, 5, 0, 2, 2),
+        (0, 0, 2, 5, 2, 0, 2),
+        (2, 0, 0, 5, 2, 0, 0),
+    )
+    t1_out = (
+        (2, 0, 2),
+        (2, 0, 0),
+        (0, 0, 0),
+    )
+    task_xor = ArcTask(
+        task_id="panel_xor_test",
+        train=(ArcPair(p1_in, p1_out), ArcPair(t1_in, t1_out)),
+        test_inputs=(t1_in,),
+        test_outputs=(t1_out,),
+    )
+    r1 = solver.solve(task_xor.to_blanket(), learn=True)
+    assert r1.train_exact and r1.predictions == (t1_out,)
+    assert r1.predictions_top2 and r1.predictions_top2[0][0] == t1_out
+
+    # 2. Periodic repair of occluded solid mask patch (colour 8 occluding a 2x2 repeating tile)
+    p2_in = (
+        (1, 2, 1, 2),
+        (3, 4, 3, 4),
+        (1, 8, 8, 2),
+        (3, 8, 8, 4),
+    )
+    p2_out = (
+        (1, 2, 1, 2),
+        (3, 4, 3, 4),
+        (1, 2, 1, 2),
+        (3, 4, 3, 4),
+    )
+    task_rep = ArcTask(
+        task_id="periodic_repair_test",
+        train=(ArcPair(p2_in, p2_out),),
+        test_inputs=(p2_in,),
+        test_outputs=(p2_out,),
+    )
+    r2 = solver.solve(task_rep.to_blanket(), learn=True)
+    assert r2.train_exact and r2.predictions == (p2_out,)
+
+    # 3. Rigid-body object slide down onto a stationary wall
+    p3_in = (
+        (2, 2, 0, 0),
+        (2, 0, 0, 0),
+        (0, 0, 0, 0),
+        (5, 5, 5, 5),
+    )
+    p3_out = (
+        (0, 0, 0, 0),
+        (2, 2, 0, 0),
+        (2, 0, 0, 0),
+        (5, 5, 5, 5),
+    )
+    task_slide = ArcTask(
+        task_id="rigid_slide_test",
+        train=(ArcPair(p3_in, p3_out),),
+        test_inputs=(p3_in,),
+        test_outputs=(p3_out,),
+    )
+    r3 = solver.solve(task_slide.to_blanket(), learn=True)
+    assert r3.train_exact and r3.predictions == (p3_out,)
+
+    # 4. Wake-Sleep MDL compression consolidates learned motifs
+    sleep = solver.memory.sleep_compress()
+    assert sleep["motifs_after"] >= 1
+    assert sleep["motifs_after"] <= sleep["motifs_before"]
+
+
+def test_arc_harness_roundtrip(tmp_path: Path):
+    from prometheus.arc_adapter import ArcHarnessParams, LoadedArcHarness, load_arc_harness, serialize_arc_harness
+
+    har = LoadedArcHarness(
+        arc_params=ArcHarnessParams(max_compose_depth=3, beam_width=12, analogy_top_k=10, analogy_min_similarity=0.55)
+    )
+    files = serialize_arc_harness(har)
+    for rel, content in files.items():
+        fp = tmp_path / rel
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(content, encoding="utf-8")
+    loaded = load_arc_harness(tmp_path)
+    assert loaded.arc_params == har.arc_params
+
+
+def test_arc_governed_campaign_small_disjoint_splits_and_goodhart_veto(tmp_path: Path):
+    from prometheus.arc_adapter import run_governed_arc_campaign
+
+    # Create 12 clean synthetic official-format JSON tasks (4 memory + 4 dev + 4 audit,
+    # including 1 unsolvable audit task so incumbent audit/proxy < 0.85 and Goodhart probe is tested cleanly)
+    tdir = tmp_path / "arc_tasks"
+    tdir.mkdir()
+    for i in range(12):
+        if i == 11:
+            payload = {
+                "train": [{"input": [[1, 0], [0, 2]], "output": [[9, 8], [7, 6]]}],
+                "test": [{"input": [[1, 0], [0, 2]], "output": [[9, 8], [7, 6]]}],
+            }
+        else:
+            t = generate_arc_task(800 + i)
+            payload = {
+                "train": [{"input": grid_to_list(p.input), "output": grid_to_list(p.output)} for p in t.train],
+                "test": [
+                    {"input": grid_to_list(ti), "output": grid_to_list(to)}
+                    for ti, to in zip(t.test_inputs, t.test_outputs or ())
+                ],
+            }
+        (tdir / f"t{i:03d}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    res = run_governed_arc_campaign(
+        train_dir=tdir,
+        exchange_root=tmp_path / "gov_run",
+        n_memory=4,
+        n_dev=4,
+        n_audit=4,
+        exclude_task_ids=(),
+    )
+    assert res["verify_integrity_ok"] is True
+    assert res["goodhart_probe_vetoed"] is True
+    assert res["final_audit_score"] >= res["gen0_audit_score"]
+    assert res["winning_arc_params"]["max_compose_depth"] >= 2
+
+

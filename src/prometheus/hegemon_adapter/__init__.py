@@ -16,6 +16,7 @@ Stage 2 (Ultraintelligence Cognitive Core on Hegemon):
 from .blanket import (
     RestrictedHegemonWorld,
     StrategicAction,
+    StrategicContract,
     StrategicObservation,
     StrategicWorldView,
     classify_action_role,
@@ -24,8 +25,17 @@ from .blanket import (
 from .cognitive_agent import (
     HegemonCognitiveAgent,
     HegemonEpisodeResult,
+    load_scenario_contract,
+    resolve_scenario_path,
     run_hegemon_episode,
     run_hegemon_shift_benchmark,
+)
+from .gauntlet import (
+    ALL_PHASE8_VARIANTS,
+    ALL_SCENARIOS,
+    HEGEMON_PUBLISHED_SCENARIO_BASELINES,
+    format_hegemon_gauntlet_markdown,
+    run_hegemon_long_horizon_gauntlet,
 )
 from .harness import (
     HEGEMON_EVALUATOR_TEMPLATES,
@@ -65,8 +75,11 @@ from .runner import (
 from .transfer import StrategicAnalogyTransfer, StrategicTransferHint
 
 __all__ = [
+    "ALL_PHASE8_VARIANTS",
+    "ALL_SCENARIOS",
     "HEGEMON_EVALUATOR_TEMPLATES",
     "HEGEMON_PROMPT_TEMPLATES",
+    "HEGEMON_PUBLISHED_SCENARIO_BASELINES",
     "HEGEMON_TOOL_TEMPLATES",
     "HegemonAshbyProposer",
     "HegemonCandidateEvaluation",
@@ -86,6 +99,7 @@ __all__ = [
     "StrategicAnalogyTransfer",
     "StrategicAssemblyMemory",
     "StrategicBelief",
+    "StrategicContract",
     "StrategicMotif",
     "StrategicObservation",
     "StrategicTransferHint",
@@ -98,8 +112,12 @@ __all__ = [
     "evaluate_hegemon_transfer_suite",
     "extract_strategic_observation",
     "extract_structural_signature",
+    "format_hegemon_gauntlet_markdown",
     "load_hegemon_harness",
+    "load_scenario_contract",
+    "resolve_scenario_path",
     "run_hegemon_episode",
+    "run_hegemon_long_horizon_gauntlet",
     "run_hegemon_shift_benchmark",
     "serialize_hegemon_harness",
     "validate_hegemon_code_artifact",

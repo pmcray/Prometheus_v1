@@ -1,0 +1,149 @@
+{
+  "benchmark": "arc_agi1_official_v09_baseline",
+  "eval_dir": "/home/pmc/Prometheus_v0_PoC/data/arc/evaluation",
+  "evaluation_blind": {
+    "autoregressive_pass1": 1,
+    "autoregressive_pass1_rate": 0.0025,
+    "elapsed_sec": 58.8,
+    "n_tasks": 400,
+    "prometheus_cold_mean_candidates": 194.56,
+    "prometheus_cold_pass1": 5,
+    "prometheus_cold_pass1_rate": 0.0125,
+    "prometheus_cold_pass2": 5,
+    "prometheus_cold_pass2_rate": 0.0125,
+    "prometheus_transfer_mean_candidates": 194.51,
+    "prometheus_transfer_mean_pixel_accuracy": 0.5761,
+    "prometheus_transfer_pass1": 5,
+    "prometheus_transfer_pass1_rate": 0.0125,
+    "prometheus_transfer_pass2": 5,
+    "prometheus_transfer_pass2_rate": 0.0125,
+    "transfer_analogy_hits": 1,
+    "transfer_search_speedup_x": 1.0
+  },
+  "total_elapsed_sec": 79.4,
+  "train_dir": "/home/pmc/Prometheus_v0_PoC/data/arc/training",
+  "training": {
+    "autoregressive_pass1": 6,
+    "autoregressive_pass1_rate": 0.015,
+    "elapsed_sec": 20.5,
+    "excluded_cross_split_dups": [
+      "40853293"
+    ],
+    "mean_candidates": 184.19,
+    "mean_pixel_accuracy": 0.5698,
+    "motifs_learned": 20,
+    "n_tasks": 400,
+    "prometheus_pass1": 25,
+    "prometheus_pass1_rate": 0.0625,
+    "prometheus_pass2": 27,
+    "prometheus_pass2_rate": 0.0675,
+    "sleep_compression": {},
+    "taxonomy_training_only": {
+      "crop_extract_or_downsample": {
+        "solved_pass1": 8,
+        "solved_pass2": 9,
+        "total": 60
+      },
+      "grid_dividers_or_panels": {
+        "solved_pass1": 6,
+        "solved_pass2": 7,
+        "total": 109
+      },
+      "mixed_shape_transform": {
+        "solved_pass1": 0,
+        "solved_pass2": 0,
+        "total": 1
+      },
+      "same_shape_recolor_or_fill": {
+        "solved_pass1": 1,
+        "solved_pass2": 1,
+        "total": 27
+      },
+      "same_shape_recolor_or_fill_multiobj": {
+        "solved_pass1": 0,
+        "solved_pass2": 0,
+        "total": 86
+      },
+      "same_shape_spatial_or_symmetry": {
+        "solved_pass1": 10,
+        "solved_pass2": 10,
+        "total": 93
+      },
+      "upscale_or_tiling": {
+        "solved_pass1": 0,
+        "solved_pass2": 0,
+        "total": 24
+      }
+    },
+    "top_solved_programs": [
+      [
+        "color_remap",
+        4
+      ],
+      [
+        "largest_object_crop",
+        4
+      ],
+      [
+        "rot180",
+        2
+      ],
+      [
+        "mirror_complete_v",
+        2
+      ],
+      [
+        "transpose",
+        2
+      ],
+      [
+        "smallest_object_crop",
+        2
+      ],
+      [
+        "crop_nonzero",
+        1
+      ],
+      [
+        "gravity_down",
+        1
+      ],
+      [
+        "mirror_complete_v -> gravity_down",
+        1
+      ],
+      [
+        "gravity_up",
+        1
+      ],
+      [
+        "hollow_objects",
+        1
+      ],
+      [
+        "flip_h",
+        1
+      ],
+      [
+        "flip_v",
+        1
+      ],
+      [
+        "crop_nonzero -> flip_h",
+        1
+      ],
+      [
+        "scale_2x",
+        1
+      ],
+      [
+        "rot270",
+        1
+      ],
+      [
+        "crop_nonzero -> scale_2x",
+        1
+      ]
+    ]
+  }
+}

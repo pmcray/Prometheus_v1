@@ -36,12 +36,51 @@ from .dsl import (
     infer_recolor_by_size,
     score_program_mdl,
 )
+from .dsl_ops import INDUCTIVE_LEARNERS, PARAMETERIZED_OPS
 from .memory import ArcAnalogyMemory, extract_arc_structural_signature
 
-# Compact high-utility primitives used for depth-2 composition search
+_INDUCTIVE_LEARNER_MAP = dict(INDUCTIVE_LEARNERS)
+
+# Shape-changing primitive groups for Friston structural-invariant gating
+_GROW_ONLY_OPS = frozenset(
+    {"scale_2x", "scale_3x", "tile_2x2", "tile_2x1", "tile_1x2", "tile_mirror_h", "tile_mirror_v", "tile_mirror_2x2", "kronecker_self"}
+)
+_SHRINK_ONLY_OPS = frozenset(
+    {
+        "crop_nonzero",
+        "crop_nonbg",
+        "crop_interior_box",
+        "largest_object_crop",
+        "smallest_object_crop",
+        "extract_unique_color_obj",
+        "extract_unique_shape_obj",
+        "extract_most_colorful_obj",
+        "extract_rarest_color_crop",
+        "extract_dominant_fg_crop",
+    }
+)
+_D4_SYMMETRY_OPS: tuple[str, ...] = (
+    "rot90",
+    "rot180",
+    "rot270",
+    "flip_h",
+    "flip_v",
+    "transpose",
+    "anti_transpose",
+)
+
+# High-utility first & second primitives for beam-guided composition search
 _COMPOSE_FIRST_OPS: tuple[str, ...] = (
     "crop_nonzero",
+    "crop_nonbg",
+    "crop_interior_box",
     "largest_object_crop",
+    "smallest_object_crop",
+    "extract_unique_color_obj",
+    "extract_unique_shape_obj",
+    "extract_most_colorful_obj",
+    "extract_rarest_color_crop",
+    "extract_dominant_fg_crop",
     "gravity_down",
     "gravity_up",
     "gravity_left",
@@ -52,9 +91,18 @@ _COMPOSE_FIRST_OPS: tuple[str, ...] = (
     "rot180",
     "rot270",
     "transpose",
+    "anti_transpose",
     "hollow_objects",
+    "fill_enclosed_same_color",
     "mirror_complete_h",
     "mirror_complete_v",
+    "mirror_complete_4way",
+    "denoise_isolated",
+    "keep_largest_object",
+    "keep_smallest_object",
+    "keep_unique_shape_objects",
+    "remove_border_objects",
+    "connect_aligned_hv",
 )
 
 _COMPOSE_SECOND_OPS: tuple[str, ...] = (
@@ -64,12 +112,26 @@ _COMPOSE_SECOND_OPS: tuple[str, ...] = (
     "flip_h",
     "flip_v",
     "transpose",
+    "anti_transpose",
     "tile_2x2",
+    "tile_mirror_h",
+    "tile_mirror_v",
+    "tile_mirror_2x2",
     "scale_2x",
+    "scale_3x",
+    "kronecker_self",
     "crop_nonzero",
+    "crop_nonbg",
     "hollow_objects",
+    "fill_enclosed_same_color",
     "gravity_down",
+    "gravity_up",
+    "gravity_left",
+    "gravity_right",
     "mirror_complete_h",
+    "mirror_complete_v",
+    "mirror_complete_4way",
+    "color_invert_fg_bg",
 )
 
 
@@ -122,6 +184,7 @@ class ArcSolveResult:
     llm_attempts: int = 0
     llm_repaired: bool = False
     sandbox_errors: int = 0
+    predictions_top2: tuple[tuple[Grid, ...], ...] = ()
 
     def to_summary_dict(self) -> dict[str, Any]:
         return {
@@ -166,6 +229,9 @@ class ArcCognitiveSolver:
         memory: ArcAnalogyMemory | None = None,
         client: ModelClient | None = None,
         max_compose_depth: int = 2,
+        beam_width: int = 10,
+        analogy_top_k: int = 8,
+        analogy_min_similarity: float = 0.65,
         enable_llm_synthesis: bool = True,
         llm_repair_retries: int = 1,
         policy: Policy | None = None,
@@ -173,6 +239,9 @@ class ArcCognitiveSolver:
         self.memory = memory if memory is not None else ArcAnalogyMemory()
         self.client = client
         self.max_compose_depth = max(1, int(max_compose_depth))
+        self.beam_width = max(4, int(beam_width))
+        self.analogy_top_k = max(1, int(analogy_top_k))
+        self.analogy_min_similarity = float(analogy_min_similarity)
         self.enable_llm_synthesis = bool(enable_llm_synthesis)
         self.llm_repair_retries = max(0, int(llm_repair_retries))
         self.policy = policy
@@ -199,6 +268,12 @@ class ArcCognitiveSolver:
                     return None
                 params["color_map"] = cmap
                 bits += 4.5 + 2.5 * sum(1 for k, v in cmap.items() if k != v)
+                if idx < len(ops) - 1:
+                    from .dsl import apply_color_remap
+
+                    cur_pairs = [
+                        ArcPair(input=apply_color_remap(p.input, cmap), output=p.output) for p in cur_pairs
+                    ]
             elif op_name == "outline_nonzero":
                 col = infer_outline_color(cur_pairs)
                 if col is None:
@@ -211,6 +286,19 @@ class ArcCognitiveSolver:
                     return None
                 params["large_color"], params["small_color"] = cols
                 bits += 8.0
+            elif op_name in _INDUCTIVE_LEARNER_MAP:
+                fitted = _INDUCTIVE_LEARNER_MAP[op_name](cur_pairs)
+                if not fitted:
+                    return None
+                sub_p, sub_b = fitted[0]
+                params[op_name] = sub_p
+                bits += sub_b
+                if idx < len(ops) - 1:
+                    fn_p = PARAMETERIZED_OPS[op_name]
+                    try:
+                        cur_pairs = [ArcPair(input=fn_p(p.input, sub_p), output=p.output) for p in cur_pairs]
+                    except Exception:
+                        return None
             else:
                 return None
         return ArcProgram(ops=ops, params=params, mdl_bits=bits)
@@ -333,70 +421,211 @@ class ArcCognitiveSolver:
             evaluated.append(ev)
             return ev
 
+        # Friston structural invariants across all training pairs (for active branch pruning)
+        all_same_shape = all(
+            len(p.input) == len(p.output) and len(p.input[0]) == len(p.output[0]) for p in pairs
+        )
+        all_grown = all(
+            len(p.output) >= len(p.input)
+            and len(p.output[0]) >= len(p.input[0])
+            and (len(p.output) > len(p.input) or len(p.output[0]) > len(p.input[0]))
+            for p in pairs
+        )
+        all_shrunk = all(
+            len(p.output) <= len(p.input)
+            and len(p.output[0]) <= len(p.input[0])
+            and (len(p.output) < len(p.input) or len(p.output[0]) < len(p.input[0]))
+            for p in pairs
+        )
+
         best_exact: ArcProgramEvaluation | None = None
+        exact_evals: list[ArcProgramEvaluation] = []
+
+        def _record_exact(ev: ArcProgramEvaluation | None) -> None:
+            nonlocal best_exact
+            if ev is not None and ev.exact:
+                exact_evals.append(ev)
+                if best_exact is None or ev.total_mdl_bits < best_exact.total_mdl_bits:
+                    best_exact = ev
 
         # 1. Hofstadter structural analogy recall FIRST (zero-shot / few-shot transfer!)
-        recalled = self.memory.recall(sig, top_k=6, min_similarity=0.65)
+        recalled = self.memory.recall(
+            sig, top_k=self.analogy_top_k, min_similarity=self.analogy_min_similarity
+        )
         for ops, _sim in recalled:
             prog = self._instantiate_skeleton(ops, pairs)
             if prog is None:
                 continue
             ev = _try_prog(prog)
             if ev is not None and ev.exact:
-                best_exact = ev
+                _record_exact(ev)
                 used_analogy_hit = True
                 self.memory.total_transfer_hits += 1
                 break
 
-        # 2. Single-step MDL search (unary + parameterized inductive ops)
-        if best_exact is None:
+        # 2. Single-step MDL search (Friston-gated unary primitives + all inductive learners)
+        # Collect up to 3 distinct exact hypotheses for LOPO MDL tie-breaking & pass@2 diversity!
+        if not used_analogy_hit:
             for op_name, (_fn, bits) in UNARY_PRIMITIVES.items():
+                if all_same_shape and (op_name in _GROW_ONLY_OPS or op_name in _SHRINK_ONLY_OPS):
+                    continue
+                if all_grown and op_name in _SHRINK_ONLY_OPS:
+                    continue
+                if all_shrunk and op_name in _GROW_ONLY_OPS:
+                    continue
                 ev = _try_prog(ArcProgram(ops=(op_name,), mdl_bits=bits))
-                if ev is not None and ev.exact:
-                    if best_exact is None or ev.total_mdl_bits < best_exact.total_mdl_bits:
-                        best_exact = ev
+                _record_exact(ev)
 
             for param_op in ("color_remap", "outline_nonzero", "recolor_by_size"):
+                if not all_same_shape:
+                    continue
                 prog = self._instantiate_skeleton((param_op,), pairs)
                 if prog is not None:
-                    ev = _try_prog(prog)
-                    if ev is not None and ev.exact:
-                        if best_exact is None or ev.total_mdl_bits < best_exact.total_mdl_bits:
-                            best_exact = ev
+                    _record_exact(_try_prog(prog))
 
-        # 3. Depth-2 compositional MDL search (op1 -> op2 and op1 -> color_remap)
-        if best_exact is None and self.max_compose_depth >= 2:
-            for op1 in _COMPOSE_FIRST_OPS:
-                fn1, b1 = UNARY_PRIMITIVES[op1]
-                try:
-                    mid_pairs = [ArcPair(input=fn1(p.input), output=p.output) for p in pairs]
-                except Exception:
-                    continue
-                # Try op1 -> color_remap (inductive second step)
-                cmap = infer_color_remap(mid_pairs)
-                if cmap is not None:
-                    bits = b1 + 4.5 + 2.5 * sum(1 for k, v in cmap.items() if k != v)
-                    ev = _try_prog(
-                        ArcProgram(
-                            ops=(op1, "color_remap"),
-                            params={"color_map": cmap},
-                            mdl_bits=bits,
-                        )
-                    )
-                    if ev is not None and ev.exact:
-                        best_exact = ev
-                        break
-                # Try op1 -> op2
-                for op2 in _COMPOSE_SECOND_OPS:
-                    if op2 == op1 and op1 in ("flip_h", "flip_v", "rot180", "transpose"):
-                        continue
-                    _fn2, b2 = UNARY_PRIMITIVES[op2]
-                    ev = _try_prog(ArcProgram(ops=(op1, op2), mdl_bits=b1 + b2))
-                    if ev is not None and ev.exact:
-                        best_exact = ev
-                        break
-                if best_exact is not None:
+            # General inductive relational learners (panels, scaling, holes, object properties, repair, rays, crops, CA, rigid move)
+            for lname, learner_fn in INDUCTIVE_LEARNERS:
+                if len(exact_evals) >= 3:
                     break
+                for sub_p, sub_b in learner_fn(pairs):
+                    prog = ArcProgram(ops=(lname,), params={lname: sub_p}, mdl_bits=sub_b)
+                    _record_exact(_try_prog(prog))
+
+        # 3. Depth-2 Friston-pruned compositional search (op1 -> inductive finisher / op2)
+        if best_exact is None and self.max_compose_depth >= 2:
+            # 3a. Try D4 symmetry BEFORE or AFTER inductive panel/scale/crop learners!
+            if all_shrunk or all_grown:
+                for d4_op in _D4_SYMMETRY_OPS:
+                    fn_d4, b_d4 = UNARY_PRIMITIVES[d4_op]
+                    try:
+                        rot_pairs = [ArcPair(input=fn_d4(p.input), output=p.output) for p in pairs]
+                    except Exception:
+                        continue
+                    for lname in ("panel_op", "scale_tile_ds", "subgrid_cell_summary", "crop_quadrant_or_color"):
+                        for sub_p, sub_b in _INDUCTIVE_LEARNER_MAP[lname](rot_pairs):
+                            ev = _try_prog(
+                                ArcProgram(
+                                    ops=(d4_op, lname),
+                                    params={lname: sub_p},
+                                    mdl_bits=b_d4 + sub_b,
+                                )
+                            )
+                            _record_exact(ev)
+                    if best_exact is not None:
+                        break
+
+            # 3b. Standard & extended op1 -> finisher / op2 composition
+            if best_exact is None:
+                depth1_beam: list[tuple[str, float, list[ArcPair], float]] = []
+                for op1 in _COMPOSE_FIRST_OPS:
+                    fn1, b1 = UNARY_PRIMITIVES[op1]
+                    try:
+                        mid_pairs = [ArcPair(input=fn1(p.input), output=p.output) for p in pairs]
+                    except Exception:
+                        continue
+                    # Skip no-op first step
+                    if all(mp.input == p.input for mp, p in zip(mid_pairs, pairs)):
+                        continue
+                    # Fast inductive finishers on mid_pairs
+                    mid_same_shape = all(
+                        len(mp.input) == len(mp.output) and len(mp.input[0]) == len(mp.output[0])
+                        for mp in mid_pairs
+                    )
+                    if mid_same_shape:
+                        cmap = infer_color_remap(mid_pairs)
+                        if cmap is not None:
+                            bits = b1 + 4.5 + 2.5 * sum(1 for k, v in cmap.items() if k != v)
+                            ev = _try_prog(
+                                ArcProgram(
+                                    ops=(op1, "color_remap"),
+                                    params={"color_map": cmap},
+                                    mdl_bits=bits,
+                                )
+                            )
+                            _record_exact(ev)
+                            if best_exact is not None:
+                                break
+                        for lname in ("fill_enclosed_color", "object_property_recolor", "line_or_ray", "stripe_or_box", "local_ca"):
+                            for sub_p, sub_b in _INDUCTIVE_LEARNER_MAP[lname](mid_pairs):
+                                ev = _try_prog(
+                                    ArcProgram(
+                                        ops=(op1, lname),
+                                        params={lname: sub_p},
+                                        mdl_bits=b1 + sub_b,
+                                    )
+                                )
+                                _record_exact(ev)
+                        if best_exact is not None:
+                            break
+                    else:
+                        # Shape-changing finishers (e.g. crop_nonbg -> scale_tile_ds)
+                        for lname in ("scale_tile_ds", "panel_op"):
+                            for sub_p, sub_b in _INDUCTIVE_LEARNER_MAP[lname](mid_pairs):
+                                ev = _try_prog(
+                                    ArcProgram(
+                                        ops=(op1, lname),
+                                        params={lname: sub_p},
+                                        mdl_bits=b1 + sub_b,
+                                    )
+                                )
+                                _record_exact(ev)
+                        if best_exact is not None:
+                            break
+
+                    # Compute beam heuristic score for op1
+                    mid_pa = sum(
+                        1.0 if mp.input == mp.output else (0.2 if len(mp.input) == len(mp.output) and len(mp.input[0]) == len(mp.output[0]) else 0.0)
+                        for mp in mid_pairs
+                    ) / max(1, len(mid_pairs))
+                    depth1_beam.append((op1, b1, mid_pairs, mid_pa))
+
+                    for op2 in _COMPOSE_SECOND_OPS:
+                        if op2 == op1 and op1 in ("flip_h", "flip_v", "rot180", "transpose", "anti_transpose"):
+                            continue
+                        if mid_same_shape and (op2 in _GROW_ONLY_OPS or op2 in _SHRINK_ONLY_OPS):
+                            continue
+                        _fn2, b2 = UNARY_PRIMITIVES[op2]
+                        ev = _try_prog(ArcProgram(ops=(op1, op2), mdl_bits=b1 + b2))
+                        _record_exact(ev)
+                        if best_exact is not None:
+                            break
+                    if best_exact is not None:
+                        break
+
+            # 3c. Depth-3 Beam Expansion (top beam_width states -> D4/crop/remap)
+            if best_exact is None and self.max_compose_depth >= 3 and depth1_beam:
+                depth1_beam.sort(key=lambda t: (-t[3], t[1]))
+                for op1, b1, mid_pairs, _sc in depth1_beam[: self.beam_width]:
+                    for op2 in ("rot90", "rot180", "rot270", "flip_h", "flip_v", "transpose", "crop_nonbg", "fill_enclosed_same_color"):
+                        fn2, b2 = UNARY_PRIMITIVES[op2]
+                        try:
+                            mid2 = [ArcPair(input=fn2(mp.input), output=mp.output) for mp in mid_pairs]
+                        except Exception:
+                            continue
+                        if all(len(m.input) == len(m.output) and len(m.input[0]) == len(m.output[0]) for m in mid2):
+                            cmap = infer_color_remap(mid2)
+                            if cmap is not None:
+                                bits = b1 + b2 + 4.5 + 2.5 * sum(1 for k, v in cmap.items() if k != v)
+                                ev = _try_prog(
+                                    ArcProgram(
+                                        ops=(op1, op2, "color_remap"),
+                                        params={"color_map": cmap},
+                                        mdl_bits=bits,
+                                    )
+                                )
+                                _record_exact(ev)
+                                if best_exact is not None:
+                                    break
+                        for op3 in ("scale_2x", "tile_2x2", "tile_mirror_h", "tile_mirror_v", "flip_h", "flip_v", "rot90"):
+                            _fn3, b3 = UNARY_PRIMITIVES[op3]
+                            ev = _try_prog(ArcProgram(ops=(op1, op2, op3), mdl_bits=b1 + b2 + b3))
+                            _record_exact(ev)
+                            if best_exact is not None:
+                                break
+                        if best_exact is not None:
+                            break
+                    if best_exact is not None:
+                        break
 
         # 4. Ashby sandboxed Python LLM synthesis fallback when DSL has residual error
         used_llm = False
@@ -432,11 +661,26 @@ class ArcCognitiveSolver:
             )
 
         preds: list[Grid] = []
+        preds_top2: list[tuple[Grid, ...]] = []
+        # Rank all evaluated programs by Friston posterior (lower total_mdl_bits = higher posterior)
+        ranked_evals = sorted(evaluated, key=lambda e: (not e.exact, e.total_mdl_bits))
         for test_in in task.test_inputs:
             try:
-                preds.append(winner.program.apply(test_in))
+                top1 = winner.program.apply(test_in)
             except Exception:
-                preds.append(test_in)
+                top1 = test_in
+            preds.append(top1)
+            attempts_for_input: list[Grid] = [top1]
+            for cand_ev in ranked_evals:
+                if len(attempts_for_input) >= 2:
+                    break
+                try:
+                    g = cand_ev.program.apply(test_in)
+                except Exception:
+                    continue
+                if g != attempts_for_input[0]:
+                    attempts_for_input.append(g)
+            preds_top2.append(tuple(attempts_for_input))
 
         conf, ent = _posterior_from_evals(evaluated)
         return ArcSolveResult(
@@ -455,6 +699,7 @@ class ArcCognitiveSolver:
             llm_attempts=llm_attempts,
             llm_repaired=llm_repaired,
             sandbox_errors=sandbox_errs,
+            predictions_top2=tuple(preds_top2),
         )
 
 

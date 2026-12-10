@@ -78,6 +78,9 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
     hegemon_rep = snap.get("hegemon_replay") or {}
     vs_tr = snap.get("vs_transformer") or {}
     mundaneum = snap.get("mundaneum") or {}
+    hg_gauntlet = snap.get("hegemon_gauntlet") or {}
+    arc_official = snap.get("arc_official") or {}
+    arc_governed = snap.get("arc_governed") or {}
     ep_series = snap.get("episode_series") or {}
     cp_series = snap.get("checkpoint_series") or []
     prop_diffs = snap.get("proposal_diffs") or []
@@ -768,6 +771,60 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
             '</div>'
         )
 
+    # Optional Hegemon Long-Horizon Gauntlet card (v0.10)
+    hg_gauntlet_section = ""
+    if hg_gauntlet and isinstance(hg_gauntlet.get("tracks"), dict):
+        tr = hg_gauntlet["tracks"]
+        ta = tr.get("track_a_scenarios") or {}
+        tb = tr.get("track_b_micro_150") or {}
+        tc = tr.get("track_c_classic_150") or {}
+        te = tr.get("track_e_multipolar_and_simultaneous") or {}
+        tf = tr.get("track_f_governed_multigen") or {}
+        sc_rows = []
+        for sname, srow in (ta.get("per_scenario") or {}).items():
+            sc_rows.append(
+                "<tr>"
+                f"<td><code>{_esc(sname)}</code></td>"
+                f"<td><strong>{_esc(srow.get('solved', 0))}/{_esc(srow.get('total', 0))}</strong></td>"
+                f"<td>{_esc(srow.get('mean_turns', 0))}</td>"
+                f"<td>{_esc(srow.get('mean_score', 0))}</td>"
+                "</tr>"
+            )
+        hg_gauntlet_section = (
+            '<div class="card">'
+            f'<h2>Hegemon Long-Horizon Gauntlet (v0.10) '
+            f'<span class="pill ok">{_esc(ta.get("total_solved", 0))}/{_esc(ta.get("total_episodes", 0))} scenarios</span></h2>'
+            '<div class="grid" style="margin-bottom:8px"><div>'
+            f'<div class="kv"><span class="muted">Micro 150t lead / alive</span><span>{_fmt_pct((tb.get("overall") or {}).get("lead_rate"))} / {_fmt_pct((tb.get("overall") or {}).get("alive_rate"))}</span></div>'
+            f'<div class="kv"><span class="muted">Classic 1991 bugs_fired</span><span>{_esc((tc.get("classic_1991") or {}).get("total_bugs_fired", 0))}</span></div>'
+            '</div><div>'
+            f'<div class="kv"><span class="muted">4-Civ FFA / Sim alive</span><span>{_fmt_pct((te.get("ffa_4civ_micro") or {}).get("alive_rate"))} / {_fmt_pct((te.get("simultaneous_micro") or {}).get("alive_rate"))}</span></div>'
+            f'<div class="kv"><span class="muted">Governed Multi-Gen</span><span>Gen 0 → {_esc(tf.get("final_generation", 0))} ({"VERIFIED" if tf.get("verify_integrity_ok") else "PENDING"})</span></div>'
+            '</div></div>'
+            '<table><thead><tr><th>Scenario</th><th>Solved</th><th>Mean Turns</th><th>Mean Score</th></tr></thead>'
+            f'<tbody>{"".join(sc_rows)}</tbody></table>'
+            '</div>'
+        )
+
+    # Optional Official ARC-AGI-1 & Governed Evolution card (v0.10)
+    arc_v010_section = ""
+    if arc_official or arc_governed:
+        atr = arc_official.get("training") or {}
+        aev = arc_official.get("evaluation_blind") or {}
+        arc_v010_section = (
+            '<div class="card">'
+            f'<h2>Official ARC-AGI-1 (400 Train + 400 Blind Eval) &amp; Governed Evolution '
+            f'<span class="pill ok">Train {_fmt_pct(atr.get("prometheus_pass2_rate"))} pass@2</span></h2>'
+            '<div class="grid" style="margin-bottom:8px"><div>'
+            f'<div class="kv"><span class="muted">Train pass@1 / pass@2</span><span>{_esc(atr.get("prometheus_pass1", 0))}/{_esc(atr.get("n_tasks", 400))} ({_fmt_pct(atr.get("prometheus_pass1_rate"))}) / {_esc(atr.get("prometheus_pass2", 0))}/{_esc(atr.get("n_tasks", 400))} ({_fmt_pct(atr.get("prometheus_pass2_rate"))})</span></div>'
+            f'<div class="kv"><span class="muted">Blind Eval pass@1 / pass@2</span><span>{_esc(aev.get("prometheus_transfer_pass1", 0))}/{_esc(aev.get("n_tasks", 400))} ({_fmt_pct(aev.get("prometheus_transfer_pass1_rate"))}) / {_esc(aev.get("prometheus_transfer_pass2", 0))}/{_esc(aev.get("n_tasks", 400))} ({_fmt_pct(aev.get("prometheus_transfer_pass2_rate"))})</span></div>'
+            '</div><div>'
+            f'<div class="kv"><span class="muted">Wake-Sleep speedup / hits</span><span>{_esc(aev.get("transfer_search_speedup_x", 1.0))}× / {_esc(aev.get("transfer_analogy_hits", 0))}</span></div>'
+            f'<div class="kv"><span class="muted">Governed ARC Gen / Audit</span><span>Gen 0 → {_esc(arc_governed.get("final_generation", 0))} ({_fmt_pct(arc_governed.get("gen0_audit_score"))} → {_fmt_pct(arc_governed.get("final_audit_score"))})</span></div>'
+            '</div></div>'
+            '</div>'
+        )
+
     eff_refresh = 0 if (refresh_s is None or int(refresh_s) <= 0) else int(refresh_s)
     refresh_meta = f'<meta http-equiv="refresh" content="{eff_refresh}">' if eff_refresh > 0 else ""
     if eff_refresh > 0:
@@ -912,6 +969,8 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
   <div class="stack">
     {multi_run_section}
     {hegemon_section}
+    {hg_gauntlet_section}
+    {arc_v010_section}
     {vs_tr_section}
     {mundaneum_section}
     {pareto_section}

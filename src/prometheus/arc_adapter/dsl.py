@@ -16,6 +16,7 @@ from typing import Any, Callable, Sequence
 
 from ..core.harness_loader import run_harness_tool
 from .blanket import ArcPair, Grid, grid_to_list, normalize_grid
+from .dsl_ops import EXTENDED_UNARY_PRIMITIVES, PARAMETERIZED_OPS
 
 # ----- core grid primitives -------------------------------------------------
 
@@ -267,6 +268,7 @@ UNARY_PRIMITIVES: dict[str, tuple[Callable[[Grid], Grid], float]] = {
     "hollow_objects": (op_hollow_objects, 6.5),
     "largest_object_crop": (op_largest_object_crop, 7.0),
     "smallest_object_crop": (op_smallest_object_crop, 7.0),
+    **EXTENDED_UNARY_PRIMITIVES,
 }
 
 
@@ -378,6 +380,9 @@ class ArcProgram:
                 cur = op_recolor_by_size(
                     cur, int(self.params["large_color"]), int(self.params["small_color"])
                 )
+            elif op_name in PARAMETERIZED_OPS:
+                sub_p = self.params.get(op_name, self.params)
+                cur = PARAMETERIZED_OPS[op_name](cur, sub_p)
             else:
                 raise ValueError(f"unknown ARC DSL op: {op_name!r}")
         return cur

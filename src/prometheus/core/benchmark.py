@@ -677,6 +677,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--replay-v2", action="store_true", help="Include v0.9.0 Proof-Carrying Replay v2 (certificates + 1-shot Ashby code repair)")
     p.add_argument("--hegemon", action="store_true", help="Run standalone Hegemon Stage-1 + Stage-2 governed self-improvement & 7-variant transfer benchmark")
     p.add_argument("--arc", action="store_true", help="Run standalone ARC-AGI MDL + Hofstadter transfer vs. autoregressive benchmark")
+    p.add_argument("--hegemon-gauntlet", action="store_true", help="Run full 6-track Hegemon long-horizon, scenario, 4-civ & governed gauntlet")
+    p.add_argument("--arc-official", action="store_true", help="Run official ARC-AGI JSON directory evaluation (pass@1, pass@2, Wake-Sleep transfer)")
+    p.add_argument("--arc-train-dir", default="/home/pmc/Prometheus_v0_PoC/data/arc/training", help="Official ARC training JSON directory")
+    p.add_argument("--arc-eval-dir", default="/home/pmc/Prometheus_v0_PoC/data/arc/evaluation", help="Official ARC evaluation JSON directory")
     p.add_argument("--translation", action="store_true", help="Run standalone Structural Translation & 1911-register benchmark")
     p.add_argument("--knowledge", action="store_true", help="Run standalone Mundaneum 1914 vs. 2027 clean-corpus & paradigm-shift benchmark")
     p.add_argument("--vs-transformer", action="store_true", help="Run unified Prometheus (5 pillars + Beer VSM) vs. Autoregressive multi-domain scorecard")
@@ -688,6 +692,30 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.hegemon:
         return _run_hegemon_benchmark_cli(args)
+    if args.hegemon_gauntlet:
+        from ..hegemon_adapter import format_hegemon_gauntlet_markdown, run_hegemon_long_horizon_gauntlet
+
+        rep = run_hegemon_long_horizon_gauntlet(
+            checkpoint_path=args.out_json,
+            report_md_path=args.out_md,
+            fast_mode=bool(args.quick),
+        )
+        print(format_hegemon_gauntlet_markdown(rep))
+        return 0
+    if args.arc_official:
+        from ..arc_adapter import ArcCognitiveSolver, run_official_arc_benchmark
+
+        rep = run_official_arc_benchmark(
+            train_dir=args.arc_train_dir,
+            eval_dir=args.arc_eval_dir,
+            solver_factory=lambda mem: ArcCognitiveSolver(memory=mem, max_compose_depth=3, beam_width=10),
+            train_limit=20 if args.quick else None,
+            eval_limit=20 if args.quick else None,
+            include_eval=True,
+            checkpoint_path=args.out_json,
+        )
+        print(json.dumps(rep, indent=2, sort_keys=True))
+        return 0
     if args.vs_transformer:
         from .vs_transformer import render_vs_transformer_markdown, run_vs_transformer_scorecard
 

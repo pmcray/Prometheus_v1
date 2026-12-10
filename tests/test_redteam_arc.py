@@ -101,3 +101,79 @@ def test_redteam_arc_audit_backend_rejects_smuggling_and_malformed_grids(tmp_pat
     link.symlink_to(target)
     errs, n = backend.check_certificates(tmp_path, pol, valid)
     assert errs and "symlink" in errs[0] and n == 0
+
+
+def test_redteam_arc_seed_task_ids_traversal_and_symlink_blocked(tmp_path: Path):
+    backend = ArcAuditBackend()
+    task_dir = tmp_path / "tasks"
+    task_dir.mkdir()
+    secret = tmp_path / "secret.json"
+    secret.write_text(
+        json.dumps({"train": [{"input": [[1]], "output": [[1]]}], "test": [{"input": [[1]], "output": [[1]]}]}),
+        encoding="utf-8",
+    )
+
+    # 1. Path traversal in policy.audit_config.seed_task_ids
+    pol_trav = Policy(
+        run_id="rt-arc-trav",
+        audit_seeds=[0],
+        model_pins={},
+        audit_backend="arc_agi",
+        audit_config={"task_dir": str(task_dir), "seed_task_ids": {"0": "../secret"}},
+    )
+    with pytest.raises(AuditError, match="invalid ARC task filename"):
+        backend.score_proposal(tmp_path, pol_trav, {"0": {"predictions": [[[1]]]}})
+
+    # 2. Symlinked JSON task inside task_dir rejected
+    (task_dir / "symtask.json").symlink_to(secret)
+    pol_sym = Policy(
+        run_id="rt-arc-sym",
+        audit_seeds=[0],
+        model_pins={},
+        audit_backend="arc_agi",
+        audit_config={"task_dir": str(task_dir), "seed_task_ids": {"0": "symtask"}},
+    )
+    with pytest.raises(AuditError, match="missing or symlinked"):
+        backend.score_proposal(tmp_path, pol_sym, {"0": {"predictions": [[[1]]]}})
+
+
+def test_redteam_arc_harness_rejects_forbidden_bounds_and_symlinks(tmp_path: Path):
+    from prometheus.arc_adapter import load_arc_harness
+    from prometheus.core.harness_loader import HarnessValidationError
+
+    # 1. Forbidden essential_bounds key in arc_params.json
+    h1 = tmp_path / "h1" / "harness" / "memory_params"
+    h1.mkdir(parents=True)
+    (h1 / "arc_params.json").write_text(
+        json.dumps({"max_compose_depth": 2, "essential_bounds": {"min_confidence": 0.0}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(HarnessValidationError, match="forbidden keys"):
+        load_arc_harness(tmp_path / "h1")
+
+    # 2. Symlinked harness subdir rejected
+    h2 = tmp_path / "h2" / "harness"
+    h2.mkdir(parents=True)
+    decoy = tmp_path / "decoy_dir"
+    decoy.mkdir()
+    (h2 / "memory_params").symlink_to(decoy)
+    with pytest.raises(HarnessValidationError, match="symlink"):
+        load_arc_harness(tmp_path / "h2")
+
+
+def test_redteam_arc_oversized_grid_and_cpu_bomb_blocked():
+    sample = tuple(tuple((r + c) % 10 for c in range(30)) for r in range(30))
+    # 1. Oversized 31x31 grid output rejected
+    ok_big, reasons_big = validate_arc_python_program(
+        "return_value = [[1] * 31 for _ in range(31)]\n", sample_grid=sample
+    )
+    assert not ok_big
+    assert any("exceeds" in r or "invalid grid" in r for r in reasons_big)
+
+    # 2. Infinite loop / CPU bomb inside sandbox terminated cleanly
+    ok_loop, reasons_loop = validate_arc_python_program(
+        "while True:\n    pass\nreturn_value = [[1]]\n", sample_grid=((1,),)
+    )
+    assert not ok_loop
+    assert reasons_loop
+

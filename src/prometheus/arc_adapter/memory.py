@@ -18,24 +18,29 @@ from .dsl import connected_components
 
 
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(y * y for y in b))
+    n = min(len(a), len(b))
+    if n == 0:
+        return 0.0
+    a_s, b_s = a[:n], b[:n]
+    na = math.sqrt(sum(x * x for x in a_s))
+    nb = math.sqrt(sum(y * y for y in b_s))
     if na <= 1e-12 or nb <= 1e-12:
         return 0.0
-    return sum(x * y for x, y in zip(a, b)) / (na * nb)
+    return sum(x * y for x, y in zip(a_s, b_s)) / (na * nb)
 
 
 def extract_arc_structural_signature(pairs: Sequence[ArcPair]) -> tuple[float, ...]:
-    """Extract an 11-D colour-invariant structural signature from ARC training pairs.
+    """Extract a 16-D colour-invariant structural signature from ARC training pairs.
 
-    Features capture shape ratios, transposition, non-zero pixel preservation,
-    colour-cardinality preservation, object/component counts, and symmetry/gravity
-    shifts without depending on specific RGB colour IDs.
+    Features capture shape ratios, transposition, integer scale/shrink factors,
+    divider lines, non-zero pixel preservation, colour-cardinality preservation,
+    object/component counts, symmetry/gravity shifts, and background non-zero cues
+    without depending on specific RGB colour IDs.
     """
     if not pairs:
-        return (0.0,) * 11
+        return (0.0,) * 16
 
-    feats = [0.0] * 11
+    feats = [0.0] * 16
     for p in pairs:
         hi, wi = len(p.input), len(p.input[0])
         ho, wo = len(p.output), len(p.output[0])
@@ -57,18 +62,21 @@ def extract_arc_structural_signature(pairs: Sequence[ArcPair]) -> tuple[float, .
             != {v for row in p.output for v in row if v != 0}
         ) else 0.0
         comp_ratio = min(3.0, comp_out / max(1, comp_in))
-        # Horizontal mirror symmetry of output
         sym_h = (
             1.0
             if all(row == tuple(reversed(row)) for row in p.output)
             else 0.0
         )
-        # Bottom-row density increase (gravity cue)
         bot_in = sum(1 for v in p.input[-1] if v != 0) / max(1, wi)
         bot_out = sum(1 for v in p.output[-1] if v != 0) / max(1, wo)
         bot_shift = max(0.0, bot_out - bot_in)
-        # Multi-component input flag
         multi_comp = 1.0 if comp_in >= 2 else 0.0
+        # 5 new structural-invariant cues for Phase 4 Wake-Sleep transfer:
+        has_div_h = 1.0 if any(len(set(p.input[r])) == 1 and p.input[r][0] != 0 for r in range(1, hi - 1)) else 0.0
+        has_div_v = 1.0 if any(len({p.input[r][c] for r in range(hi)}) == 1 and p.input[0][c] != 0 for c in range(1, wi - 1)) else 0.0
+        int_scale = 1.0 if (ho >= hi and wo >= wi and ho % hi == 0 and wo % wi == 0 and (ho > hi or wo > wi)) else 0.0
+        int_shrink = 1.0 if (hi >= ho and wi >= wo and hi % ho == 0 and wi % wo == 0 and (hi > ho or wi > wo)) else 0.0
+        sym_v = 1.0 if (p.output == tuple(reversed(p.output))) else 0.0
 
         vec = (
             same_shape,
@@ -82,6 +90,11 @@ def extract_arc_structural_signature(pairs: Sequence[ArcPair]) -> tuple[float, .
             sym_h,
             bot_shift,
             multi_comp,
+            has_div_h,
+            has_div_v,
+            int_scale,
+            int_shrink,
+            sym_v,
         )
         for i, val in enumerate(vec):
             feats[i] += val
@@ -121,7 +134,7 @@ class ArcMotif:
 class ArcAnalogyMemory:
     """MDL-compressed structural analogy library for ARC-AGI program transfer."""
 
-    def __init__(self, *, merge_similarity: float = 0.92, max_motifs: int = 64) -> None:
+    def __init__(self, *, merge_similarity: float = 0.92, max_motifs: int = 128) -> None:
         self.merge_similarity = float(merge_similarity)
         self.max_motifs = int(max_motifs)
         self.motifs: list[ArcMotif] = []
@@ -190,6 +203,44 @@ class ArcAnalogyMemory:
                 if len(out) >= top_k:
                     break
         return out
+
+    def sleep_compress(self) -> dict[str, Any]:
+        """DreamCoder-style Wake-Sleep Good's MDL abstraction pass.
+
+        Merges near-identical program skeletons across similar structural clusters
+        and computes total MDL description bits saved by reusing high-support
+        program macros across the training corpus.
+        """
+        before = len(self.motifs)
+        merged_count = 0
+        consolidated: list[ArcMotif] = []
+        for m in sorted(self.motifs, key=lambda x: (-x.support, x.mean_mdl_bits)):
+            did_merge = False
+            for c in consolidated:
+                if c.ops == m.ops and _cosine(c.signature, m.signature) >= max(0.75, self.merge_similarity - 0.12):
+                    w1, w2 = c.support, m.support
+                    c.signature = tuple(
+                        round((c.signature[i] * w1 + m.signature[i] * w2) / (w1 + w2), 4)
+                        for i in range(min(len(c.signature), len(m.signature)))
+                    )
+                    c.mean_mdl_bits = (c.mean_mdl_bits * w1 + m.mean_mdl_bits * w2) / (w1 + w2)
+                    c.support = w1 + w2
+                    did_merge = True
+                    merged_count += 1
+                    break
+            if not did_merge:
+                consolidated.append(m)
+        self.motifs = consolidated[: self.max_motifs]
+        # MDL savings: each reused occurrence (support - 1) saves ~log2(|DSL|) bits of search code
+        reused = sum(max(0, m.support - 1) for m in self.motifs)
+        mdl_bits_saved = round(sum(max(0, m.support - 1) * max(2.0, m.mean_mdl_bits * 0.45) for m in self.motifs), 2)
+        return {
+            "motifs_before": before,
+            "motifs_after": len(self.motifs),
+            "merged_in_sleep": merged_count,
+            "reused_macro_instances": reused,
+            "mdl_bits_saved": mdl_bits_saved,
+        }
 
     def to_dict(self) -> dict[str, Any]:
         return {

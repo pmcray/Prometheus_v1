@@ -1,0 +1,167 @@
+{
+  "benchmark": "arc_agi1_official_v010_final",
+  "eval_dir": "/home/pmc/Prometheus_v0_PoC/data/arc/evaluation",
+  "evaluation_blind": {
+    "autoregressive_pass1": 1,
+    "autoregressive_pass1_rate": 0.0025,
+    "elapsed_sec": 1059.9,
+    "n_tasks": 400,
+    "prometheus_cold_mean_candidates": 1066.75,
+    "prometheus_cold_pass1": 39,
+    "prometheus_cold_pass1_rate": 0.0975,
+    "prometheus_cold_pass2": 40,
+    "prometheus_cold_pass2_rate": 0.1,
+    "prometheus_transfer_mean_candidates": 1064.28,
+    "prometheus_transfer_mean_pixel_accuracy": 0.6777,
+    "prometheus_transfer_pass1": 39,
+    "prometheus_transfer_pass1_rate": 0.0975,
+    "prometheus_transfer_pass2": 40,
+    "prometheus_transfer_pass2_rate": 0.1,
+    "transfer_analogy_hits": 31,
+    "transfer_search_speedup_x": 1.0
+  },
+  "total_elapsed_sec": 1337.4,
+  "train_dir": "/home/pmc/Prometheus_v0_PoC/data/arc/training",
+  "training": {
+    "autoregressive_pass1": 6,
+    "autoregressive_pass1_rate": 0.015,
+    "elapsed_sec": 277.6,
+    "excluded_cross_split_dups": [
+      "40853293"
+    ],
+    "mean_candidates": 857.92,
+    "mean_pixel_accuracy": 0.7251,
+    "motifs_learned": 56,
+    "n_tasks": 400,
+    "prometheus_pass1": 102,
+    "prometheus_pass1_rate": 0.255,
+    "prometheus_pass2": 103,
+    "prometheus_pass2_rate": 0.2575,
+    "sleep_compression": {
+      "mdl_bits_saved": 208.31,
+      "merged_in_sleep": 18,
+      "motifs_after": 56,
+      "motifs_before": 74,
+      "reused_macro_instances": 51
+    },
+    "taxonomy_training_only": {
+      "crop_extract_or_downsample": {
+        "solved_pass1": 19,
+        "solved_pass2": 19,
+        "total": 60
+      },
+      "grid_dividers_or_panels": {
+        "solved_pass1": 33,
+        "solved_pass2": 33,
+        "total": 109
+      },
+      "mixed_shape_transform": {
+        "solved_pass1": 0,
+        "solved_pass2": 0,
+        "total": 1
+      },
+      "same_shape_recolor_or_fill": {
+        "solved_pass1": 4,
+        "solved_pass2": 5,
+        "total": 27
+      },
+      "same_shape_recolor_or_fill_multiobj": {
+        "solved_pass1": 20,
+        "solved_pass2": 20,
+        "total": 86
+      },
+      "same_shape_spatial_or_symmetry": {
+        "solved_pass1": 18,
+        "solved_pass2": 18,
+        "total": 93
+      },
+      "upscale_or_tiling": {
+        "solved_pass1": 8,
+        "solved_pass2": 8,
+        "total": 24
+      }
+    },
+    "top_solved_programs": [
+      [
+        "local_ca",
+        8
+      ],
+      [
+        "symmetry_periodic_repair",
+        7
+      ],
+      [
+        "line_or_ray",
+        6
+      ],
+      [
+        "crop_nonzero -> scale_tile_ds",
+        6
+      ],
+      [
+        "panel_op",
+        6
+      ],
+      [
+        "extract_rarest_color_crop",
+        5
+      ],
+      [
+        "stripe_or_box",
+        5
+      ],
+      [
+        "object_property_recolor",
+        5
+      ],
+      [
+        "color_remap",
+        4
+      ],
+      [
+        "tile_mirror_2x2",
+        3
+      ],
+      [
+        "fill_enclosed_color",
+        2
+      ],
+      [
+        "diag_or_template",
+        2
+      ],
+      [
+        "shift_or_gravity",
+        2
+      ],
+      [
+        "largest_object_crop",
+        2
+      ],
+      [
+        "rot180",
+        2
+      ],
+      [
+        "palette_summary",
+        2
+      ],
+      [
+        "mirror_complete_v",
+        2
+      ],
+      [
+        "dedup_rows_cols",
+        2
+      ],
+      [
+        "transpose",
+        2
+      ],
+      [
+        "tile_1x2",
+        2
+      ]
+    ]
+  }
+}

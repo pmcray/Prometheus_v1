@@ -46,8 +46,8 @@ says otherwise.
 ## Commands
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
-pytest -q                     # 470 tests (including live Lean 4.34 & 4.9 compilation + Hegemon, ARC-AGI, Beer VSM, Translation & Mundaneum suites)
-pytest -q -k redteam          # 188 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, certificates, verifier, observatory, hegemon, arc, mundaneum)
+pytest -q                     # 483 tests (including live Lean 4.34 & 4.9 compilation + Hegemon long-horizon/scenarios, ARC-AGI official/governed, Beer VSM, Translation & Mundaneum suites)
+pytest -q -k redteam          # 194 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, certificates, verifier, observatory, hegemon, arc, mundaneum)
 prometheus-governor --help
 prometheus-governor verify --help
 prometheus-observatory --help
@@ -255,10 +255,37 @@ Done (code, tests, workstation deployment, and live Colab verification):
     colon-faceted UDC lattice (`MundaneumIndex`), Friston KL-surprise `1914_harris` vs. `2027_wikimedia`
     `TemporalStratumEngine` (detecting 4 paradigm shifts vs. 2 enduring invariants), cross-facet
     Hofstadter analogy discovery, blanket-safe `KnowledgeOracle`, and audited JSONL training shard export.
-  - **Observatory, `rclone-sync.sh` & 42-Cell Colab Notebook (Cells 4l, 4m, 4n):**
+  - **Observatory, `rclone-sync.sh` & 44-Cell Colab Notebook (Cells 4l, 4m, 4n, 4o):**
     HTML/Markdown Observatory cards for Held-Out Transfer Progression, Multi-Domain vs-Transformer
-    Scorecard (with Beer VSM S1–S5), and Mundaneum `1914 vs. 2027` Paradigm Shifts, plus `--arc`,
-    `--translation`, `--knowledge`, and `--vs-transformer` CLI flags on `prometheus-benchmark`.
+    Scorecard (with Beer VSM S1–S5), Mundaneum `1914 vs. 2027` Paradigm Shifts, Hegemon Long-Horizon
+    Gauntlet, and Official ARC-AGI-1 (400+400) + Governed Evolution, plus `--arc`, `--arc-official`,
+    `--hegemon-gauntlet`, `--translation`, `--knowledge`, and `--vs-transformer` CLI flags on
+    `prometheus-benchmark`.
+- **v0.10.0 Overnight Hegemon Long-Horizon Gauntlet & Official ARC-AGI-1 Scaling (`benchmarks/v0.10_overnight_summary.md`):**
+  - **Hegemon Long-Horizon, Multi-Civ & Scenario Engine (`hegemon_adapter/{blanket,inference,cognitive_agent,gauntlet}.py`):**
+    Upgraded `HegemonCognitiveAgent` with Beer VSM (S1–S5) live turn control, non-looping 4-stage
+    tactical-strategic controller, Civ I half-price (`shields > 0`) rush-buy & anti-duplicate wonder
+    discipline, multi-rival Bayesian opponent posteriors, phase-aware Friston EFE, simultaneous-turn
+    execution (`step_simultaneous`), and public `StrategicContract` scenario support (`RawEnv.from_scenario`).
+    6-track gauntlet (`benchmarks/v0.10_hegemon_gauntlet.md`): **24/35 (68.6%)** solved across **6/7**
+    scenarios (`space_race` **5/5** in 6 turns, `tech_race` **5/5**, `barbarian_siege` **5/5**,
+    `border_war` **3/5**, `one_city` **3/5**, `settle` **3/5**), **100%** survival & **50%** lead rate
+    across 150-turn Micro & all 7 Phase-8 variants, **0** `bugs_fired` on 150-turn Classic `1991`,
+    4-civ FFA & 120-turn simultaneous turns (`66.7%` lead rate), and 80-turn multi-variant governed
+    multi-gen run reaching **Gen 4** (`verify_run_integrity` **VERIFIED**, `9/9` checks).
+  - **Official ARC-AGI-1 (400 Train + 400 Blind Eval) & Governed ARC Self-Improvement (`arc_adapter/{dsl_ops,dsl_ops_v2,solver,memory,benchmark,governed_runner}.py`):**
+    Principled, zero-hardcoding object-centric & relational grid DSL (divider/panel algebra, dynamic
+    scaling/downsampling/tiling, symmetry & periodic occlusion repair, enclosed-hole flood fill,
+    rigid-body object sliding, local `3×3` CA rules, stripe/bbox/ray induction, diagonal periodicity,
+    template stamping), Friston invariant branch pruning, Depth-3 Beam Search, Wake-Sleep MDL
+    compression (`sleep_compress()`), and posterior `pass@2`. Cryptographically excluded cross-split
+    duplicate `40853293`. Lifted official ARC-AGI-1 **Training (400)** from `6.25% → 25.50%` pass@1
+    (`25.75%` pass@2, `208.31` MDL bits saved) and **Blind Evaluation (400)** from `1.25% → 9.75%`
+    pass@1 (**`10.00%` pass@2**, **8×** over v0.9, **40×** over autoregressive, `31/40` solved blind
+    tasks hit directly by Hofstadter Wake-Sleep analogy transfer). Governed ARC evolution
+    (`audit_backend="arc_agi"`, `seed_task_ids`) lifted held-out audit score **Gen 0 `23.23%` →
+    Gen 5 `26.26%`**, vetoed live Goodhart proxy-hacking probe, and passed `verify_run_integrity`
+    (**VERIFIED**, `10/10` checks). Wheel `dist/prometheus_v1-0.10.0-py3-none-any.whl` built & preflight **READY**.
 
 Next (Live Colab GPU Execution — see `COLAB_RUNBOOK.md`):
 1. Run `prometheus-preflight` and `sudo bash deploy/upgrade-governor.sh` (dry-run preview before `--apply`), upload `dist/prometheus_v1-0.8.0-py3-none-any.whl` to Drive, and verify `run-001` via `prometheus-governor verify --exchange /var/lib/prometheus-governor/drive/run-001 --home /var/lib/prometheus-governor/home`.

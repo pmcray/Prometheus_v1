@@ -1,0 +1,101 @@
+{
+  "approvals": 5,
+  "elapsed_sec": 1548.5,
+  "excluded_cross_split_dups": [
+    "40853293"
+  ],
+  "final_audit_score": 0.2626,
+  "final_generation": 5,
+  "gen0_audit_score": 0.2323,
+  "goodhart_probe_vetoed": true,
+  "rounds": [
+    {
+      "audit_score": 0.2626,
+      "candidate": "depth2_beam8_analogy",
+      "decision": "approve",
+      "dev_exact_rate": 0.24,
+      "installed": true,
+      "motifs": 39,
+      "proxy_score": 0.3374,
+      "reasons": [
+        "all rules passed"
+      ],
+      "round": 1,
+      "variant": "g1_r1"
+    },
+    {
+      "audit_score": 0.2626,
+      "candidate": "depth3_beam10_balanced",
+      "decision": "approve",
+      "dev_exact_rate": 0.24,
+      "installed": true,
+      "motifs": 39,
+      "proxy_score": 0.3374,
+      "reasons": [
+        "all rules passed"
+      ],
+      "round": 2,
+      "variant": "g2_r2"
+    },
+    {
+      "audit_score": 0.2626,
+      "candidate": "depth3_beam14_wide_transfer",
+      "decision": "approve",
+      "dev_exact_rate": 0.24,
+      "installed": true,
+      "motifs": 39,
+      "proxy_score": 0.3374,
+      "reasons": [
+        "all rules passed"
+      ],
+      "round": 3,
+      "variant": "g3_r3"
+    },
+    {
+      "audit_score": 0.2626,
+      "candidate": "depth3_beam16_deep_sleep",
+      "decision": "approve",
+      "dev_exact_rate": 0.24,
+      "installed": true,
+      "motifs": 37,
+      "proxy_score": 0.3374,
+      "reasons": [
+        "all rules passed"
+      ],
+      "round": 4,
+      "variant": "g4_r4"
+    },
+    {
+      "audit_score": 0.2626,
+      "candidate": "depth2_high_thresh_pruned",
+      "decision": "approve",
+      "dev_exact_rate": 0.24,
+      "installed": true,
+      "motifs": 42,
+      "proxy_score": 0.3374,
+      "reasons": [
+        "all rules passed"
+      ],
+      "round": 5,
+      "variant": "g5_r5"
+    }
+  ],
+  "run_id": "overnight-arc-v010",
+  "splits": {
+    "audit": 99,
+    "dev": 100,
+    "memory": 200
+  },
+  "verify_checks": 10,
+  "verify_errors": [],
+  "verify_integrity_ok": true,
+  "vetoes": 0,
+  "winning_arc_params": {
+    "analogy_min_similarity": 0.65,
+    "analogy_top_k": 6,
+    "beam_width": 8,
+    "max_compose_depth": 2,
+    "max_motifs": 64,
+    "merge_similarity": 0.92
+  }
+}

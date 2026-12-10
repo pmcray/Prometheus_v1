@@ -96,8 +96,39 @@ _BLOCKED_ATTRS = frozenset(
         "winners",
         "score",
         "state_hash",
+        "objective_met",
+        "from_scenario",
+        "set_controllers",
+        "set_joint",
+        "restore_from",
+        "reseed_rng",
+        "round_commands",
+        "round_joint",
+        "watch",
     }
 )
+
+
+@dataclass(frozen=True)
+class StrategicContract:
+    """Public mission contract passed to an agent before a scenario or campaign.
+
+    Contains ONLY the lawful public objective & hard constraints (analogous to
+    a human player's mission briefing) — never hidden map state or ground truth.
+    Beer System 5 enforces ``max_cities`` and ``max_military`` as hard invariants.
+    """
+
+    scenario_id: str | None = None
+    objective_kind: str | None = None
+    max_cities: int | None = None
+    max_military: int | None = None
+    target_cities: int | None = None
+    target_techs: int | None = None
+    target_advance: str | None = None
+    hold_city_xy: tuple[int, int] | None = None
+    survive_turns: int | None = None
+    peaceful_min_score: int | None = None
+    launch_spaceship: bool = False
 
 
 class RestrictedHegemonWorld:
@@ -191,6 +222,17 @@ class RestrictedHegemonWorld:
         res_s, rewards, terminated, truncated = self._raw().commands(json.dumps(list(actions)), on_error)
         return (json.loads(res_s), [float(r) for r in rewards], bool(terminated), bool(truncated))
 
+    def step_simultaneous(self, actions: Sequence[dict[str, Any]]) -> tuple[list[float], bool, bool]:
+        """Submit a simultaneous-turn command list strictly for ``self.player`` only."""
+        rewards, terminated, truncated, _acc, _rej = self._raw().round_commands(
+            [(int(self.player), json.dumps(list(actions)))]
+        )
+        return ([float(r) for r in rewards], bool(terminated), bool(truncated))
+
+    @property
+    def is_simultaneous(self) -> bool:
+        return self.active_agent is None and not self.done and bytes(self._raw().deciders()) != b""
+
     def mcts_choose_verb(
         self,
         *,
@@ -256,6 +298,22 @@ class StrategicObservation:
     seen_no_sdi_clue: bool = False
     legal_action_count: int = 0
     extra_tags: tuple[str, ...] = ()
+    # Long-horizon & multi-rival fog-safe telemetry (defaults keep backward compat)
+    own_shields_per_turn: int = 0
+    own_science_per_turn: int = 0
+    own_disorder_cities: int = 0
+    own_coastal_cities: int = 0
+    own_spaceship_parts: int = 0
+    own_spaceship_success_pct: int = 0
+    own_spaceship_launched: bool = False
+    explored_longitudes: int = 0
+    explored_longitude_fraction: float = 0.0
+    threatened_cities: int = 0
+    barbarian_units_seen: int = 0
+    government: str = "despotism"
+    researching: str | None = None
+    seen_climate_clue: bool = False
+    rivals_detail: tuple[tuple[int, bool, bool, int, int, int], ...] = ()
 
     def to_summary_dict(self) -> dict[str, Any]:
         """Compact JSON-safe dict passed across the sandbox boundary."""
@@ -282,12 +340,20 @@ class StrategicObservation:
             "warming_bouts": self.warming_bouts,
             "sun_indicator": self.sun_indicator,
             "explored_fraction": round(self.explored_fraction, 4),
+            "explored_longitude_fraction": round(self.explored_longitude_fraction, 4),
             "visible_enemy_units": self.visible_enemy_units,
             "visible_enemy_cities": self.visible_enemy_cities,
             "visible_enemy_sea_units": self.visible_enemy_sea_units,
             "known_rivals": self.known_rivals,
             "at_war_rivals": self.at_war_rivals,
             "peace_rivals": self.peace_rivals,
+            "own_shields_per_turn": self.own_shields_per_turn,
+            "own_science_per_turn": self.own_science_per_turn,
+            "own_disorder_cities": self.own_disorder_cities,
+            "threatened_cities": self.threatened_cities,
+            "barbarian_units_seen": self.barbarian_units_seen,
+            "own_spaceship_parts": self.own_spaceship_parts,
+            "own_spaceship_success_pct": self.own_spaceship_success_pct,
         }
 
 
@@ -316,17 +382,25 @@ def extract_strategic_observation(
     known_rivals = 0
     at_war_rivals = 0
     peace_rivals = 0
+    barbarian_ids: set[int] = set()
+    rival_status: dict[int, tuple[bool, bool]] = {}
     for c in civs:
         idx = int(c.get("index", -1))
+        if c.get("barbarian", False):
+            barbarian_ids.add(idx)
+            continue
         if idx == player:
             own_civ = c
-        elif not c.get("barbarian", False) and c.get("alive", False):
-            if c.get("contact", False) or c.get("peace", False) or c.get("embassies"):
+        elif c.get("alive", False):
+            contacted = bool(c.get("contact", False) or c.get("peace", False) or c.get("embassies"))
+            is_peace = bool(c.get("peace", False))
+            if contacted:
                 known_rivals += 1
-                if c.get("peace", False):
+                if is_peace:
                     peace_rivals += 1
                 else:
                     at_war_rivals += 1
+                rival_status[idx] = (not is_peace, is_peace)
 
     score_obj = own_civ.get("score") or {}
     own_score = int(score_obj.get("total", 0))
@@ -337,15 +411,59 @@ def extract_strategic_observation(
     score_delta = own_score - prev.own_score if prev is not None else 0
     peace_delta = peace_score - prev.peace_score if prev is not None else 0
 
+    m = obs.get("map") or {}
+    map_w = int(m.get("width", 0))
+    map_h = int(m.get("height", 0))
+    terrain_arr = m.get("terrain") or []
+    known_arr = m.get("known") or []
+
     own_cities = 0
     own_pop = 0
     vis_enemy_cities = 0
+    own_shields_per_turn = 0
+    own_science_per_turn = 0
+    own_disorder_cities = 0
+    own_coastal_cities = 0
+    own_city_coords: list[tuple[int, int]] = []
+    own_city_imps: list[set[str]] = []
+    rival_cities_count: dict[int, int] = {}
     for c in obs.get("cities") or []:
-        if int(c.get("owner", -1)) == player:
+        owner = int(c.get("owner", -1))
+        if owner == player:
             own_cities += 1
             own_pop += int(c.get("size", 1))
+            acct = c.get("accounts") or {}
+            own_shields_per_turn += int(acct.get("shields", 0))
+            own_science_per_turn += int(acct.get("science", 0))
+            if c.get("disorder", False):
+                own_disorder_cities += 1
+            cx, cy = int(c.get("x", -1)), int(c.get("y", -1))
+            own_city_coords.append((cx, cy))
+            own_city_imps.append({str(i).lower() for i in (c.get("improvements") or [])})
+            # Detect coastal city strictly from fogged terrain around (cx, cy)
+            if map_w > 0 and map_h > 0 and terrain_arr and 0 <= cy < map_h:
+                is_coast = False
+                for dy in (-1, 0, 1):
+                    ny = cy + dy
+                    if not (0 <= ny < map_h):
+                        continue
+                    for dx in (-1, 0, 1):
+                        if dx == 0 and dy == 0:
+                            continue
+                        nx = (cx + dx) % map_w if m.get("wraps_east_west", False) else (cx + dx)
+                        if 0 <= nx < map_w:
+                            tidx = ny * map_w + nx
+                            if tidx < len(terrain_arr) and str(terrain_arr[tidx]).lower() == "ocean":
+                                is_coast = True
+                                break
+                    if is_coast:
+                        break
+                if is_coast:
+                    own_coastal_cities += 1
         else:
             vis_enemy_cities += 1
+            if owner not in barbarian_ids:
+                rival_cities_count[owner] = rival_cities_count.get(owner, 0) + 1
 
     own_units = 0
     own_settlers = 0
@@ -355,12 +473,17 @@ def extract_strategic_observation(
     own_nuke = 0
     vis_enemy_units = 0
     vis_enemy_sea = 0
+    barbarian_units_seen = 0
+    enemy_unit_coords: list[tuple[int, int]] = []
+    rival_units_count: dict[int, int] = {}
+    rival_sea_count: dict[int, int] = {}
     seen_new_units: set[str] = set(prev.seen_new_units) if prev is not None else set()
     for u in obs.get("units") or []:
         kind = str(u.get("kind", "")).lower()
+        owner = int(u.get("owner", -1))
         if kind in _NEW_UNIT_IDS:
             seen_new_units.add(kind)
-        if int(u.get("owner", -1)) == player:
+        if owner == player:
             own_units += 1
             if "settler" in kind:
                 own_settlers += 1
@@ -376,13 +499,49 @@ def extract_strategic_observation(
                 own_mil += 1
         else:
             vis_enemy_units += 1
+            ux, uy = int(u.get("x", -100)), int(u.get("y", -100))
+            enemy_unit_coords.append((ux, uy))
+            if owner in barbarian_ids:
+                barbarian_units_seen += 1
+            else:
+                rival_units_count[owner] = rival_units_count.get(owner, 0) + 1
+                if kind in _SEA_UNIT_HINTS:
+                    rival_sea_count[owner] = rival_sea_count.get(owner, 0) + 1
             if kind in _SEA_UNIT_HINTS:
                 vis_enemy_sea += 1
+
+    # Count own cities with a visible enemy unit within Chebyshev distance <= 4
+    threatened_cities = 0
+    for cx, cy in own_city_coords:
+        for ux, uy in enemy_unit_coords:
+            dx = abs(cx - ux)
+            if map_w > 0 and m.get("wraps_east_west", False):
+                dx = min(dx, map_w - dx)
+            if max(dx, abs(cy - uy)) <= 4:
+                threatened_cities += 1
+                break
+
+    # Build sorted fog-safe per-rival detail tuple
+    all_seen_rivals = sorted(
+        set(rival_status) | set(rival_units_count) | set(rival_cities_count)
+    )
+    rivals_detail = tuple(
+        (
+            ridx,
+            rival_status.get(ridx, (True, False))[0],
+            rival_status.get(ridx, (False, False))[1],
+            rival_units_count.get(ridx, 0),
+            rival_cities_count.get(ridx, 0),
+            rival_sea_count.get(ridx, 0),
+        )
+        for ridx in all_seen_rivals
+    )
 
     # Inspect legal actions (strictly inside the player's own fogged view!)
     seen_tech_tree: set[str] = set(prev.seen_tech_tree_advances) if prev is not None else set()
     seen_sing: set[str] = set(prev.seen_singularity_clues) if prev is not None else set()
     early_nuke = bool(prev.seen_early_nuclear_clue) if prev is not None else False
+    no_sdi = bool(prev.seen_no_sdi_clue) if prev is not None else False
     legal = obs.get("legal") or []
     own_known_techs = {str(t).lower() for t in (own_civ.get("known") or [])}
     for t in own_known_techs:
@@ -391,9 +550,10 @@ def extract_strategic_observation(
         if t in _SINGULARITY_TECH_IDS:
             seen_sing.add(t)
 
+    legal_build_ids: set[str] = set()
     for act in legal:
         atype = act.get("type")
-        if atype in ("set_research", "choose_research"):
+        if atype in ("set_research", "choose_research", "take_advance", "take_spoils"):
             adv = str(act.get("advance", "")).lower()
             if adv in _TECH_TREE_IDS:
                 seen_tech_tree.add(adv)
@@ -410,6 +570,8 @@ def extract_strategic_observation(
                 or prod.get("kind")
                 or ""
             ).lower()
+            if pkind:
+                legal_build_ids.add(pkind)
             if pkind in _NEW_UNIT_IDS:
                 seen_new_units.add(pkind)
             if pkind == "singularity_project":
@@ -417,14 +579,49 @@ def extract_strategic_observation(
             if pkind == "nuclear" and "rocketry" not in own_known_techs:
                 early_nuke = True
 
-    m = obs.get("map") or {}
-    known_arr = m.get("known") or []
+    if (
+        "laser" in own_known_techs
+        and own_cities > 0
+        and legal_build_ids
+        and "sdi_defense" not in legal_build_ids
+        and any("sdi_defense" not in imps for imps in own_city_imps)
+    ):
+        no_sdi = True
+
     total_tiles = max(1, len(known_arr))
     explored_tiles = sum(1 for k in known_arr if int(k) > 0)
     explored_fraction = explored_tiles / total_tiles
 
+    explored_cols = 0
+    if map_w > 0 and map_h > 0 and len(known_arr) >= map_w * map_h:
+        for col in range(map_w):
+            for row in range(map_h):
+                if int(known_arr[row * map_w + col]) > 0:
+                    explored_cols += 1
+                    break
+        explored_lon_frac = explored_cols / float(map_w)
+    else:
+        explored_lon_frac = 0.0
+
     warming_raw = obs.get("warming", 0)
     warming_bouts = int(warming_raw) if isinstance(warming_raw, int) else 0
+    sun_ind = int(own_civ.get("sun", 0))
+    poll_seen = int(own_civ.get("polluted_seen", 0))
+    seen_climate = bool(
+        (prev.seen_climate_clue if prev is not None else False)
+        or warming_bouts > 0
+        or sun_ind >= 2
+        or (poll_seen > 0 and abs(pollution_score) / max(1, poll_seen) >= 20.0)
+    )
+
+    ship = own_civ.get("spaceship") or {}
+    parts_dict = ship.get("parts") or {}
+    pending_dict = ship.get("pending") or {}
+    ship_parts = sum(int(v) for v in parts_dict.values() if isinstance(v, (int, float))) + sum(
+        int(v) for v in pending_dict.values() if isinstance(v, (int, float))
+    )
+    ship_pct = int(ship.get("success_pct", 0) or 0)
+    ship_launched = ship.get("launched") is not None
 
     return StrategicObservation(
         turn=turn,
@@ -446,9 +643,9 @@ def extract_strategic_observation(
         wonder_score=wonder_score,
         pollution_score=pollution_score,
         circumnavigation_score=circ_score,
-        polluted_seen=int(own_civ.get("polluted_seen", 0)),
+        polluted_seen=poll_seen,
         warming_bouts=warming_bouts,
-        sun_indicator=int(own_civ.get("sun", 0)),
+        sun_indicator=sun_ind,
         explored_tiles=explored_tiles,
         explored_fraction=explored_fraction,
         visible_enemy_units=vis_enemy_units,
@@ -461,8 +658,23 @@ def extract_strategic_observation(
         seen_tech_tree_advances=tuple(sorted(seen_tech_tree)),
         seen_singularity_clues=tuple(sorted(seen_sing)),
         seen_early_nuclear_clue=early_nuke,
-        seen_no_sdi_clue=bool(prev.seen_no_sdi_clue) if prev is not None else False,
+        seen_no_sdi_clue=no_sdi,
         legal_action_count=len(legal),
+        own_shields_per_turn=own_shields_per_turn,
+        own_science_per_turn=own_science_per_turn,
+        own_disorder_cities=own_disorder_cities,
+        own_coastal_cities=own_coastal_cities,
+        own_spaceship_parts=ship_parts,
+        own_spaceship_success_pct=ship_pct,
+        own_spaceship_launched=ship_launched,
+        explored_longitudes=explored_cols,
+        explored_longitude_fraction=explored_lon_frac,
+        threatened_cities=threatened_cities,
+        barbarian_units_seen=barbarian_units_seen,
+        government=str(own_civ.get("government", "despotism")).lower(),
+        researching=(str(own_civ["research"]).lower() if own_civ.get("research") else None),
+        seen_climate_clue=seen_climate,
+        rivals_detail=rivals_detail,
     )
 
 
@@ -478,7 +690,7 @@ def classify_action_role(action: dict[str, Any]) -> str:
         if "clean" in job or "pollut" in job:
             return "clean_pollution"
         return "economy"
-    if atype in ("set_research", "choose_research", "place_part"):
+    if atype in ("set_research", "choose_research", "place_part", "launch", "take_advance", "take_spoils"):
         return "science"
     if atype == "set_production":
         prod = action.get("production") or {}
@@ -522,6 +734,7 @@ def classify_action_role(action: dict[str, Any]) -> str:
 __all__ = [
     "RestrictedHegemonWorld",
     "StrategicAction",
+    "StrategicContract",
     "StrategicObservation",
     "StrategicWorldView",
     "classify_action_role",

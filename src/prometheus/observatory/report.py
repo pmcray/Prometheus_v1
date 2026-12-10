@@ -393,6 +393,67 @@ def build_run_report_markdown(snapshot: dict[str, Any]) -> str:
             )
         lines.append("")
 
+    # Hegemon Long-Horizon Gauntlet (v0.10)
+    hg_g = snapshot.get("hegemon_gauntlet")
+    if isinstance(hg_g, dict) and isinstance(hg_g.get("tracks"), dict):
+        tr = hg_g["tracks"]
+        lines.extend(["## 13. Hegemon Long-Horizon & Complex Environment Gauntlet", ""])
+        ta = tr.get("track_a_scenarios")
+        if isinstance(ta, dict):
+            lines.append(
+                f"- **7 Hegemon Scenarios:** `{ta.get('total_solved', 0)}/{ta.get('total_episodes', 0)}` "
+                f"({_pct(ta.get('overall_solve_rate'))}) across `{ta.get('scenarios_with_solves', 0)}/{ta.get('total_scenarios', 7)}` scenarios"
+            )
+        tc = tr.get("track_c_classic_150")
+        if isinstance(tc, dict):
+            c91 = tc.get("classic_1991") or {}
+            lines.append(
+                f"- **Classic 80×50 (`max_turns={tc.get('max_turns', 150)}`):** Fixed composite `{_fmt((tc.get('fixed_overall') or {}).get('composite_score'))}`, "
+                f"1991 `bugs_fired={c91.get('total_bugs_fired', 0)}`"
+            )
+        te = tr.get("track_e_multipolar_and_simultaneous")
+        if isinstance(te, dict):
+            lines.append(
+                f"- **4-Civ FFA & Simultaneous:** 4-Civ Micro alive `{_pct((te.get('ffa_4civ_micro') or {}).get('alive_rate'))}`, "
+                f"Simultaneous lead `{_pct((te.get('simultaneous_micro') or {}).get('lead_rate'))}`, "
+                f"VSM steps `{te.get('vsm_total_steps', 0)}`"
+            )
+        tf = tr.get("track_f_governed_multigen")
+        if isinstance(tf, dict):
+            lines.append(
+                f"- **Governed Multi-Gen (`{tf.get('run_id', '—')}`):** Gen `0 → {tf.get('final_generation', 0)}`, "
+                f"audit `{_fmt(tf.get('final_audit_score'))}`, integrity **{'VERIFIED' if tf.get('verify_integrity_ok') else 'FAILED'}**"
+            )
+        lines.append("")
+
+    # Official ARC-AGI-1 (400+400) & Governed ARC Self-Improvement (v0.10)
+    arc_off = snapshot.get("arc_official")
+    arc_gov = snapshot.get("arc_governed")
+    if isinstance(arc_off, dict) or isinstance(arc_gov, dict):
+        lines.extend(["## 14. Official ARC-AGI-1 (400 Train + 400 Blind Eval) & Governed Evolution", ""])
+        if isinstance(arc_off, dict):
+            atr = arc_off.get("training") or {}
+            aev = arc_off.get("evaluation_blind") or {}
+            lines.append(
+                f"- **Training (400):** pass@1 `{atr.get('prometheus_pass1', 0)}/{atr.get('n_tasks', 400)}` "
+                f"({_pct(atr.get('prometheus_pass1_rate'))}), pass@2 `{atr.get('prometheus_pass2', 0)}/{atr.get('n_tasks', 400)}` "
+                f"({_pct(atr.get('prometheus_pass2_rate'))}) vs. autoregressive {_pct(atr.get('autoregressive_pass1_rate'))}"
+            )
+            if aev:
+                lines.append(
+                    f"- **Blind Evaluation (400, read-only):** pass@1 `{aev.get('prometheus_transfer_pass1', 0)}/{aev.get('n_tasks', 400)}` "
+                    f"({_pct(aev.get('prometheus_transfer_pass1_rate'))}), pass@2 `{aev.get('prometheus_transfer_pass2', 0)}/{aev.get('n_tasks', 400)}` "
+                    f"({_pct(aev.get('prometheus_transfer_pass2_rate'))}), Wake-Sleep speedup `{aev.get('transfer_search_speedup_x', 1.0)}×`"
+                )
+        if isinstance(arc_gov, dict):
+            lines.append(
+                f"- **Governed ARC Evolution (`{arc_gov.get('run_id', '—')}`):** Gen `0 → {arc_gov.get('final_generation', 0)}`, "
+                f"audit {_pct(arc_gov.get('gen0_audit_score'))} → **{_pct(arc_gov.get('final_audit_score'))}**, "
+                f"Goodhart vetoed=`{arc_gov.get('goodhart_probe_vetoed')}`, "
+                f"integrity **{'VERIFIED' if arc_gov.get('verify_integrity_ok') else 'FAILED'}**"
+            )
+        lines.append("")
+
     return "\n".join(lines).rstrip() + "\n"
 
 

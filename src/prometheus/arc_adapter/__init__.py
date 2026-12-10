@@ -1,6 +1,6 @@
 """ARC-AGI cognitive adapter for Prometheus v1 (Workstream 1)."""
 
-from .benchmark import run_arc_benchmark
+from .benchmark import run_arc_benchmark, run_official_arc_benchmark
 from .blanket import (
     ARC_PROCEDURAL_FAMILIES,
     ArcPair,
@@ -21,6 +21,13 @@ from .dsl import (
     grid_pixel_accuracy,
     score_program_mdl,
 )
+from .governed_runner import (
+    ArcHarnessParams,
+    LoadedArcHarness,
+    load_arc_harness,
+    run_governed_arc_campaign,
+    serialize_arc_harness,
+)
 from .memory import ArcAnalogyMemory, ArcMotif, extract_arc_structural_signature
 from .solver import (
     ArcCognitiveSolver,
@@ -33,6 +40,7 @@ __all__ = [
     "ARC_PROCEDURAL_FAMILIES",
     "ArcAnalogyMemory",
     "ArcCognitiveSolver",
+    "ArcHarnessParams",
     "ArcMotif",
     "ArcPair",
     "ArcProgram",
@@ -40,6 +48,7 @@ __all__ = [
     "ArcSolveResult",
     "ArcTask",
     "Grid",
+    "LoadedArcHarness",
     "RawAutoregressiveArcBaseline",
     "RestrictedArcTask",
     "UNARY_PRIMITIVES",
@@ -49,9 +58,13 @@ __all__ = [
     "grid_pixel_accuracy",
     "grid_to_list",
     "load_arc_directory",
+    "load_arc_harness",
     "load_arc_json",
     "normalize_grid",
     "run_arc_benchmark",
+    "run_governed_arc_campaign",
+    "run_official_arc_benchmark",
     "score_program_mdl",
+    "serialize_arc_harness",
     "validate_arc_python_program",
 ]
