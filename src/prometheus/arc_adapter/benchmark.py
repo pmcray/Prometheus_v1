@@ -199,15 +199,48 @@ def run_arc_benchmark(
     }
 
 
+def _empty_llm_telemetry() -> dict[str, int]:
+    return {
+        "tasks_attempted": 0,
+        "total_attempts": 0,
+        "valid_programs": 0,
+        "exact_solves_pass1": 0,
+        "exact_solves_pass2": 0,
+        "repaired_solves": 0,
+        "client_errors": 0,
+        "sandbox_errors": 0,
+    }
+
+
+def _accum_llm_telemetry(
+    stats: dict[str, int], res: Any, *, ok1: bool, ok2: bool
+) -> None:
+    if res.llm_attempts > 0:
+        stats["tasks_attempted"] += 1
+        stats["total_attempts"] += int(res.llm_attempts)
+        stats["valid_programs"] += int(getattr(res, "llm_valid_programs", 0))
+        stats["client_errors"] += int(getattr(res, "llm_client_errors", 0))
+        stats["sandbox_errors"] += int(res.sandbox_errors)
+        if res.used_llm_synthesis:
+            stats["exact_solves_pass1"] += int(ok1)
+            stats["exact_solves_pass2"] += int(ok2)
+            if ok1 and res.llm_repaired:
+                stats["repaired_solves"] += 1
+
+
 def run_official_arc_benchmark(
     *,
     train_dir: Path | str,
     eval_dir: Path | str,
     solver_factory: Callable[[ArcAnalogyMemory], ArcCognitiveSolver] | None = None,
+    cold_solver_factory: Callable[[ArcAnalogyMemory], ArcCognitiveSolver] | None = None,
+    llm_on_cold_eval: bool = False,
     train_limit: int | None = None,
     eval_limit: int | None = None,
     include_eval: bool = True,
     checkpoint_path: Path | str | None = None,
+    checkpoint_every: int = 25,
+    on_progress: Callable[[str, int, int, dict[str, Any]], None] | None = None,
     label: str = "arc_agi1_official",
 ) -> dict[str, Any]:
     """Evaluate Prometheus on official ARC-AGI-1/2 JSON directories with strict split hygiene.
@@ -217,7 +250,8 @@ def run_official_arc_benchmark(
     - Computes detailed failure taxonomy STRICTLY on the ``training`` split ONLY
       (blind-evaluation firewall: ``evaluation`` emits aggregate metrics only).
     - Grades official ``pass@1`` and ``pass@2``, pixel accuracy, Cold vs. Wake-Sleep
-      Hofstadter transfer speedup, and Autoregressive baseline comparison.
+      Hofstadter transfer speedup, Autoregressive baseline comparison, and full
+      GPU/LLM synthesis telemetry.
     """
     t0 = time.time()
     train_tasks = load_arc_directory(train_dir, limit=train_limit)
@@ -230,6 +264,12 @@ def run_official_arc_benchmark(
     make_solver = solver_factory or (lambda mem: ArcCognitiveSolver(memory=mem, client=None))
     raw_baseline = RawAutoregressiveArcBaseline(client=None)
 
+    report: dict[str, Any] = {
+        "benchmark": label,
+        "train_dir": str(train_dir),
+        "eval_dir": str(eval_dir),
+    }
+
     # 1. Training split evaluation + Wake-Sleep Hofstadter memory absorption (strictly excluding cross-split dups)
     wake_mem = ArcAnalogyMemory()
     train_solver = make_solver(wake_mem)
@@ -239,10 +279,11 @@ def run_official_arc_benchmark(
     tr_pix: list[float] = []
     tr_cands: list[int] = []
     tr_solved_ids: list[str] = []
+    tr_llm = _empty_llm_telemetry()
     taxonomy: dict[str, dict[str, int]] = {}
     program_hist: dict[str, int] = {}
 
-    for idx, t in enumerate(train_tasks):
+    for idx, t in enumerate(train_tasks, start=1):
         blanket = t.to_blanket()
         r_ok, _ = _grade_predictions(t, raw_baseline.solve(blanket))
         tr_raw1 += int(r_ok)
@@ -255,6 +296,7 @@ def run_official_arc_benchmark(
         tr_exact2 += int(ok2)
         tr_pix.append(pa)
         tr_cands.append(res.candidates_evaluated)
+        _accum_llm_telemetry(tr_llm, res, ok1=ok1, ok2=ok2)
         if ok2:
             tr_solved_ids.append(t.task_id)
             program_hist[res.program_label] = program_hist.get(res.program_label, 0) + 1
@@ -264,6 +306,21 @@ def run_official_arc_benchmark(
         tb["total"] += 1
         tb["solved_pass1"] += int(ok1)
         tb["solved_pass2"] += int(ok2)
+
+        if checkpoint_every > 0 and (idx % checkpoint_every == 0 or idx == len(train_tasks)):
+            snap = {
+                "completed": idx,
+                "total": len(train_tasks),
+                "pass1": tr_exact1,
+                "pass2": tr_exact2,
+                "llm_telemetry": dict(tr_llm),
+                "elapsed_sec": round(time.time() - t0, 1),
+            }
+            if on_progress is not None:
+                on_progress("training", idx, len(train_tasks), snap)
+            if checkpoint_path is not None and idx < len(train_tasks):
+                report["training_progress"] = snap
+                _save_atomic_json(Path(checkpoint_path), report)
 
     # Sleep compression pass if supported by memory
     sleep_stats: dict[str, Any] = {}
@@ -284,25 +341,37 @@ def run_official_arc_benchmark(
         "mean_candidates": round(sum(tr_cands) / n_tr, 2),
         "motifs_learned": len(wake_mem.motifs),
         "sleep_compression": sleep_stats,
+        "llm_telemetry": tr_llm,
         "taxonomy_training_only": taxonomy,
         "top_solved_programs": sorted(program_hist.items(), key=lambda kv: -kv[1])[:20],
         "elapsed_sec": round(time.time() - t0, 1),
     }
 
-    report: dict[str, Any] = {
-        "benchmark": label,
-        "train_dir": str(train_dir),
-        "eval_dir": str(eval_dir),
-        "training": train_summary,
-    }
+    report.pop("training_progress", None)
+    report["training"] = train_summary
     if checkpoint_path is not None:
         _save_atomic_json(Path(checkpoint_path), report)
 
     # 2. Blind Evaluation split (STRICTLY read-only learn=False, aggregate metrics only!)
     if include_eval and eval_tasks:
         t_ev = time.time()
-        cold_solver = make_solver(ArcAnalogyMemory())
         warm_solver = make_solver(wake_mem)
+        if cold_solver_factory is not None:
+            cold_solver = cold_solver_factory(ArcAnalogyMemory())
+        elif llm_on_cold_eval:
+            cold_solver = make_solver(ArcAnalogyMemory())
+        else:
+            # Avoid running duplicate GPU LLM calls on the cold reference baseline
+            cold_solver = ArcCognitiveSolver(
+                memory=ArcAnalogyMemory(),
+                client=None,
+                max_compose_depth=warm_solver.max_compose_depth,
+                beam_width=warm_solver.beam_width,
+                analogy_top_k=warm_solver.analogy_top_k,
+                analogy_min_similarity=warm_solver.analogy_min_similarity,
+                enable_llm_synthesis=False,
+                policy=warm_solver.policy,
+            )
         ev_raw1 = 0
         ev_cold1 = 0
         ev_cold2 = 0
@@ -312,8 +381,9 @@ def run_official_arc_benchmark(
         ev_warm_pix: list[float] = []
         ev_warm_cands: list[int] = []
         ev_analogy_hits = 0
+        ev_llm = _empty_llm_telemetry()
 
-        for t in eval_tasks:
+        for idx, t in enumerate(eval_tasks, start=1):
             blanket = t.to_blanket()
             r_ok, _ = _grade_predictions(t, raw_baseline.solve(blanket))
             ev_raw1 += int(r_ok)
@@ -333,10 +403,28 @@ def run_official_arc_benchmark(
             ev_warm_pix.append(w_pa)
             ev_warm_cands.append(w_res.candidates_evaluated)
             ev_analogy_hits += int(w_res.used_analogy_hit)
+            _accum_llm_telemetry(ev_llm, w_res, ok1=w_ok1, ok2=w_ok2)
+
+            if checkpoint_every > 0 and (idx % checkpoint_every == 0 or idx == len(eval_tasks)):
+                snap = {
+                    "completed": idx,
+                    "total": len(eval_tasks),
+                    "pass1": ev_warm1,
+                    "pass2": ev_warm2,
+                    "analogy_hits": ev_analogy_hits,
+                    "llm_telemetry": dict(ev_llm),
+                    "elapsed_sec": round(time.time() - t_ev, 1),
+                }
+                if on_progress is not None:
+                    on_progress("evaluation_blind", idx, len(eval_tasks), snap)
+                if checkpoint_path is not None and idx < len(eval_tasks):
+                    report["evaluation_progress"] = snap
+                    _save_atomic_json(Path(checkpoint_path), report)
 
         n_ev = max(1, len(eval_tasks))
         cold_mc = sum(ev_cold_cands) / n_ev
         warm_mc = sum(ev_warm_cands) / n_ev
+        report.pop("evaluation_progress", None)
         report["evaluation_blind"] = {
             "n_tasks": len(eval_tasks),
             "autoregressive_pass1": ev_raw1,
@@ -354,6 +442,7 @@ def run_official_arc_benchmark(
             "prometheus_transfer_mean_candidates": round(warm_mc, 2),
             "transfer_analogy_hits": ev_analogy_hits,
             "transfer_search_speedup_x": round(cold_mc / max(1e-6, warm_mc), 2),
+            "llm_telemetry": ev_llm,
             "elapsed_sec": round(time.time() - t_ev, 1),
         }
 

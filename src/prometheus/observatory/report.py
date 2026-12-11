@@ -445,6 +445,17 @@ def build_run_report_markdown(snapshot: dict[str, Any]) -> str:
                     f"({_pct(aev.get('prometheus_transfer_pass1_rate'))}), pass@2 `{aev.get('prometheus_transfer_pass2', 0)}/{aev.get('n_tasks', 400)}` "
                     f"({_pct(aev.get('prometheus_transfer_pass2_rate'))}), Wake-Sleep speedup `{aev.get('transfer_search_speedup_x', 1.0)}×`"
                 )
+            tr_llm = atr.get("llm_telemetry") or {}
+            ev_llm = aev.get("llm_telemetry") or {}
+            if tr_llm.get("total_attempts") or ev_llm.get("total_attempts"):
+                lines.append(
+                    f"- **GPU LLM Synthesis Telemetry:** train `{tr_llm.get('exact_solves_pass1', 0)}` exact "
+                    f"(`{tr_llm.get('valid_programs', 0)}/{tr_llm.get('total_attempts', 0)}` valid, "
+                    f"client_err=`{tr_llm.get('client_errors', 0)}`, sandbox_err=`{tr_llm.get('sandbox_errors', 0)}`), "
+                    f"blind eval `{ev_llm.get('exact_solves_pass1', 0)}` exact "
+                    f"(`{ev_llm.get('valid_programs', 0)}/{ev_llm.get('total_attempts', 0)}` valid, "
+                    f"client_err=`{ev_llm.get('client_errors', 0)}`, sandbox_err=`{ev_llm.get('sandbox_errors', 0)}`)"
+                )
         if isinstance(arc_gov, dict):
             lines.append(
                 f"- **Governed ARC Evolution (`{arc_gov.get('run_id', '—')}`):** Gen `0 → {arc_gov.get('final_generation', 0)}`, "

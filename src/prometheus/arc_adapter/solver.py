@@ -9,8 +9,10 @@ Combines:
 
 from __future__ import annotations
 
+import ast
 import json
 import math
+import re
 from dataclasses import dataclass
 from typing import Any, Sequence
 
@@ -135,6 +137,109 @@ _COMPOSE_SECOND_OPS: tuple[str, ...] = (
 )
 
 
+def format_grid_compact(grid: Grid) -> str:
+    """Compact digit-row grid representation (~3x fewer tokens than JSON lists)."""
+    return "\n".join("".join(str(v) for v in row) for row in grid)
+
+
+def extract_arc_python_source(reply: Any) -> str | None:
+    """Extract Python code from a dict, markdown ```python fence, JSON blob, or raw reply."""
+    if isinstance(reply, dict):
+        src = reply.get("python_source")
+        return src if isinstance(src, str) and src.strip() else None
+    if not isinstance(reply, str) or not reply.strip():
+        return None
+    text = re.sub(r"<think>.*?</think>", "", reply, flags=re.DOTALL).strip()
+    if not text:
+        return None
+    # Prefer fenced ```python ... ``` or ``` ... ``` blocks (take the last one)
+    fences = re.findall(r"```(?:python|py)?\s*\n(.*?)```", text, flags=re.DOTALL | re.IGNORECASE)
+    if fences:
+        cand = fences[-1].strip()
+        if cand:
+            return cand
+    # Fallback: model replied with JSON {"python_source": "..."}
+    start, end = text.find("{"), text.rfind("}")
+    if start != -1 and end > start:
+        try:
+            obj = json.loads(text[start : end + 1])
+            if isinstance(obj, dict) and isinstance(obj.get("python_source"), str):
+                cand = obj["python_source"].strip()
+                if cand:
+                    return cand
+        except json.JSONDecodeError:
+            pass
+    # Fallback: raw Python snippet containing transform/solve/return_value
+    if any(tok in text for tok in ("def transform(", "def solve(", "return_value")):
+        return text
+    return None
+
+
+def normalize_arc_python_source(source: str) -> str:
+    """Auto-bind ``return_value = transform(inputs['grid'])`` when a top-level function is defined.
+
+    Always runs *before* 3-stage Governor/Sandbox validation so security checks cover the
+    exact final script executed in the sandbox.
+    """
+    src = source.strip()
+    if not src:
+        return src
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return src
+
+    assigns_return = False
+    func_names: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef):
+            func_names.append(node.name)
+        elif isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name) and tgt.id == "return_value":
+                    assigns_return = True
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == "return_value":
+                assigns_return = True
+
+    if assigns_return:
+        return src
+    for preferred in ("transform", "solve"):
+        if preferred in func_names:
+            return f"{src}\n\nreturn_value = {preferred}(inputs['grid'])\n"
+    return src
+
+
+def _format_pair_diff(pairs: Sequence[ArcPair], prog: ArcProgram) -> str:
+    """Produce concise exact-diff feedback on the first failing training pair."""
+    for idx, pair in enumerate(pairs, start=1):
+        try:
+            pred = prog.apply(pair.input)
+        except Exception as exc:
+            return f"Pair {idx} raised runtime error: {exc}"
+        if pred == pair.output:
+            continue
+        ph, pw = len(pred), (len(pred[0]) if pred else 0)
+        eh, ew = len(pair.output), len(pair.output[0])
+        if (ph, pw) != (eh, ew):
+            return (
+                f"Pair {idx} shape mismatch: predicted {ph}x{pw}, expected {eh}x{ew}."
+            )
+        diffs: list[str] = []
+        total_diff = 0
+        for r in range(eh):
+            for c in range(ew):
+                if pred[r][c] != pair.output[r][c]:
+                    total_diff += 1
+                    if len(diffs) < 10:
+                        diffs.append(f"({r},{c}): got {pred[r][c]}, exp {pair.output[r][c]}")
+        detail = f"Pair {idx} had {total_diff}/{eh * ew} wrong cells; first diffs: {', '.join(diffs)}."
+        if eh <= 12 and ew <= 12:
+            detail += f"\nPredicted grid:\n{format_grid_compact(pred)}"
+        return detail
+    return "All training pairs matched."
+
+
 def validate_arc_python_program(
     source: str,
     *,
@@ -185,6 +290,8 @@ class ArcSolveResult:
     llm_repaired: bool = False
     sandbox_errors: int = 0
     predictions_top2: tuple[tuple[Grid, ...], ...] = ()
+    llm_valid_programs: int = 0
+    llm_client_errors: int = 0
 
     def to_summary_dict(self) -> dict[str, Any]:
         return {
@@ -200,6 +307,8 @@ class ArcSolveResult:
             "used_analogy_hit": self.used_analogy_hit,
             "used_llm_synthesis": self.used_llm_synthesis,
             "llm_attempts": self.llm_attempts,
+            "llm_valid_programs": self.llm_valid_programs,
+            "llm_client_errors": self.llm_client_errors,
             "llm_repaired": self.llm_repaired,
             "sandbox_errors": self.sandbox_errors,
         }
@@ -234,6 +343,11 @@ class ArcCognitiveSolver:
         analogy_min_similarity: float = 0.65,
         enable_llm_synthesis: bool = True,
         llm_repair_retries: int = 1,
+        llm_candidates: int = 1,
+        llm_temperature: float = 0.0,
+        llm_max_context_tokens: int = 4096,
+        llm_max_tokens: int = 1024,
+        llm_enable_thinking: bool | None = None,
         policy: Policy | None = None,
     ) -> None:
         self.memory = memory if memory is not None else ArcAnalogyMemory()
@@ -244,6 +358,11 @@ class ArcCognitiveSolver:
         self.analogy_min_similarity = float(analogy_min_similarity)
         self.enable_llm_synthesis = bool(enable_llm_synthesis)
         self.llm_repair_retries = max(0, int(llm_repair_retries))
+        self.llm_candidates = max(1, int(llm_candidates))
+        self.llm_temperature = max(0.0, float(llm_temperature))
+        self.llm_max_context_tokens = max(1024, int(llm_max_context_tokens))
+        self.llm_max_tokens = max(256, int(llm_max_tokens))
+        self.llm_enable_thinking = llm_enable_thinking
         self.policy = policy
 
     def _instantiate_skeleton(
@@ -303,101 +422,187 @@ class ArcCognitiveSolver:
                 return None
         return ArcProgram(ops=ops, params=params, mdl_bits=bits)
 
+    def _build_compact_llm_prompt(
+        self,
+        task: RestrictedArcTask,
+        best_eval: ArcProgramEvaluation | None,
+        *,
+        max_prompt_chars: int,
+    ) -> str:
+        """Build a token-efficient compact ARC prompt within *max_prompt_chars*."""
+        same_shape = all(
+            len(p.input) == len(p.output) and len(p.input[0]) == len(p.output[0])
+            for p in task.train
+        )
+        in_colors = sorted({v for p in task.train for row in p.input for v in row})
+        out_colors = sorted({v for p in task.train for row in p.output for v in row})
+        header_lines = [
+            f"Task {task.task_id}: {len(task.train)} training pairs.",
+            (
+                f"Structure: same_shape={same_shape}, same_palette={in_colors == out_colors}, "
+                f"in_colors={in_colors}, out_colors={out_colors}."
+            ),
+        ]
+        if best_eval is not None:
+            header_lines.append(
+                f"Best DSL baseline: {best_eval.program.label()} "
+                f"(exact={best_eval.exact_matches}/{best_eval.total_pairs}, "
+                f"pixel_acc={best_eval.pixel_accuracy:.3f})."
+            )
+        header = "\n".join(header_lines) + "\n\n"
+        blocks: list[str] = []
+        used = len(header)
+        for idx, p in enumerate(task.train, start=1):
+            ih, iw = len(p.input), len(p.input[0])
+            oh, ow = len(p.output), len(p.output[0])
+            blk = (
+                f"Pair {idx} ({ih}x{iw} -> {oh}x{ow}):\n"
+                f"IN:\n{format_grid_compact(p.input)}\n"
+                f"OUT:\n{format_grid_compact(p.output)}\n\n"
+            )
+            if used + len(blk) > max_prompt_chars and blocks:
+                blocks.append(f"[{len(task.train) - len(blocks)} additional pair(s) omitted for context limit]\n")
+                break
+            blocks.append(blk)
+            used += len(blk)
+        return header + "".join(blocks) + "Write `def transform(grid):` solving ALL pairs."
+
     def _synthesize_with_llm(
         self,
         task: RestrictedArcTask,
         best_eval: ArcProgramEvaluation | None,
-    ) -> tuple[ArcProgramEvaluation | None, int, bool, int]:
-        """Ashby sandboxed Python grid-program synthesis when built-in DSL has residual error."""
-        if self.client is None or not self.enable_llm_synthesis:
-            return (None, 0, False, 0)
+    ) -> tuple[ArcProgramEvaluation | None, int, int, bool, int, int]:
+        """Ashby sandboxed Python grid-program synthesis when built-in DSL has residual error.
 
-        sys_msg = (
-            "You are an ARC-AGI program synthesizer operating inside a strict Python sandbox.\n"
-            "Given training input->output integer grids (0..9), write a pure Python script that "
-            "reads `grid = inputs['grid']` (list of list of ints) and assigns the transformed "
-            "2D list of ints to `return_value`.\n"
-            'Reply ONLY with JSON: {"python_source": "<python code>", "rationale": "<brief>"}.\n'
-            "Rules: NO imports needed (only math/collections allowed), NO os/sys/eval/exec/open/dunders. "
-            "Your code will be executed on every training input and accepted ONLY if exact."
+        Returns ``(best_eval, attempts, valid_programs, repaired, client_errors, sandbox_errors)``.
+        """
+        if self.client is None or not self.enable_llm_synthesis:
+            return (None, 0, 0, False, 0, 0)
+
+        use_chat_text = callable(getattr(self.client, "chat", None))
+        if use_chat_text:
+            sys_msg = (
+                "You are an ARC-AGI program synthesizer operating inside a strict Python sandbox.\n"
+                "Write a pure-Python function `def transform(grid):` that takes a 2D list of ints (0..9) "
+                "and returns the transformed 2D list of ints.\n"
+                "Reply with a single ```python code block containing `def transform(grid):`.\n"
+                "Rules: pure Python stdlib only (optional: math, collections, itertools, copy). "
+                "DO NOT import numpy, os, sys, or any third-party/file/network module. "
+                "No eval/exec/open/dunders. Your code must match ALL training pairs 100% exactly."
+            )
+        else:
+            sys_msg = (
+                "You are an ARC-AGI program synthesizer operating inside a strict Python sandbox.\n"
+                "Given training input->output integer grids (0..9), write a pure Python script that "
+                "reads `grid = inputs['grid']` (list of list of ints) and assigns the transformed "
+                "2D list of ints to `return_value`.\n"
+                'Reply ONLY with JSON: {"python_source": "<python code>", "rationale": "<brief>"}.\n'
+                "Rules: NO imports needed (only math/collections allowed), NO os/sys/eval/exec/open/dunders. "
+                "Your code will be executed on every training input and accepted ONLY if exact."
+            )
+
+        # Budget prompt chars to leave room for completion + at least one repair turn
+        prompt_token_budget = max(512, self.llm_max_context_tokens - min(self.llm_max_tokens, 1024) - 256)
+        user_content = self._build_compact_llm_prompt(
+            task, best_eval, max_prompt_chars=prompt_token_budget * 3
         )
-        payload: dict[str, Any] = {
-            "task_id": task.task_id,
-            "train": [
-                {"input": grid_to_list(p.input), "output": grid_to_list(p.output)}
-                for p in task.train
-            ],
-            "best_dsl_attempt": (
-                {
-                    "program": best_eval.program.label(),
-                    "train_pixel_accuracy": round(best_eval.pixel_accuracy, 4),
-                    "exact_matches": best_eval.exact_matches,
-                }
-                if best_eval is not None
-                else None
-            ),
-        }
-        messages = [
+        base_messages = [
             {"role": "system", "content": sys_msg},
-            {"role": "user", "content": json.dumps(payload)},
+            {"role": "user", "content": user_content},
         ]
+
         attempts = 0
+        valid_programs = 0
         repaired = False
+        client_errors = 0
         sandbox_errs = 0
+        best_llm_ev: ArcProgramEvaluation | None = None
         sample_in = task.train[0].input
 
-        for attempt_idx in range(1 + self.llm_repair_retries):
-            attempts += 1
-            try:
-                raw = self.client.chat_json(messages)
-            except ModelClientError:
-                return (None, attempts, repaired, sandbox_errs)
-            src = raw.get("python_source") if isinstance(raw, dict) else None
-            if not isinstance(src, str) or not src.strip():
-                return (None, attempts, repaired, sandbox_errs)
+        extra_body_override: dict[str, Any] = {}
+        if self.llm_enable_thinking is not None:
+            extra_body_override = {"chat_template_kwargs": {"enable_thinking": bool(self.llm_enable_thinking)}}
 
-            ok, reasons = validate_arc_python_program(src, sample_grid=sample_in, policy=self.policy)
-            if not ok:
-                sandbox_errs += 1
-                if _is_security_rejection(reasons) or attempt_idx >= self.llm_repair_retries:
-                    return (None, attempts, repaired, sandbox_errs)
-                messages = [
-                    *messages,
-                    {"role": "assistant", "content": json.dumps({"python_source": src})[:2000]},
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Your script failed sandbox validation ({'; '.join(reasons[:2])}). "
-                            "Fix the pure-Python logic and reply ONLY with JSON {'python_source': ...}."
-                        ),
-                    },
-                ]
-                continue
+        for cand_idx in range(self.llm_candidates):
+            messages = list(base_messages)
+            temp = 0.0 if cand_idx == 0 else max(0.4, self.llm_temperature)
 
-            mdl = round(10.0 + len(src) / 24.0, 3)
-            prog = ArcProgram(ops=("sandbox_python",), mdl_bits=mdl, python_source=src)
-            ev = score_program_mdl(prog, task.train)
-            if ev.exact:
-                if attempt_idx > 0:
-                    repaired = True
-                return (ev, attempts, repaired, sandbox_errs)
+            for attempt_idx in range(1 + self.llm_repair_retries):
+                # Estimate tokens conservatively (~2.5 chars/token + chat overhead) and clamp max_tokens
+                est_prompt_toks = int(sum(len(m["content"]) for m in messages) / 2.5) + 160
+                avail_toks = self.llm_max_context_tokens - est_prompt_toks - 64
+                if avail_toks < 192:
+                    client_errors += 1
+                    break
+                call_max_tokens = min(self.llm_max_tokens, avail_toks)
 
-            if attempt_idx >= self.llm_repair_retries:
-                return (ev, attempts, repaired, sandbox_errs)
-            messages = [
-                *messages,
-                {"role": "assistant", "content": json.dumps({"python_source": src})[:2000]},
-                {
-                    "role": "user",
-                    "content": (
-                        f"Your script matched {ev.exact_matches}/{ev.total_pairs} training pairs "
-                        f"(pixel_acc={ev.pixel_accuracy:.3f}). Revise it to match ALL training pairs "
-                        "exactly and reply ONLY with JSON {'python_source': ...}."
-                    ),
-                },
-            ]
+                attempts += 1
+                try:
+                    if use_chat_text:
+                        call_kw: dict[str, Any] = {"temperature": temp, "max_tokens": call_max_tokens}
+                        if extra_body_override:
+                            call_kw["extra_body"] = extra_body_override
+                        raw_reply = self.client.chat(messages, **call_kw)
+                    else:
+                        raw_reply = self.client.chat_json(messages)
+                except ModelClientError:
+                    client_errors += 1
+                    break
 
-        return (None, attempts, repaired, sandbox_errs)
+                raw_src = extract_arc_python_source(raw_reply)
+                if raw_src is None:
+                    client_errors += 1
+                    break
+                src = normalize_arc_python_source(raw_src)
+
+                ok, reasons = validate_arc_python_program(src, sample_grid=sample_in, policy=self.policy)
+                if not ok:
+                    sandbox_errs += 1
+                    if _is_security_rejection(reasons):
+                        return (best_llm_ev, attempts, valid_programs, repaired, client_errors, sandbox_errs)
+                    if attempt_idx >= self.llm_repair_retries:
+                        break
+                    asst_msg = f"```python\n{raw_src[:1800]}\n```" if use_chat_text else json.dumps({"python_source": raw_src})[:1800]
+                    hint = (
+                        f"Your script failed sandbox validation ({'; '.join(reasons[:2])}). "
+                        + (
+                            "Fix the pure-Python `def transform(grid):` (no numpy/forbidden imports) and reply with a ```python block."
+                            if use_chat_text
+                            else "Fix the pure-Python logic and reply ONLY with JSON {'python_source': ...}."
+                        )
+                    )
+                    messages = [*messages, {"role": "assistant", "content": asst_msg}, {"role": "user", "content": hint}]
+                    continue
+
+                valid_programs += 1
+                mdl = round(10.0 + len(src) / 24.0, 3)
+                prog = ArcProgram(ops=("sandbox_python",), mdl_bits=mdl, python_source=src)
+                ev = score_program_mdl(prog, task.train)
+                if best_llm_ev is None or (ev.exact and not best_llm_ev.exact) or (
+                    ev.exact == best_llm_ev.exact and ev.total_mdl_bits < best_llm_ev.total_mdl_bits
+                ):
+                    best_llm_ev = ev
+                if ev.exact:
+                    if attempt_idx > 0:
+                        repaired = True
+                    return (ev, attempts, valid_programs, repaired, client_errors, sandbox_errs)
+
+                if attempt_idx >= self.llm_repair_retries:
+                    break
+                diff_msg = _format_pair_diff(task.train, prog)
+                asst_msg = f"```python\n{raw_src[:1800]}\n```" if use_chat_text else json.dumps({"python_source": raw_src})[:1800]
+                feedback = (
+                    f"Matched {ev.exact_matches}/{ev.total_pairs} training pairs "
+                    f"(pixel_acc={ev.pixel_accuracy:.3f}). {diff_msg}\n"
+                    + (
+                        "Revise `def transform(grid):` to match ALL training pairs 100% and reply with a ```python block."
+                        if use_chat_text
+                        else "Revise it to match ALL training pairs exactly and reply ONLY with JSON {'python_source': ...}."
+                    )
+                )
+                messages = [*messages, {"role": "assistant", "content": asst_msg}, {"role": "user", "content": feedback}]
+
+        return (best_llm_ev, attempts, valid_programs, repaired, client_errors, sandbox_errs)
 
     def solve(
         self,
@@ -630,18 +835,20 @@ class ArcCognitiveSolver:
         # 4. Ashby sandboxed Python LLM synthesis fallback when DSL has residual error
         used_llm = False
         llm_attempts = 0
+        llm_valid = 0
         llm_repaired = False
+        llm_client_errs = 0
         sandbox_errs = 0
         best_overall = best_exact or (
             min(evaluated, key=lambda e: e.total_mdl_bits) if evaluated else None
         )
         if best_exact is None and self.client is not None and self.enable_llm_synthesis:
-            llm_ev, llm_attempts, llm_repaired, sandbox_errs = self._synthesize_with_llm(
-                task, best_overall
+            llm_ev, llm_attempts, llm_valid, llm_repaired, llm_client_errs, sandbox_errs = (
+                self._synthesize_with_llm(task, best_overall)
             )
             if llm_ev is not None:
                 evaluated.append(llm_ev)
-                if best_overall is None or llm_ev.total_mdl_bits < best_overall.total_mdl_bits:
+                if best_overall is None or llm_ev.exact or llm_ev.total_mdl_bits < best_overall.total_mdl_bits:
                     best_overall = llm_ev
                     used_llm = True
                     if llm_ev.exact:
@@ -700,6 +907,8 @@ class ArcCognitiveSolver:
             llm_repaired=llm_repaired,
             sandbox_errors=sandbox_errs,
             predictions_top2=tuple(preds_top2),
+            llm_valid_programs=llm_valid,
+            llm_client_errors=llm_client_errs,
         )
 
 
@@ -805,5 +1014,8 @@ __all__ = [
     "ArcCognitiveSolver",
     "ArcSolveResult",
     "RawAutoregressiveArcBaseline",
+    "extract_arc_python_source",
+    "format_grid_compact",
+    "normalize_arc_python_source",
     "validate_arc_python_program",
 ]

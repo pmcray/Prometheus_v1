@@ -187,3 +187,17 @@ class ModelClient:
         except ModelClientError as exc:
             self.last_health_error = str(exc)
             return False
+
+    def detect_max_model_len(self) -> int | None:
+        """Query vLLM ``/v1/models`` for the served ``max_model_len`` if available."""
+        try:
+            models = self._client().models.list()
+            data = getattr(models, "data", None) or []
+            for m in data:
+                if getattr(m, "id", None) == self.model_id:
+                    mml = getattr(m, "max_model_len", None)
+                    if isinstance(mml, int) and mml > 0:
+                        return mml
+        except Exception:
+            return None
+        return None

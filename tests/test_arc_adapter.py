@@ -311,3 +311,149 @@ def test_arc_governed_campaign_small_disjoint_splits_and_goodhart_veto(tmp_path:
     assert res["winning_arc_params"]["max_compose_depth"] >= 2
 
 
+def test_arc_llm_fenced_python_transform_auto_wrap_and_diff_repair():
+    from prometheus.arc_adapter import extract_arc_python_source, format_grid_compact, normalize_arc_python_source
+
+    def _custom_rule(g):
+        return tuple(
+            tuple((((r + c) % 2) + 1) if g[r][c] != 0 else 0 for c in range(len(g[0])))
+            for r in range(len(g))
+        )
+
+    in1 = ((2, 2, 0), (2, 0, 3))
+    in2 = ((4, 4, 4), (0, 5, 5))
+    test_in = ((6, 6, 0), (0, 6, 2))
+    task = ArcTask(
+        task_id="custom_fenced_checker",
+        train=(ArcPair(in1, _custom_rule(in1)), ArcPair(in2, _custom_rule(in2))),
+        test_inputs=(test_in,),
+        test_outputs=(_custom_rule(test_in),),
+    )
+
+    assert format_grid_compact(in1) == "220\n203"
+    assert "return_value = transform" in normalize_arc_python_source("def transform(grid):\n    return grid")
+
+    class _ChatArcClient:
+        def __init__(self, replies: list[str]) -> None:
+            self._replies = list(replies)
+            self.calls: list[tuple[list[dict[str, str]], dict[str, Any]]] = []
+
+        def chat(self, messages: list[dict[str, str]], **kwargs: Any) -> str:
+            self.calls.append((list(messages), dict(kwargs)))
+            return self._replies.pop(0)
+
+    bad_logic = (
+        "<think>Let me analyze the pattern.</think>\n"
+        "```python\n"
+        "def transform(grid):\n"
+        "    return [[1 if v != 0 else 0 for v in row] for row in grid]\n"
+        "```\n"
+    )
+    good_logic = (
+        "```python\n"
+        "def transform(grid):\n"
+        "    return [[(((r + c) % 2) + 1) if grid[r][c] != 0 else 0 "
+        "for c in range(len(grid[0]))] for r in range(len(grid))]\n"
+        "```\n"
+    )
+    assert extract_arc_python_source(bad_logic) is not None
+
+    client = _ChatArcClient([bad_logic, good_logic])
+    solver = ArcCognitiveSolver(
+        client=client,
+        enable_llm_synthesis=True,
+        llm_repair_retries=1,
+        llm_max_context_tokens=4096,
+        llm_max_tokens=1024,
+    )
+    res = solver.solve(task.to_blanket(), learn=False)
+    assert res.train_exact is True
+    assert res.used_llm_synthesis is True
+    assert res.llm_repaired is True
+    assert res.llm_attempts == 2
+    assert res.llm_valid_programs == 2
+    assert res.llm_client_errors == 0
+    assert res.predictions == task.test_outputs
+    # Compact prompt used + exact diff feedback sent on repair turn
+    assert "220\n203" in client.calls[0][0][1]["content"]
+    assert "wrong cells" in client.calls[1][0][-1]["content"]
+    assert client.calls[0][1]["max_tokens"] <= 1024
+
+
+def test_arc_llm_best_of_k_and_official_benchmark_telemetry(tmp_path: Path):
+    from prometheus.arc_adapter import run_official_arc_benchmark
+
+    def _custom_rule(g):
+        return tuple(
+            tuple((((r + c) % 2) + 1) if g[r][c] != 0 else 0 for c in range(len(g[0])))
+            for r in range(len(g))
+        )
+
+    tdir = tmp_path / "train"
+    edir = tmp_path / "eval"
+    tdir.mkdir()
+    edir.mkdir()
+    for d, name, in1, in2, ti in [
+        (tdir, "a1.json", ((2, 2, 0), (2, 0, 3)), ((4, 4, 4), (0, 5, 5)), ((6, 6, 0), (0, 6, 2))),
+        (edir, "b1.json", ((7, 7, 0), (0, 7, 1)), ((3, 0, 3), (3, 3, 0)), ((8, 0, 8), (0, 8, 8))),
+    ]:
+        (d / name).write_text(
+            json.dumps({
+                "train": [
+                    {"input": grid_to_list(in1), "output": grid_to_list(_custom_rule(in1))},
+                    {"input": grid_to_list(in2), "output": grid_to_list(_custom_rule(in2))},
+                ],
+                "test": [{"input": grid_to_list(ti), "output": grid_to_list(_custom_rule(ti))}],
+            }),
+            encoding="utf-8",
+        )
+
+    good_reply = (
+        "```python\n"
+        "def transform(grid):\n"
+        "    return [[(((r + c) % 2) + 1) if grid[r][c] != 0 else 0 "
+        "for c in range(len(grid[0]))] for r in range(len(grid))]\n"
+        "```\n"
+    )
+    bad_reply = "```python\ndef transform(grid):\n    return grid\n```\n"
+
+    class _BestOfKClient:
+        def __init__(self) -> None:
+            self.temps: list[float] = []
+
+        def chat(self, _messages: list[dict[str, str]], **kwargs: Any) -> str:
+            t = float(kwargs.get("temperature", 0.0))
+            self.temps.append(t)
+            # Greedy candidate 0 fails; sampled candidate 1 solves!
+            return bad_reply if t == 0.0 else good_reply
+
+    client = _BestOfKClient()
+    ckpt = tmp_path / "arc_eval.json"
+    rep = run_official_arc_benchmark(
+        train_dir=tdir,
+        eval_dir=edir,
+        solver_factory=lambda mem: ArcCognitiveSolver(
+            memory=mem,
+            client=client,
+            max_compose_depth=2,
+            enable_llm_synthesis=True,
+            llm_candidates=2,
+            llm_temperature=0.6,
+            llm_repair_retries=0,
+        ),
+        llm_on_cold_eval=False,
+        checkpoint_path=ckpt,
+        checkpoint_every=1,
+    )
+    assert rep["training"]["prometheus_pass1"] == 1
+    assert rep["training"]["llm_telemetry"]["exact_solves_pass1"] == 1
+    assert rep["training"]["llm_telemetry"]["valid_programs"] == 2
+    assert rep["evaluation_blind"]["prometheus_cold_pass1"] == 0  # CPU cold didn't call LLM
+    assert rep["evaluation_blind"]["prometheus_transfer_pass1"] == 1
+    assert rep["evaluation_blind"]["llm_telemetry"]["exact_solves_pass1"] == 1
+    # Only 2 tasks * 2 candidates = 4 LLM calls total (cold eval skipped LLM)
+    assert client.temps == [0.0, 0.6, 0.0, 0.6]
+    assert ckpt.is_file()
+
+
+

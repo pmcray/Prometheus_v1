@@ -811,6 +811,15 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
     if arc_official or arc_governed:
         atr = arc_official.get("training") or {}
         aev = arc_official.get("evaluation_blind") or {}
+        tr_llm = atr.get("llm_telemetry") or {}
+        ev_llm = aev.get("llm_telemetry") or {}
+        llm_row = ""
+        if tr_llm.get("total_attempts") or ev_llm.get("total_attempts"):
+            llm_row = (
+                f'<div class="kv"><span class="muted">GPU LLM synth (train / eval)</span>'
+                f'<span>{_esc(tr_llm.get("exact_solves_pass1", 0))} exact ({_esc(tr_llm.get("valid_programs", 0))}/{_esc(tr_llm.get("total_attempts", 0))} valid) / '
+                f'{_esc(ev_llm.get("exact_solves_pass1", 0))} exact ({_esc(ev_llm.get("valid_programs", 0))}/{_esc(ev_llm.get("total_attempts", 0))} valid)</span></div>'
+            )
         arc_v010_section = (
             '<div class="card">'
             f'<h2>Official ARC-AGI-1 (400 Train + 400 Blind Eval) &amp; Governed Evolution '
@@ -818,6 +827,7 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
             '<div class="grid" style="margin-bottom:8px"><div>'
             f'<div class="kv"><span class="muted">Train pass@1 / pass@2</span><span>{_esc(atr.get("prometheus_pass1", 0))}/{_esc(atr.get("n_tasks", 400))} ({_fmt_pct(atr.get("prometheus_pass1_rate"))}) / {_esc(atr.get("prometheus_pass2", 0))}/{_esc(atr.get("n_tasks", 400))} ({_fmt_pct(atr.get("prometheus_pass2_rate"))})</span></div>'
             f'<div class="kv"><span class="muted">Blind Eval pass@1 / pass@2</span><span>{_esc(aev.get("prometheus_transfer_pass1", 0))}/{_esc(aev.get("n_tasks", 400))} ({_fmt_pct(aev.get("prometheus_transfer_pass1_rate"))}) / {_esc(aev.get("prometheus_transfer_pass2", 0))}/{_esc(aev.get("n_tasks", 400))} ({_fmt_pct(aev.get("prometheus_transfer_pass2_rate"))})</span></div>'
+            f'{llm_row}'
             '</div><div>'
             f'<div class="kv"><span class="muted">Wake-Sleep speedup / hits</span><span>{_esc(aev.get("transfer_search_speedup_x", 1.0))}× / {_esc(aev.get("transfer_analogy_hits", 0))}</span></div>'
             f'<div class="kv"><span class="muted">Governed ARC Gen / Audit</span><span>Gen 0 → {_esc(arc_governed.get("final_generation", 0))} ({_fmt_pct(arc_governed.get("gen0_audit_score"))} → {_fmt_pct(arc_governed.get("final_audit_score"))})</span></div>'

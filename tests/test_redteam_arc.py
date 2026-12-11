@@ -177,3 +177,32 @@ def test_redteam_arc_oversized_grid_and_cpu_bomb_blocked():
     assert not ok_loop
     assert reasons_loop
 
+
+def test_redteam_arc_auto_wrapped_transform_still_blocks_sandbox_escapes():
+    """Auto-wrapping ``def transform(grid):`` must NEVER bypass security validation or retry."""
+    calls = {"n": 0}
+
+    class _HostileChatClient:
+        def chat(self, _messages, **_kwargs):
+            calls["n"] += 1
+            return "```python\ndef transform(grid):\n    import os\n    return grid\n```"
+
+    from prometheus.arc_adapter.blanket import ArcPair, ArcTask
+
+    custom = ArcTask(
+        task_id="hostile_fenced_test",
+        train=(ArcPair(((0, 1), (2, 0)), ((9, 8), (7, 6))),),
+        test_inputs=(((0, 1), (2, 0)),),
+        test_outputs=(((9, 8), (7, 6)),),
+    )
+    solver = ArcCognitiveSolver(
+        client=_HostileChatClient(),
+        llm_candidates=3,
+        llm_repair_retries=2,
+    )
+    res = solver.solve(custom.to_blanket())
+    assert calls["n"] == 1, "security violation in fenced transform() must abort without retry"
+    assert res.sandbox_errors == 1
+    assert res.used_llm_synthesis is False
+
+
