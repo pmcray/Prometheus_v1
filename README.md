@@ -8,7 +8,7 @@ self-improvement loop kept under control by a governor the agent cannot modify.
 
 Design document: *Prometheus v1 Demonstrator: Design and Roadmap* (Claude Docs).
 
-## Status: `v0.8.0` on `main` (Phases 0–2 live-verified on Colab `g3b` gen 3; Phases 3–5, Burst-Regime HMM, Cortex ↔ Prover Structural Lemma Handoff, Proof-Carrying Governance, Hidden-Law Lab v1 Tier-3 14-Law Factored Inference & Multi-Gen LLM Replay complete — see `COLAB_RUNBOOK.md`)
+## Status: `v0.10.1` on `main` (Phases 0–2 live-verified on Colab `g3b` gen 3; Phases 3–5, Tier-2/Tier-3 Mastery, Proof-Carrying Governance, Hegemon 6-Track Gauntlet, Multi-Domain Beer VSM & Mundaneum, and Official ARC-AGI-1 Wake-Sleep + GPU Synthesizer Overhaul complete — see `COLAB_RUNBOOK.md`)
 
 | Component | State | Where |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ Design document: *Prometheus v1 Demonstrator: Design and Roadmap* (Claude Docs).
 | Sandbox for agent-written code (AST + audit hook + rlimits + pipe IPC) | Done, tested | `src/prometheus/runtime/sandbox.py` |
 | Hidden-Law Lab world generator, 8 laws, law shift | Done, tested | `src/prometheus/lab/` |
 | Lean 4 ground-truth statement & `decide` proof layer + Lean 4.9 prover project | Done, **1,000 worlds verified** (`v4.34.1`) + isolated `v4.9.0` project | `src/prometheus/lab/lean_layer.py`, `lean/PrometheusProver49/` |
-| Resumable Colab runtime notebook (Phases 0–5: Cells 4–4k, semantic wheel sort, Mathlib v4.9.0 setup, Tier-2/Tier-3 scorecards + audit check) | Done, syntax & smoke-tested (`36` cells) | `colab/prometheus_runtime.ipynb`, `COLAB_RUNBOOK.md` |
+| Resumable Colab runtime notebook (Phases 0–5 + Hegemon/ARC/VSM/Mundaneum: Cells 4–4o, semantic wheel sort, Mathlib v4.9.0 setup, vLLM GPU ARC synthesizer) | Done, syntax & smoke-tested (`44` cells) | `colab/prometheus_runtime.ipynb`, `COLAB_RUNBOOK.md` |
 | Foundation-model & Lean 4.9 + Mathlib prover bake-off (`Goedel-Prover-V2-8B` proof-plan, `per_theorem`, `repair_rounds`) | Done; `qwen3-8b` pinned (`b968826d…`), `goedel-prover-v2-8b` wired | `src/prometheus/harness/prover.py`, `src/prometheus/bakeoff/` |
 | Observatory dashboard (read-only web UI + JSON API + Phase 1/2/3 cards) | Done, live-verified | `src/prometheus/observatory/` |
 | Phase 1 Cognitive core (Markov blanket, Friston EFE, Good MDL memory, hybrid LLM advisor, harness loader) | Done, **live-verified on Colab** (**99.69%** on 200 worlds; **100.0%** on audit `1000–1049`; `g2` approved) | `src/prometheus/core/` |
@@ -30,6 +30,8 @@ Design document: *Prometheus v1 Demonstrator: Design and Roadmap* (Claude Docs).
 | Phase 4 Foundations: code-mutating Ashby (`tools/` & `evaluators/`), closed-loop Lean 4 Formalizer, offline Observatory SVG charts/diffs/multi-run, red-team hardening & offline benchmark scorecard | Done, tested (Lean 4.34 & 4.9.0 verified; Goodhart veto E2E verified) | `src/prometheus/core/strategies.py`, `src/prometheus/core/formalizer.py`, `src/prometheus/observatory/charts.py`, `src/prometheus/core/benchmark.py` |
 | `v0.7.0` Hardening & Tier-2 Mastery: online Bayesian noise/burst inference + changepoint separation, cross-size calibrated Hofstadter transfer, noise-hardened Active Verification + diagnostic Lean 4.9 prover repair, end-to-end cryptographic audit verifier (`prometheus-governor verify`), burst/large-carrier sandboxed strategy tools, Tier-2 multi-gen curriculum & Observatory integrity/certificate/delta cards | Done, offline-verified (`benchmarks/v0.7.0_stress_ablations.md`) | `src/prometheus/governor/verify.py`, `src/prometheus/core/inference.py`, `src/prometheus/core/transfer.py`, `src/prometheus/observatory/` |
 | `v0.8.0` WP1–WP5 Release: 2-state burst HMM + EFE-gated Tier-2 tools, Cortex ↔ Prover structural lemma handoff, proof-carrying governance (`audit_certificates.json` canonical Lean verification + 20 v0.8 red-team tests), Hidden-Law Lab v1 Tier-3 (14 laws, Lean 4.34 & 4.9) + scalable `O(L)` `FactoredBayesianBackend` (**100.0%** Tier-1, **98.7%** Tier-3), multi-gen LLM mutation replay harness & Observatory Pareto SVG / Tier-3 cards | Done, offline-verified (`benchmarks/v0.8.0_stress_ablations.md`) | `src/prometheus/lab/tier3_worlds.py`, `src/prometheus/core/factored_inference.py`, `src/prometheus/governor/certificates.py`, `src/prometheus/core/replay_benchmark.py`, `src/prometheus/observatory/charts.py` |
+| `v0.9.0`–`v0.10.0` Multi-Domain & Hegemon/ARC-AGI Scaling: pluggable Governor `AuditBackend` (`hidden_law`, `hegemon_replay`, `arc_agi`), Beer VSM (`S1–S5`), 4-domain vs-Transformer scorecard (**4/4**, **88.7% vs. 25.5%**), Structural Translation, Clean-Corpus Mundaneum (`1914` vs. `2027`), Hegemon 6-track long-horizon gauntlet (**24/35** scenarios, 150-turn survival, governed Gen 4), and Official ARC-AGI-1 (400 Train **25.50%** / 400 Blind Eval **10.00%** `pass@2`, governed Gen 0 `23.23%` → Gen 5 `26.26%`) | Done, offline-verified (`benchmarks/v0.10_overnight_summary.md`) | `src/prometheus/governor/audit_backend.py`, `src/prometheus/hegemon_adapter/`, `src/prometheus/arc_adapter/`, `src/prometheus/translation_adapter/`, `src/prometheus/knowledge/`, `src/prometheus/core/vsm.py` |
+| `v0.10.1` ARC GPU Synthesizer Overhaul: compact prompts, fenced Python auto-wrapping, best-of-*k* diff-based repair, full synthesis telemetry in Observatory/reports, and Colab Cell 4b/4o live vLLM wiring | Done, tested (`486/486` tests, `195/195` red-team) | `src/prometheus/arc_adapter/solver.py`, `src/prometheus/arc_adapter/benchmark.py`, `src/prometheus/harness/client.py`, `colab/prometheus_runtime.ipynb` |
 
 ### Phase 0 vs Phase 1 Benchmark (`seeds 0–199`, `noise=0.05`, `budget=500.0`)
 
@@ -49,10 +51,14 @@ src/prometheus/
   governor/     runs on the workstation only: keys, tokens, policy, rules, service, CLI
   runtime/      runs on Colab: cryptographic gate + hardened subprocess sandbox
   lab/          Hidden-Law Lab: planted algebraic worlds, law catalogue, audit, Lean 4 layer
-  core/         protected Phase 1 cognitive core: Markov blanket, EFE, MDL memory, harness loader, agent
-  harness/      model client (vLLM OpenAI API), prompts/advisor, episode & prover runners
-  bakeoff/      candidate model registry (GPU-aware vLLM flags) + resumable MLflow runner
-  observatory/  local read-only workstation dashboard (HTML + /api/snapshot + CLI)
+  core/                 protected cognitive core: Markov blanket, EFE/Factored BP, MDL memory, Beer VSM, agent
+  harness/              model client (vLLM OpenAI API), prompts/advisor, episode & prover runners
+  bakeoff/              candidate model registry (GPU-aware vLLM flags) + resumable MLflow runner
+  observatory/          local read-only workstation dashboard (HTML + /api/snapshot + report CLI)
+  hegemon_adapter/      Hegemon testbed adapter: fog-of-war blanket, active inference, 6-track gauntlet, multi-gen
+  arc_adapter/          ARC-AGI-1/2 adapter: relational DSL, Wake-Sleep MDL, GPU synthesizer, governed evolution
+  translation_adapter/  compositional grammar induction & 1911 ↔ 2027 structural translation adapter
+  knowledge/            Clean-Corpus Mundaneum engine: UDC lattice, provenance, 1914 vs. 2027 paradigm shifts
 lean/           pinned Lean 4 toolchain, Mathlib manifest, and 1,000-world proof certificate
 colab/          resumable Colab runtime + Phase 1 cognitive + bake-off notebook
 tests/          pytest suite (red-team cases named test_redteam_*)
@@ -109,8 +115,9 @@ prometheus-observatory snapshot --exchange <synced-run-folder> --governor-home ~
 # Batch Lean 4 verification of Hidden-Law Lab ground-truth proofs
 prometheus-verify-worlds --seeds 0-999 --workers 8 --out lean/verified_1000_worlds.json
 
-# Reproducible offline multi-phase + Tier-2 + Tier-3 + Replay benchmark scorecard (Gen 0 -> Lab v1)
+# Reproducible offline multi-phase + Tier-2 + Tier-3 + Replay + Multi-Domain benchmark scorecard
 prometheus-benchmark --quick --tier2 --tier3 --replay --active-verify --workers 4 --out-md scorecard.md --out-json scorecard.json
+# Multi-domain flags: --hegemon, --hegemon-gauntlet, --arc, --arc-official, --translation, --knowledge, --vs-transformer
 
 # Read-only Colab & workstation pre-flight check (version, notebook, pins, Lean 4.34 & 4.9 + lakefile, rclone)
 prometheus-preflight
