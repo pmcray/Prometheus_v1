@@ -46,8 +46,8 @@ says otherwise.
 ## Commands
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
-pytest -q                     # 486 tests (including live Lean 4.34 & 4.9 compilation + Hegemon long-horizon/scenarios, ARC-AGI official/governed/GPU synthesizer, Beer VSM, Translation & Mundaneum suites)
-pytest -q -k redteam          # 195 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, certificates, verifier, observatory, hegemon, arc, mundaneum)
+pytest -q                     # 488 tests (including live Lean 4.34 & 4.9 compilation + Hegemon long-horizon/scenarios, ARC-AGI official/resumable/governed/GPU synthesizer, Beer VSM, Translation & Mundaneum suites)
+pytest -q -k redteam          # 196 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, certificates, verifier, observatory, hegemon, arc, mundaneum)
 prometheus-governor --help
 prometheus-governor verify --help
 prometheus-observatory --help
@@ -57,7 +57,7 @@ prometheus-benchmark --help
 prometheus-preflight
 ```
 
-## Where things stand (`v0.10.1` on `main` — Phases 0–2 live-verified on Colab; Phases 3–5, WP1–WP5 Tier-2/Tier-3 Mastery, Proof-Carrying Governance, Hegemon 6-Track Gauntlet, Multi-Domain Beer VSM & Mundaneum, and Official ARC-AGI-1 Wake-Sleep/GPU Synthesis ready for Colab GPU)
+## Where things stand (`v0.10.2` on `main` — Phases 0–2 live-verified on Colab; Phases 3–5, WP1–WP5 Tier-2/Tier-3 Mastery, Proof-Carrying Governance, Hegemon 6-Track Gauntlet, Multi-Domain Beer VSM & Mundaneum, and Resumable Official ARC-AGI-1 Wake-Sleep/GPU Synthesis ready for Colab GPU)
 Done (code, tests, workstation deployment, and live Colab verification):
 - Audit log, variant bundles, governor (keys, signed approvals/heartbeats, file locking,
   rules, audit scoring, proxy-gain check, kill switch, CLI), and Colab-side gate with
@@ -286,14 +286,19 @@ Done (code, tests, workstation deployment, and live Colab verification):
     (`audit_backend="arc_agi"`, `seed_task_ids`) lifted held-out audit score **Gen 0 `23.23%` →
     Gen 5 `26.26%`**, vetoed live Goodhart proxy-hacking probe, and passed `verify_run_integrity`
     (**VERIFIED**, `10/10` checks).
-- **v0.10.1 ARC GPU Synthesizer Overhaul (`arc_adapter/{solver,benchmark}.py`, `harness/client.py`, `colab/prometheus_runtime.ipynb`):**
+- **v0.10.1–v0.10.2 ARC GPU Synthesizer Overhaul & Crash-Safe Resume (`arc_adapter/{solver,benchmark}.py`, `harness/client.py`, `colab/prometheus_runtime.ipynb`):**
   - Overhauled GPU LLM-backed ARC synthesis with compact prompts, fenced Python auto-wrapping,
     best-of-*k* diff-based diagnostic repair, full synthesis telemetry in Observatory & reports,
     and updated Colab Cell 4b/4o (`EXCHANGE_DIR`, automatic Hegemon wheel install, and live vLLM
-    `ModelClient` attachment). Wheel `dist/prometheus_v1-0.10.1-py3-none-any.whl` built & preflight **READY** (`486/486` tests, `195/195` red-team).
+    `ModelClient` attachment).
+  - Added crash-safe atomic checkpoint-resume (`arc_official_eval.resume_state.json`, config-fingerprinted,
+    persisting Wake-Sleep `ArcAnalogyMemory` and strictly aggregate blind-eval counters with zero eval-task
+    leakage verified by red-team test) plus `llm_on_train=False` (`ARC_LLM_ON_TRAIN=False` in Cell 4o,
+    building identical DSL motifs on CPU in ~1 min so 100% of Colab GPU time targets blind eval).
+    Wheel `dist/prometheus_v1-0.10.2-py3-none-any.whl` built & preflight **READY** (`488/488` tests, `196/196` red-team).
 
 Next (Live Colab GPU Execution — see `COLAB_RUNBOOK.md`):
-1. Run `prometheus-preflight` and `sudo bash deploy/upgrade-governor.sh` (dry-run preview before `--apply`), upload `dist/prometheus_v1-0.10.1-py3-none-any.whl` to Drive, and verify `run-001` via `prometheus-governor verify --exchange /var/lib/prometheus-governor/drive/run-001 --home /var/lib/prometheus-governor/home`.
-2. Run **Cell 4o** (`v0.10.1` Hegemon Long-Horizon Gauntlet & Official ARC-AGI-1 vLLM GPU Synthesis) and optionally **Cells 4l–4n** (live continuous Hegemon campaign, 4-domain vs-Transformer + Beer VSM scorecard, Mundaneum `1914 vs. 2027`).
+1. Run `prometheus-preflight` and `sudo bash deploy/upgrade-governor.sh` (dry-run preview before `--apply`), upload `dist/prometheus_v1-0.10.2-py3-none-any.whl` to Drive, and verify `run-001` via `prometheus-governor verify --exchange /var/lib/prometheus-governor/drive/run-001 --home /var/lib/prometheus-governor/home`.
+2. Run **Cell 4o** (`v0.10.2` Hegemon Long-Horizon Gauntlet & Resumable Official ARC-AGI-1 vLLM GPU Synthesis with `ARC_LLM_ON_TRAIN=False` & `ARC_RESUME=True`) and optionally **Cells 4l–4n** (live continuous Hegemon campaign, 4-domain vs-Transformer + Beer VSM scorecard, Mundaneum `1914 vs. 2027`).
 3. Run remaining Hidden-Law/Prover Colab GPU cells: Cell 4f (Law-Shift), Cell 4j (`v0.7.0`/`v0.8.0` Tier-2 scorecard + audit check), Cell 4k (`v0.8.0` Tier-3 14-law factored inference + WP2 structural hints), and Cell 4b-setup (`goedel-prover-v2-8b`) + Cell 4d-setup (Lean 4.9 + Mathlib v4.9.0) + Cell 4d-run (`per_theorem` `pass@2` + `repair_rounds=2` + `use_structural_hints=True`).
 4. Run `prometheus-report --exchange /var/lib/prometheus-governor/drive/run-001 --out-md report.md --out-html report.html`, optionally run Cells 4h/4i, then bootstrap `run-002` (`deploy/init-run-002.sh`), run Cell 4g (pinned multi-gen with Pareto archive), and compare runs via `prometheus-report --compare`.

@@ -206,3 +206,65 @@ def test_redteam_arc_auto_wrapped_transform_still_blocks_sandbox_escapes():
     assert res.used_llm_synthesis is False
 
 
+def test_redteam_arc_resume_state_blind_eval_firewall(tmp_path: Path):
+    """Resume sidecar during blind eval must NEVER leak eval task IDs, grids, or predictions."""
+    from prometheus.arc_adapter import generate_arc_task, grid_to_list, run_official_arc_benchmark
+
+    tdir = tmp_path / "train"
+    edir = tmp_path / "eval"
+    tdir.mkdir()
+    edir.mkdir()
+    for d, prefix, seeds in [
+        (tdir, "train_secret_id", [100, 101]),
+        (edir, "blind_eval_canary_id", [200, 201]),
+    ]:
+        for idx, s in enumerate(seeds):
+            t = generate_arc_task(s)
+            (d / f"{prefix}_{idx}.json").write_text(
+                json.dumps({
+                    "train": [{"input": grid_to_list(p.input), "output": grid_to_list(p.output)} for p in t.train],
+                    "test": [
+                        {"input": grid_to_list(ti), "output": grid_to_list(to)}
+                        for ti, to in zip(t.test_inputs, t.test_outputs or ())
+                    ],
+                }),
+                encoding="utf-8",
+            )
+
+    ckpt = tmp_path / "arc_eval.json"
+    sidecar = tmp_path / "arc_eval.resume_state.json"
+
+    class _Stop(RuntimeError):
+        pass
+
+    def _stop_in_eval(split: str, done: int, _total: int, _snap: dict) -> None:
+        if split == "evaluation_blind" and done == 1:
+            raise _Stop()
+
+    with pytest.raises(_Stop):
+        run_official_arc_benchmark(
+            train_dir=tdir,
+            eval_dir=edir,
+            llm_on_train=False,
+            checkpoint_path=ckpt,
+            checkpoint_every=1,
+            resume=True,
+            on_progress=_stop_in_eval,
+        )
+
+    assert sidecar.is_file()
+    raw_text = sidecar.read_text(encoding="utf-8")
+    assert "blind_eval_canary_id_0" not in raw_text
+    assert "blind_eval_canary_id_1" not in raw_text
+    state = json.loads(raw_text)
+    ev_block = state["evaluation"]
+    assert ev_block["completed"] == 1
+    # Only scalar counters and aggregate llm_telemetry dict allowed in evaluation resume block
+    for k, v in ev_block.items():
+        if k == "ev_llm":
+            assert isinstance(v, dict) and all(isinstance(iv, int) for iv in v.values())
+        else:
+            assert isinstance(v, (int, float)), f"unexpected non-scalar key in eval resume state: {k}={v!r}"
+
+
+

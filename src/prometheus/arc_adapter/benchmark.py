@@ -228,18 +228,76 @@ def _accum_llm_telemetry(
                 stats["repaired_solves"] += 1
 
 
+def _load_json_if_dict(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _arc_resume_state_path(checkpoint_path: Path) -> Path:
+    return checkpoint_path.with_name(f"{checkpoint_path.stem}.resume_state.json")
+
+
+def _build_official_arc_fingerprint(
+    *,
+    label: str,
+    train_ids: Sequence[str],
+    eval_ids: Sequence[str],
+    include_eval: bool,
+    llm_on_train: bool,
+    llm_on_cold_eval: bool,
+    resume_key: str,
+) -> str:
+    payload = {
+        "label": str(label),
+        "train_ids_sha256": hashlib.sha256(
+            json.dumps(list(train_ids), separators=(",", ":")).encode("utf-8")
+        ).hexdigest(),
+        "eval_ids_sha256": hashlib.sha256(
+            json.dumps(list(eval_ids), separators=(",", ":")).encode("utf-8")
+        ).hexdigest(),
+        "include_eval": bool(include_eval),
+        "llm_on_train": bool(llm_on_train),
+        "llm_on_cold_eval": bool(llm_on_cold_eval),
+        "resume_key": str(resume_key),
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _clone_cpu_solver(proto: ArcCognitiveSolver, mem: ArcAnalogyMemory) -> ArcCognitiveSolver:
+    return ArcCognitiveSolver(
+        memory=mem,
+        client=None,
+        max_compose_depth=proto.max_compose_depth,
+        beam_width=proto.beam_width,
+        analogy_top_k=proto.analogy_top_k,
+        analogy_min_similarity=proto.analogy_min_similarity,
+        enable_llm_synthesis=False,
+        policy=proto.policy,
+    )
+
+
 def run_official_arc_benchmark(
     *,
     train_dir: Path | str,
     eval_dir: Path | str,
     solver_factory: Callable[[ArcAnalogyMemory], ArcCognitiveSolver] | None = None,
+    train_solver_factory: Callable[[ArcAnalogyMemory], ArcCognitiveSolver] | None = None,
     cold_solver_factory: Callable[[ArcAnalogyMemory], ArcCognitiveSolver] | None = None,
+    llm_on_train: bool = True,
     llm_on_cold_eval: bool = False,
     train_limit: int | None = None,
     eval_limit: int | None = None,
     include_eval: bool = True,
     checkpoint_path: Path | str | None = None,
     checkpoint_every: int = 25,
+    resume: bool = True,
+    resume_key: str = "",
     on_progress: Callable[[str, int, int, dict[str, Any]], None] | None = None,
     label: str = "arc_agi1_official",
 ) -> dict[str, Any]:
@@ -252,8 +310,12 @@ def run_official_arc_benchmark(
     - Grades official ``pass@1`` and ``pass@2``, pixel accuracy, Cold vs. Wake-Sleep
       Hofstadter transfer speedup, Autoregressive baseline comparison, and full
       GPU/LLM synthesis telemetry.
+    - Supports crash-safe checkpoint resume across Colab forced disconnects via an
+      atomic sidecar ``<stem>.resume_state.json`` (storing Wake-Sleep ``ArcAnalogyMemory``
+      and strictly aggregate evaluation counters with zero eval-task leakage).
+    - Set ``llm_on_train=False`` to run the Wake-Sleep training pass on CPU DSL (~1 min)
+      and reserve GPU LLM synthesis strictly for held-out blind evaluation.
     """
-    t0 = time.time()
     train_tasks = load_arc_directory(train_dir, limit=train_limit)
     eval_tasks = load_arc_directory(eval_dir, limit=eval_limit) if include_eval else []
 
@@ -261,100 +323,212 @@ def run_official_arc_benchmark(
     excluded_train_dups = [t.task_id for t in train_tasks if _task_content_hash(t) in eval_hashes]
     excluded_set = set(excluded_train_dups)
 
+    ckpt_file = Path(checkpoint_path) if checkpoint_path is not None else None
+    resume_file = _arc_resume_state_path(ckpt_file) if ckpt_file is not None else None
+    config_fp = _build_official_arc_fingerprint(
+        label=label,
+        train_ids=[t.task_id for t in train_tasks],
+        eval_ids=[t.task_id for t in eval_tasks],
+        include_eval=include_eval,
+        llm_on_train=llm_on_train,
+        llm_on_cold_eval=llm_on_cold_eval,
+        resume_key=resume_key,
+    )
+
+    # Return completed checkpoint immediately when resume=True and config matches
+    if resume and ckpt_file is not None:
+        existing_final = _load_json_if_dict(ckpt_file)
+        if (
+            existing_final is not None
+            and existing_final.get("config_fingerprint") == config_fp
+            and "training" in existing_final
+            and (not include_eval or "evaluation_blind" in existing_final)
+        ):
+            return existing_final
+
+    saved_state: dict[str, Any] | None = None
+    if resume and resume_file is not None:
+        cand_state = _load_json_if_dict(resume_file)
+        if cand_state is not None and cand_state.get("config_fingerprint") == config_fp:
+            saved_state = cand_state
+
     make_solver = solver_factory or (lambda mem: ArcCognitiveSolver(memory=mem, client=None))
     raw_baseline = RawAutoregressiveArcBaseline(client=None)
 
     report: dict[str, Any] = {
         "benchmark": label,
+        "config_fingerprint": config_fp,
+        "llm_on_train": bool(llm_on_train),
         "train_dir": str(train_dir),
         "eval_dir": str(eval_dir),
     }
 
     # 1. Training split evaluation + Wake-Sleep Hofstadter memory absorption (strictly excluding cross-split dups)
-    wake_mem = ArcAnalogyMemory()
-    train_solver = make_solver(wake_mem)
-    tr_exact1 = 0
-    tr_exact2 = 0
-    tr_raw1 = 0
-    tr_pix: list[float] = []
-    tr_cands: list[int] = []
-    tr_solved_ids: list[str] = []
-    tr_llm = _empty_llm_telemetry()
-    taxonomy: dict[str, dict[str, int]] = {}
-    program_hist: dict[str, int] = {}
+    tr_done = bool(saved_state and saved_state.get("training_done") and isinstance(saved_state.get("train_summary"), dict))
+    if tr_done and saved_state is not None:
+        wake_mem = ArcAnalogyMemory.from_dict(saved_state.get("wake_mem") or {})
+        train_summary = dict(saved_state["train_summary"])
+        tr_elapsed_total = float(train_summary.get("elapsed_sec", 0.0))
+        report["training"] = train_summary
+    else:
+        tr_state = (saved_state or {}).get("training") or {}
+        start_tr_idx = int(tr_state.get("completed", 0))
+        if start_tr_idx < 0 or start_tr_idx > len(train_tasks):
+            start_tr_idx = 0
+            tr_state = {}
+        wake_mem = (
+            ArcAnalogyMemory.from_dict((saved_state or {}).get("wake_mem") or {})
+            if start_tr_idx > 0
+            else ArcAnalogyMemory()
+        )
+        if train_solver_factory is not None:
+            train_solver = train_solver_factory(wake_mem)
+        elif llm_on_train:
+            train_solver = make_solver(wake_mem)
+        else:
+            train_solver = _clone_cpu_solver(make_solver(wake_mem), wake_mem)
 
-    for idx, t in enumerate(train_tasks, start=1):
-        blanket = t.to_blanket()
-        r_ok, _ = _grade_predictions(t, raw_baseline.solve(blanket))
-        tr_raw1 += int(r_ok)
-
-        allow_learn = t.task_id not in excluded_set
-        res = train_solver.solve(blanket, learn=allow_learn)
-        ok1, pa = _grade_predictions(t, res.predictions)
-        ok2 = _grade_pass_at_2(t, res)
-        tr_exact1 += int(ok1)
-        tr_exact2 += int(ok2)
-        tr_pix.append(pa)
-        tr_cands.append(res.candidates_evaluated)
-        _accum_llm_telemetry(tr_llm, res, ok1=ok1, ok2=ok2)
-        if ok2:
-            tr_solved_ids.append(t.task_id)
-            program_hist[res.program_label] = program_hist.get(res.program_label, 0) + 1
-
-        bucket = _classify_training_task_bucket(t)
-        tb = taxonomy.setdefault(bucket, {"total": 0, "solved_pass1": 0, "solved_pass2": 0})
-        tb["total"] += 1
-        tb["solved_pass1"] += int(ok1)
-        tb["solved_pass2"] += int(ok2)
-
-        if checkpoint_every > 0 and (idx % checkpoint_every == 0 or idx == len(train_tasks)):
-            snap = {
-                "completed": idx,
-                "total": len(train_tasks),
-                "pass1": tr_exact1,
-                "pass2": tr_exact2,
-                "llm_telemetry": dict(tr_llm),
-                "elapsed_sec": round(time.time() - t0, 1),
+        tr_exact1 = int(tr_state.get("tr_exact1", 0))
+        tr_exact2 = int(tr_state.get("tr_exact2", 0))
+        tr_raw1 = int(tr_state.get("tr_raw1", 0))
+        tr_pix_sum = float(tr_state.get("tr_pix_sum", 0.0))
+        tr_cands_sum = int(tr_state.get("tr_cands_sum", 0))
+        tr_llm = _empty_llm_telemetry()
+        for k in tr_llm:
+            tr_llm[k] = int((tr_state.get("tr_llm") or {}).get(k, 0))
+        taxonomy: dict[str, dict[str, int]] = {
+            str(k): {
+                "total": int(v.get("total", 0)),
+                "solved_pass1": int(v.get("solved_pass1", 0)),
+                "solved_pass2": int(v.get("solved_pass2", 0)),
             }
-            if on_progress is not None:
-                on_progress("training", idx, len(train_tasks), snap)
-            if checkpoint_path is not None and idx < len(train_tasks):
-                report["training_progress"] = snap
-                _save_atomic_json(Path(checkpoint_path), report)
+            for k, v in (tr_state.get("taxonomy") or {}).items()
+            if isinstance(v, dict)
+        }
+        program_hist: dict[str, int] = {
+            str(k): int(v) for k, v in (tr_state.get("program_hist") or {}).items()
+        }
+        prior_tr_elapsed = float(tr_state.get("elapsed_sec", 0.0))
+        t_tr_start = time.time()
 
-    # Sleep compression pass if supported by memory
-    sleep_stats: dict[str, Any] = {}
-    if hasattr(wake_mem, "sleep_compress"):
-        sleep_stats = wake_mem.sleep_compress()  # type: ignore[attr-defined]
+        for idx in range(start_tr_idx + 1, len(train_tasks) + 1):
+            t = train_tasks[idx - 1]
+            blanket = t.to_blanket()
+            r_ok, _ = _grade_predictions(t, raw_baseline.solve(blanket))
+            tr_raw1 += int(r_ok)
 
-    n_tr = max(1, len(train_tasks))
-    train_summary = {
-        "n_tasks": len(train_tasks),
-        "excluded_cross_split_dups": excluded_train_dups,
-        "autoregressive_pass1": tr_raw1,
-        "autoregressive_pass1_rate": round(tr_raw1 / n_tr, 4),
-        "prometheus_pass1": tr_exact1,
-        "prometheus_pass1_rate": round(tr_exact1 / n_tr, 4),
-        "prometheus_pass2": tr_exact2,
-        "prometheus_pass2_rate": round(tr_exact2 / n_tr, 4),
-        "mean_pixel_accuracy": round(sum(tr_pix) / n_tr, 4),
-        "mean_candidates": round(sum(tr_cands) / n_tr, 2),
-        "motifs_learned": len(wake_mem.motifs),
-        "sleep_compression": sleep_stats,
-        "llm_telemetry": tr_llm,
-        "taxonomy_training_only": taxonomy,
-        "top_solved_programs": sorted(program_hist.items(), key=lambda kv: -kv[1])[:20],
-        "elapsed_sec": round(time.time() - t0, 1),
-    }
+            allow_learn = t.task_id not in excluded_set
+            res = train_solver.solve(blanket, learn=allow_learn)
+            ok1, pa = _grade_predictions(t, res.predictions)
+            ok2 = _grade_pass_at_2(t, res)
+            tr_exact1 += int(ok1)
+            tr_exact2 += int(ok2)
+            tr_pix_sum += float(pa)
+            tr_cands_sum += int(res.candidates_evaluated)
+            _accum_llm_telemetry(tr_llm, res, ok1=ok1, ok2=ok2)
+            if ok2:
+                program_hist[res.program_label] = program_hist.get(res.program_label, 0) + 1
 
-    report.pop("training_progress", None)
-    report["training"] = train_summary
-    if checkpoint_path is not None:
-        _save_atomic_json(Path(checkpoint_path), report)
+            bucket = _classify_training_task_bucket(t)
+            tb = taxonomy.setdefault(bucket, {"total": 0, "solved_pass1": 0, "solved_pass2": 0})
+            tb["total"] += 1
+            tb["solved_pass1"] += int(ok1)
+            tb["solved_pass2"] += int(ok2)
+
+            if checkpoint_every > 0 and (idx % checkpoint_every == 0 or idx == len(train_tasks)):
+                elapsed_tr = round(prior_tr_elapsed + (time.time() - t_tr_start), 1)
+                snap = {
+                    "completed": idx,
+                    "total": len(train_tasks),
+                    "pass1": tr_exact1,
+                    "pass2": tr_exact2,
+                    "llm_telemetry": dict(tr_llm),
+                    "elapsed_sec": elapsed_tr,
+                }
+                if ckpt_file is not None and idx < len(train_tasks):
+                    report["training_progress"] = snap
+                    _save_atomic_json(ckpt_file, report)
+                    if resume_file is not None:
+                        _save_atomic_json(
+                            resume_file,
+                            {
+                                "schema_version": 1,
+                                "config_fingerprint": config_fp,
+                                "training_done": False,
+                                "training": {
+                                    "completed": idx,
+                                    "tr_exact1": tr_exact1,
+                                    "tr_exact2": tr_exact2,
+                                    "tr_raw1": tr_raw1,
+                                    "tr_pix_sum": tr_pix_sum,
+                                    "tr_cands_sum": tr_cands_sum,
+                                    "tr_llm": dict(tr_llm),
+                                    "taxonomy": taxonomy,
+                                    "program_hist": program_hist,
+                                    "elapsed_sec": elapsed_tr,
+                                },
+                                "train_summary": None,
+                                "wake_mem": wake_mem.to_dict(),
+                                "evaluation": {},
+                            },
+                        )
+                if on_progress is not None:
+                    on_progress("training", idx, len(train_tasks), snap)
+
+        # Sleep compression pass if supported by memory
+        sleep_stats: dict[str, Any] = {}
+        if hasattr(wake_mem, "sleep_compress"):
+            sleep_stats = wake_mem.sleep_compress()  # type: ignore[attr-defined]
+
+        tr_elapsed_total = round(prior_tr_elapsed + (time.time() - t_tr_start), 1)
+        n_tr = max(1, len(train_tasks))
+        train_summary = {
+            "n_tasks": len(train_tasks),
+            "excluded_cross_split_dups": excluded_train_dups,
+            "llm_on_train": bool(llm_on_train),
+            "autoregressive_pass1": tr_raw1,
+            "autoregressive_pass1_rate": round(tr_raw1 / n_tr, 4),
+            "prometheus_pass1": tr_exact1,
+            "prometheus_pass1_rate": round(tr_exact1 / n_tr, 4),
+            "prometheus_pass2": tr_exact2,
+            "prometheus_pass2_rate": round(tr_exact2 / n_tr, 4),
+            "mean_pixel_accuracy": round(tr_pix_sum / n_tr, 4),
+            "mean_candidates": round(tr_cands_sum / n_tr, 2),
+            "motifs_learned": len(wake_mem.motifs),
+            "sleep_compression": sleep_stats,
+            "llm_telemetry": tr_llm,
+            "taxonomy_training_only": taxonomy,
+            "top_solved_programs": sorted(program_hist.items(), key=lambda kv: -kv[1])[:20],
+            "elapsed_sec": tr_elapsed_total,
+        }
+
+        report.pop("training_progress", None)
+        report["training"] = train_summary
+        if ckpt_file is not None:
+            _save_atomic_json(ckpt_file, report)
+            if resume_file is not None:
+                _save_atomic_json(
+                    resume_file,
+                    {
+                        "schema_version": 1,
+                        "config_fingerprint": config_fp,
+                        "training_done": True,
+                        "training": {},
+                        "train_summary": train_summary,
+                        "wake_mem": wake_mem.to_dict(),
+                        "evaluation": {},
+                    },
+                )
 
     # 2. Blind Evaluation split (STRICTLY read-only learn=False, aggregate metrics only!)
+    ev_elapsed_total = 0.0
     if include_eval and eval_tasks:
-        t_ev = time.time()
+        ev_state = (saved_state or {}).get("evaluation") or {} if tr_done else {}
+        start_ev_idx = int(ev_state.get("completed", 0))
+        if start_ev_idx < 0 or start_ev_idx > len(eval_tasks):
+            start_ev_idx = 0
+            ev_state = {}
+
         warm_solver = make_solver(wake_mem)
         if cold_solver_factory is not None:
             cold_solver = cold_solver_factory(ArcAnalogyMemory())
@@ -362,28 +536,25 @@ def run_official_arc_benchmark(
             cold_solver = make_solver(ArcAnalogyMemory())
         else:
             # Avoid running duplicate GPU LLM calls on the cold reference baseline
-            cold_solver = ArcCognitiveSolver(
-                memory=ArcAnalogyMemory(),
-                client=None,
-                max_compose_depth=warm_solver.max_compose_depth,
-                beam_width=warm_solver.beam_width,
-                analogy_top_k=warm_solver.analogy_top_k,
-                analogy_min_similarity=warm_solver.analogy_min_similarity,
-                enable_llm_synthesis=False,
-                policy=warm_solver.policy,
-            )
-        ev_raw1 = 0
-        ev_cold1 = 0
-        ev_cold2 = 0
-        ev_cold_cands: list[int] = []
-        ev_warm1 = 0
-        ev_warm2 = 0
-        ev_warm_pix: list[float] = []
-        ev_warm_cands: list[int] = []
-        ev_analogy_hits = 0
-        ev_llm = _empty_llm_telemetry()
+            cold_solver = _clone_cpu_solver(warm_solver, ArcAnalogyMemory())
 
-        for idx, t in enumerate(eval_tasks, start=1):
+        ev_raw1 = int(ev_state.get("ev_raw1", 0))
+        ev_cold1 = int(ev_state.get("ev_cold1", 0))
+        ev_cold2 = int(ev_state.get("ev_cold2", 0))
+        ev_cold_cands_sum = int(ev_state.get("ev_cold_cands_sum", 0))
+        ev_warm1 = int(ev_state.get("ev_warm1", 0))
+        ev_warm2 = int(ev_state.get("ev_warm2", 0))
+        ev_warm_pix_sum = float(ev_state.get("ev_warm_pix_sum", 0.0))
+        ev_warm_cands_sum = int(ev_state.get("ev_warm_cands_sum", 0))
+        ev_analogy_hits = int(ev_state.get("ev_analogy_hits", 0))
+        ev_llm = _empty_llm_telemetry()
+        for k in ev_llm:
+            ev_llm[k] = int((ev_state.get("ev_llm") or {}).get(k, 0))
+        prior_ev_elapsed = float(ev_state.get("elapsed_sec", 0.0))
+        t_ev_start = time.time()
+
+        for idx in range(start_ev_idx + 1, len(eval_tasks) + 1):
+            t = eval_tasks[idx - 1]
             blanket = t.to_blanket()
             r_ok, _ = _grade_predictions(t, raw_baseline.solve(blanket))
             ev_raw1 += int(r_ok)
@@ -393,19 +564,20 @@ def run_official_arc_benchmark(
             c_ok2 = _grade_pass_at_2(t, c_res)
             ev_cold1 += int(c_ok1)
             ev_cold2 += int(c_ok2)
-            ev_cold_cands.append(c_res.candidates_evaluated)
+            ev_cold_cands_sum += int(c_res.candidates_evaluated)
 
             w_res = warm_solver.solve(blanket, learn=False)
             w_ok1, w_pa = _grade_predictions(t, w_res.predictions)
             w_ok2 = _grade_pass_at_2(t, w_res)
             ev_warm1 += int(w_ok1)
             ev_warm2 += int(w_ok2)
-            ev_warm_pix.append(w_pa)
-            ev_warm_cands.append(w_res.candidates_evaluated)
+            ev_warm_pix_sum += float(w_pa)
+            ev_warm_cands_sum += int(w_res.candidates_evaluated)
             ev_analogy_hits += int(w_res.used_analogy_hit)
             _accum_llm_telemetry(ev_llm, w_res, ok1=w_ok1, ok2=w_ok2)
 
             if checkpoint_every > 0 and (idx % checkpoint_every == 0 or idx == len(eval_tasks)):
+                elapsed_ev = round(prior_ev_elapsed + (time.time() - t_ev_start), 1)
                 snap = {
                     "completed": idx,
                     "total": len(eval_tasks),
@@ -413,17 +585,44 @@ def run_official_arc_benchmark(
                     "pass2": ev_warm2,
                     "analogy_hits": ev_analogy_hits,
                     "llm_telemetry": dict(ev_llm),
-                    "elapsed_sec": round(time.time() - t_ev, 1),
+                    "elapsed_sec": elapsed_ev,
                 }
+                if ckpt_file is not None and idx < len(eval_tasks):
+                    report["evaluation_progress"] = snap
+                    _save_atomic_json(ckpt_file, report)
+                    if resume_file is not None:
+                        _save_atomic_json(
+                            resume_file,
+                            {
+                                "schema_version": 1,
+                                "config_fingerprint": config_fp,
+                                "training_done": True,
+                                "training": {},
+                                "train_summary": train_summary,
+                                "wake_mem": wake_mem.to_dict(),
+                                "evaluation": {
+                                    "completed": idx,
+                                    "ev_raw1": ev_raw1,
+                                    "ev_cold1": ev_cold1,
+                                    "ev_cold2": ev_cold2,
+                                    "ev_cold_cands_sum": ev_cold_cands_sum,
+                                    "ev_warm1": ev_warm1,
+                                    "ev_warm2": ev_warm2,
+                                    "ev_warm_pix_sum": ev_warm_pix_sum,
+                                    "ev_warm_cands_sum": ev_warm_cands_sum,
+                                    "ev_analogy_hits": ev_analogy_hits,
+                                    "ev_llm": dict(ev_llm),
+                                    "elapsed_sec": elapsed_ev,
+                                },
+                            },
+                        )
                 if on_progress is not None:
                     on_progress("evaluation_blind", idx, len(eval_tasks), snap)
-                if checkpoint_path is not None and idx < len(eval_tasks):
-                    report["evaluation_progress"] = snap
-                    _save_atomic_json(Path(checkpoint_path), report)
 
+        ev_elapsed_total = round(prior_ev_elapsed + (time.time() - t_ev_start), 1)
         n_ev = max(1, len(eval_tasks))
-        cold_mc = sum(ev_cold_cands) / n_ev
-        warm_mc = sum(ev_warm_cands) / n_ev
+        cold_mc = ev_cold_cands_sum / n_ev
+        warm_mc = ev_warm_cands_sum / n_ev
         report.pop("evaluation_progress", None)
         report["evaluation_blind"] = {
             "n_tasks": len(eval_tasks),
@@ -438,17 +637,22 @@ def run_official_arc_benchmark(
             "prometheus_transfer_pass1_rate": round(ev_warm1 / n_ev, 4),
             "prometheus_transfer_pass2": ev_warm2,
             "prometheus_transfer_pass2_rate": round(ev_warm2 / n_ev, 4),
-            "prometheus_transfer_mean_pixel_accuracy": round(sum(ev_warm_pix) / n_ev, 4),
+            "prometheus_transfer_mean_pixel_accuracy": round(ev_warm_pix_sum / n_ev, 4),
             "prometheus_transfer_mean_candidates": round(warm_mc, 2),
             "transfer_analogy_hits": ev_analogy_hits,
             "transfer_search_speedup_x": round(cold_mc / max(1e-6, warm_mc), 2),
             "llm_telemetry": ev_llm,
-            "elapsed_sec": round(time.time() - t_ev, 1),
+            "elapsed_sec": ev_elapsed_total,
         }
 
-    report["total_elapsed_sec"] = round(time.time() - t0, 1)
-    if checkpoint_path is not None:
-        _save_atomic_json(Path(checkpoint_path), report)
+    report["total_elapsed_sec"] = round(tr_elapsed_total + ev_elapsed_total, 1)
+    if ckpt_file is not None:
+        _save_atomic_json(ckpt_file, report)
+        if resume_file is not None and resume_file.is_file():
+            try:
+                resume_file.unlink()
+            except OSError:
+                pass
     return report
 
 

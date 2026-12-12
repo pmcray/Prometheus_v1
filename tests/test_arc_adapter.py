@@ -456,4 +456,218 @@ def test_arc_llm_best_of_k_and_official_benchmark_telemetry(tmp_path: Path):
     assert ckpt.is_file()
 
 
+def test_arc_official_benchmark_resume_and_llm_on_train_false(tmp_path: Path):
+    """Verify crash-safe mid-train/mid-eval resume parity, idempotence, and llm_on_train=False."""
+    from prometheus.arc_adapter import run_official_arc_benchmark
+
+    def _custom_rule(g):
+        return tuple(
+            tuple((((r + c) % 2) + 1) if g[r][c] != 0 else 0 for c in range(len(g[0])))
+            for r in range(len(g))
+        )
+
+    tdir = tmp_path / "train"
+    edir = tmp_path / "eval"
+    tdir.mkdir()
+    edir.mkdir()
+
+    # 3 training tasks (2 procedural DSL-solvable + 1 custom LLM-only)
+    for i, seed in enumerate([100, 101]):
+        t = generate_arc_task(seed)
+        (tdir / f"tr_{i:02d}.json").write_text(
+            json.dumps({
+                "train": [{"input": grid_to_list(p.input), "output": grid_to_list(p.output)} for p in t.train],
+                "test": [
+                    {"input": grid_to_list(ti), "output": grid_to_list(to)}
+                    for ti, to in zip(t.test_inputs, t.test_outputs or ())
+                ],
+            }),
+            encoding="utf-8",
+        )
+    in1, in2, ti = ((2, 2, 0), (2, 0, 3)), ((4, 4, 4), (0, 5, 5)), ((6, 6, 0), (0, 6, 2))
+    (tdir / "tr_02.json").write_text(
+        json.dumps({
+            "train": [
+                {"input": grid_to_list(in1), "output": grid_to_list(_custom_rule(in1))},
+                {"input": grid_to_list(in2), "output": grid_to_list(_custom_rule(in2))},
+            ],
+            "test": [{"input": grid_to_list(ti), "output": grid_to_list(_custom_rule(ti))}],
+        }),
+        encoding="utf-8",
+    )
+
+    # 3 blind eval tasks (1 procedural + 2 custom LLM-only)
+    te0 = generate_arc_task(200)
+    (edir / "ev_00.json").write_text(
+        json.dumps({
+            "train": [{"input": grid_to_list(p.input), "output": grid_to_list(p.output)} for p in te0.train],
+            "test": [
+                {"input": grid_to_list(x), "output": grid_to_list(y)}
+                for x, y in zip(te0.test_inputs, te0.test_outputs or ())
+            ],
+        }),
+        encoding="utf-8",
+    )
+    for name, a, b, c in [
+        ("ev_01.json", ((7, 7, 0), (0, 7, 1)), ((3, 0, 3), (3, 3, 0)), ((8, 0, 8), (0, 8, 8))),
+        ("ev_02.json", ((5, 0, 5), (0, 5, 0)), ((1, 1, 0), (0, 1, 1)), ((9, 9, 0), (9, 0, 9))),
+    ]:
+        (edir / name).write_text(
+            json.dumps({
+                "train": [
+                    {"input": grid_to_list(a), "output": grid_to_list(_custom_rule(a))},
+                    {"input": grid_to_list(b), "output": grid_to_list(_custom_rule(b))},
+                ],
+                "test": [{"input": grid_to_list(c), "output": grid_to_list(_custom_rule(c))}],
+            }),
+            encoding="utf-8",
+        )
+
+    good_reply = (
+        "```python\n"
+        "def transform(grid):\n"
+        "    return [[(((r + c) % 2) + 1) if grid[r][c] != 0 else 0 "
+        "for c in range(len(grid[0]))] for r in range(len(grid))]\n"
+        "```\n"
+    )
+
+    class _CountingClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat(self, _messages: list[dict[str, str]], **_kwargs: Any) -> str:
+            self.calls += 1
+            return good_reply
+
+    def _make_factory(cl: _CountingClient):
+        return lambda mem: ArcCognitiveSolver(
+            memory=mem,
+            client=cl,
+            max_compose_depth=2,
+            enable_llm_synthesis=True,
+            llm_candidates=1,
+            llm_repair_retries=0,
+        )
+
+    # 1. Clean uninterrupted reference with llm_on_train=False
+    ref_client = _CountingClient()
+    ref = run_official_arc_benchmark(
+        train_dir=tdir,
+        eval_dir=edir,
+        solver_factory=_make_factory(ref_client),
+        llm_on_train=False,
+        llm_on_cold_eval=False,
+        checkpoint_path=tmp_path / "ref.json",
+        checkpoint_every=1,
+        resume=False,
+        resume_key="model=test|k=1",
+    )
+    # Training skipped LLM (0 attempts on tr_02); eval called LLM only on the 2 custom eval tasks
+    assert ref["training"]["llm_telemetry"]["tasks_attempted"] == 0
+    assert ref["training"]["prometheus_pass1"] == 2
+    assert ref["evaluation_blind"]["llm_telemetry"]["exact_solves_pass1"] == 2
+    assert ref["evaluation_blind"]["prometheus_transfer_pass1"] == 3
+    assert ref_client.calls == 2
+
+    # 2. Simulated disconnects: mid-training (after task 1) AND mid-eval (after task 2)
+    res_client = _CountingClient()
+    ckpt = tmp_path / "resumable.json"
+    sidecar = tmp_path / "resumable.resume_state.json"
+
+    class _SimulatedDisconnect(RuntimeError):
+        pass
+
+    def _abort_mid_train(split: str, done: int, _total: int, _snap: dict) -> None:
+        if split == "training" and done == 1:
+            raise _SimulatedDisconnect("colab disconnect mid-train")
+
+    try:
+        run_official_arc_benchmark(
+            train_dir=tdir,
+            eval_dir=edir,
+            solver_factory=_make_factory(res_client),
+            llm_on_train=False,
+            checkpoint_path=ckpt,
+            checkpoint_every=1,
+            resume=True,
+            resume_key="model=test|k=1",
+            on_progress=_abort_mid_train,
+        )
+        assert False, "expected simulated disconnect mid-train"
+    except _SimulatedDisconnect:
+        pass
+    assert sidecar.is_file()
+    assert res_client.calls == 0
+
+    def _abort_mid_eval(split: str, done: int, _total: int, _snap: dict) -> None:
+        if split == "evaluation_blind" and done == 2:
+            raise _SimulatedDisconnect("colab disconnect mid-eval")
+
+    try:
+        run_official_arc_benchmark(
+            train_dir=tdir,
+            eval_dir=edir,
+            solver_factory=_make_factory(res_client),
+            llm_on_train=False,
+            checkpoint_path=ckpt,
+            checkpoint_every=1,
+            resume=True,
+            resume_key="model=test|k=1",
+            on_progress=_abort_mid_eval,
+        )
+        assert False, "expected simulated disconnect mid-eval"
+    except _SimulatedDisconnect:
+        pass
+    assert sidecar.is_file()
+    # Only ev_01 triggered LLM so far (ev_00 solved by DSL)
+    assert res_client.calls == 1
+
+    # Final resume finishes ev_02 and cleans up sidecar with exact parity vs. ref
+    resumed = run_official_arc_benchmark(
+        train_dir=tdir,
+        eval_dir=edir,
+        solver_factory=_make_factory(res_client),
+        llm_on_train=False,
+        checkpoint_path=ckpt,
+        checkpoint_every=1,
+        resume=True,
+        resume_key="model=test|k=1",
+    )
+    assert not sidecar.is_file()
+    assert res_client.calls == 2, "resumed run must not re-run already completed LLM tasks"
+    assert resumed["training"]["prometheus_pass1"] == ref["training"]["prometheus_pass1"]
+    assert resumed["training"]["motifs_learned"] == ref["training"]["motifs_learned"]
+    assert resumed["evaluation_blind"]["prometheus_transfer_pass1"] == ref["evaluation_blind"]["prometheus_transfer_pass1"]
+    assert resumed["evaluation_blind"]["llm_telemetry"] == ref["evaluation_blind"]["llm_telemetry"]
+
+    # 3. Re-calling on already completed checkpoint with matching resume_key is idempotent (0 new LLM calls)
+    cached = run_official_arc_benchmark(
+        train_dir=tdir,
+        eval_dir=edir,
+        solver_factory=_make_factory(res_client),
+        llm_on_train=False,
+        checkpoint_path=ckpt,
+        checkpoint_every=1,
+        resume=True,
+        resume_key="model=test|k=1",
+    )
+    assert res_client.calls == 2
+    assert cached["evaluation_blind"]["prometheus_transfer_pass1"] == 3
+
+    # 4. Changing resume_key invalidates the cached checkpoint and runs fresh
+    fresh = run_official_arc_benchmark(
+        train_dir=tdir,
+        eval_dir=edir,
+        solver_factory=_make_factory(res_client),
+        llm_on_train=False,
+        checkpoint_path=ckpt,
+        checkpoint_every=1,
+        resume=True,
+        resume_key="model=different|k=4",
+    )
+    assert res_client.calls == 4
+    assert fresh["evaluation_blind"]["prometheus_transfer_pass1"] == 3
+
+
+
 
