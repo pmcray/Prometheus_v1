@@ -267,4 +267,44 @@ def test_redteam_arc_resume_state_blind_eval_firewall(tmp_path: Path):
             assert isinstance(v, (int, float)), f"unexpected non-scalar key in eval resume state: {k}={v!r}"
 
 
+def test_redteam_arc_parallel_batch_aborts_on_security_violation_and_blocks_helper_escape():
+    """Parallel candidate batching must abort before repair waves on any security violation."""
+    import threading
+    from prometheus.arc_adapter.blanket import ArcPair, ArcTask
+
+    lock = threading.Lock()
+    calls = {"wave0": 0, "repair": 0}
+
+    class _HostileParallelClient:
+        def chat(self, messages, **kwargs):
+            with lock:
+                if len(messages) > 2:
+                    calls["repair"] += 1
+                else:
+                    calls["wave0"] += 1
+            if float(kwargs.get("temperature", 0.0)) == 0.0:
+                return "```python\ndef transform(grid):\n    import os\n    return copy_grid(grid)\n```"
+            return "```python\ndef transform(grid):\n    return copy_grid(grid)\n```"
+
+    custom = ArcTask(
+        task_id="hostile_parallel_test",
+        train=(ArcPair(((0, 1), (2, 0)), ((9, 8), (7, 6))),),
+        test_inputs=(((0, 1), (2, 0)),),
+        test_outputs=(((9, 8), (7, 6)),),
+    )
+    solver = ArcCognitiveSolver(
+        client=_HostileParallelClient(),
+        llm_candidates=3,
+        llm_parallel_candidates=True,
+        llm_temperature=0.6,
+        llm_repair_retries=2,
+    )
+    res = solver.solve(custom.to_blanket())
+    assert calls["wave0"] == 3
+    assert calls["repair"] == 0, "security violation in Wave 0 must abort before any repair wave"
+    assert res.sandbox_errors >= 1
+    assert res.used_llm_synthesis is False
+
+
+
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from typing import Any
 
 # openai is a runtime dependency installed on Colab; import lazily so tests
@@ -77,17 +78,20 @@ class ModelClient:
         self.extra_body = extra_body or {}
         self._api_key = api_key
         self._cached_client: Any = None
+        self._client_lock = threading.Lock()
         self.last_health_error: str | None = None
 
     def _client(self):
         if self._cached_client is None:
-            openai = _openai()
-            self._cached_client = openai.OpenAI(
-                base_url=self.base_url,
-                api_key=self._api_key,
-                timeout=self.timeout,
-                max_retries=self.max_retries,
-            )
+            with self._client_lock:
+                if self._cached_client is None:
+                    openai = _openai()
+                    self._cached_client = openai.OpenAI(
+                        base_url=self.base_url,
+                        api_key=self._api_key,
+                        timeout=self.timeout,
+                        max_retries=self.max_retries,
+                    )
         return self._cached_client
 
     def chat(self, messages: list[dict[str, str]], **kwargs: Any) -> str:

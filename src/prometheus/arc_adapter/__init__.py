@@ -30,6 +30,7 @@ from .governed_runner import (
 )
 from .memory import ArcAnalogyMemory, ArcMotif, extract_arc_structural_signature
 from .solver import (
+    ARC_SANDBOX_HELPER_DEFS,
     ArcCognitiveSolver,
     ArcSolveResult,
     RawAutoregressiveArcBaseline,
@@ -41,6 +42,7 @@ from .solver import (
 
 __all__ = [
     "ARC_PROCEDURAL_FAMILIES",
+    "ARC_SANDBOX_HELPER_DEFS",
     "ArcAnalogyMemory",
     "ArcCognitiveSolver",
     "ArcHarnessParams",

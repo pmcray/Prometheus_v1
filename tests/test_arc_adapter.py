@@ -669,5 +669,237 @@ def test_arc_official_benchmark_resume_and_llm_on_train_false(tmp_path: Path):
     assert fresh["evaluation_blind"]["prometheus_transfer_pass1"] == 3
 
 
+def test_arc_llm_strictly_additive_never_displaces_dsl_pass1_or_pass2():
+    """Non-exact LLM overfitting must never displace DSL pass@1 or pass@2 winners."""
+    # Training pair is almost identity (only 2 of 9 cells differ), while test is identity.
+    # A non-exact LLM script that memorizes 8/9 training cells (wrong on test!) has lower
+    # training MDL than identity (7/9), yet must NOT displace DSL's pass@1 or pass@2.
+    in1 = ((1, 2, 3), (4, 5, 6), (7, 8, 9))
+    out1 = ((1, 2, 3), (4, 5, 6), (7, 0, 0))  # 2 cells changed in a non-DSL way
+    in2 = ((1, 2, 3), (4, 5, 6), (7, 8, 9))
+    out2 = ((1, 2, 3), (4, 5, 6), (0, 8, 9))  # contradictory pair -> impossible to match 100%
+    test_in = ((1, 2, 3), (4, 5, 6), (7, 8, 9))
+    task = ArcTask(
+        task_id="strictly_additive_guard",
+        train=(ArcPair(in1, out1), ArcPair(in2, out2)),
+        test_inputs=(test_in,),
+        test_outputs=(test_in,),
+    )
+
+    cpu_solver = ArcCognitiveSolver(client=None, enable_llm_synthesis=False)
+    cpu_res = cpu_solver.solve(task.to_blanket(), learn=False)
+    assert cpu_res.train_exact is False
+
+    # LLM script matches out1 100% (1/2 exact pairs, higher train accuracy than identity)
+    # but produces a wrong grid on test_in.
+    overfit_reply = (
+        "```python\n"
+        "def transform(grid):\n"
+        "    out = [list(r) for r in grid]\n"
+        "    out[2][1] = 0\n"
+        "    out[2][2] = 0\n"
+        "    return out\n"
+        "```\n"
+    )
+
+    class _OverfitClient:
+        def chat(self, _messages: list[dict[str, str]], **_kwargs: Any) -> str:
+            return overfit_reply
+
+    gpu_solver = ArcCognitiveSolver(
+        client=_OverfitClient(),
+        enable_llm_synthesis=True,
+        llm_candidates=1,
+        llm_repair_retries=0,
+    )
+    gpu_res = gpu_solver.solve(task.to_blanket(), learn=False)
+    assert gpu_res.llm_valid_programs == 1
+    assert gpu_res.used_llm_synthesis is False
+    assert gpu_res.predictions == cpu_res.predictions
+    assert gpu_res.predictions_top2 == cpu_res.predictions_top2
+
+
+def test_arc_sandbox_helpers_auto_inject_and_solve_object_task():
+    """Curated grid/object helpers auto-inject cleanly and pass full 3-stage validation."""
+    from prometheus.arc_adapter import (
+        ARC_SANDBOX_HELPER_DEFS,
+        normalize_arc_python_source,
+        validate_arc_python_program,
+    )
+
+    # 1. Every helper passes Governor AST + Sandbox AST + live execution
+    sample = ((0, 2, 0), (2, 2, 0), (0, 0, 3))
+    all_helpers_script = (
+        "def transform(grid):\n"
+        "    bg = background_color(grid)\n"
+        "    cc = color_counts(grid)\n"
+        "    objs = find_objects(grid, bg=bg)\n"
+        "    r0, c0, r1, c1 = bounding_box(objs[0]['cells'])\n"
+        "    sub = crop(grid, r0, c0, r1, c1)\n"
+        "    _ = (rotate90(sub), flip_h(sub), flip_v(sub), transpose(sub))\n"
+        "    out = copy_grid(make_grid(len(grid), len(grid[0]), fill=bg))\n"
+        "    out = flood_fill(out, 0, 0, 1)\n"
+        "    return out if cc else grid\n"
+    )
+    wrapped = normalize_arc_python_source(all_helpers_script)
+    for helper_name in ARC_SANDBOX_HELPER_DEFS:
+        assert f"def {helper_name}(" in wrapped
+    ok, reasons = validate_arc_python_program(wrapped, sample_grid=sample)
+    assert ok, f"sandbox helpers failed validation: {reasons}"
+
+    # 2. User-defined function with same name is never overwritten
+    custom_crop = "def crop(g):\n    return g\ndef transform(grid):\n    return crop(grid)\n"
+    norm_custom = normalize_arc_python_source(custom_crop)
+    assert norm_custom.count("def crop(") == 1
+
+    # 3. End-to-end LLM solve using find_objects + flood_fill without any imports
+    def _recolor_largest_and_flood_corner(g):
+        # Custom rule: paint every cell of the largest non-zero object to colour 9,
+        # and flood-fill background from (0,0) with colour 8.
+        h, w = len(g), len(g[0])
+        out = [list(r) for r in g]
+        seen = [[False] * w for _ in range(h)]
+        best: list[tuple[int, int]] = []
+        for r in range(h):
+            for c in range(w):
+                if g[r][c] == 0 or seen[r][c]:
+                    continue
+                stk = [(r, c)]
+                seen[r][c] = True
+                pts = []
+                while stk:
+                    cr, cc = stk.pop()
+                    pts.append((cr, cc))
+                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                        nr, nc = cr + dr, cc + dc
+                        if 0 <= nr < h and 0 <= nc < w and not seen[nr][nc] and g[nr][nc] == g[r][c]:
+                            seen[nr][nc] = True
+                            stk.append((nr, nc))
+                if len(pts) > len(best):
+                    best = pts
+        for r, c in best:
+            out[r][c] = 9
+        # flood-fill 0s from (0,0) to 8
+        if out[0][0] == 0:
+            stk = [(0, 0)]
+            out[0][0] = 8
+            while stk:
+                cr, cc = stk.pop()
+                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                    nr, nc = cr + dr, cc + dc
+                    if 0 <= nr < h and 0 <= nc < w and out[nr][nc] == 0:
+                        out[nr][nc] = 8
+                        stk.append((nr, nc))
+        return tuple(tuple(r) for r in out)
+
+    g1 = ((0, 0, 2, 2), (0, 0, 2, 0), (3, 0, 0, 0), (0, 0, 0, 0))
+    g2 = ((0, 4, 0, 0), (0, 0, 5, 5), (0, 0, 5, 5), (0, 0, 0, 0))
+    gt = ((0, 0, 0, 6), (0, 7, 7, 0), (0, 7, 0, 0), (0, 0, 0, 0))
+    task = ArcTask(
+        task_id="helper_object_flood",
+        train=(
+            ArcPair(g1, _recolor_largest_and_flood_corner(g1)),
+            ArcPair(g2, _recolor_largest_and_flood_corner(g2)),
+        ),
+        test_inputs=(gt,),
+        test_outputs=(_recolor_largest_and_flood_corner(gt),),
+    )
+    helper_reply = (
+        "```python\n"
+        "def transform(grid):\n"
+        "    out = copy_grid(grid)\n"
+        "    objs = find_objects(grid, bg=0)\n"
+        "    if objs:\n"
+        "        for r, c in objs[0]['cells']:\n"
+        "            out[r][c] = 9\n"
+        "    if out[0][0] == 0:\n"
+        "        out = flood_fill(out, 0, 0, 8)\n"
+        "    return out\n"
+        "```\n"
+    )
+
+    class _HelperClient:
+        def __init__(self) -> None:
+            self.sys_msgs: list[str] = []
+
+        def chat(self, messages: list[dict[str, str]], **_kwargs: Any) -> str:
+            self.sys_msgs.append(messages[0]["content"])
+            return helper_reply
+
+    client = _HelperClient()
+    solver = ArcCognitiveSolver(client=client, llm_candidates=1, llm_repair_retries=0)
+    res = solver.solve(task.to_blanket(), learn=False)
+    assert res.train_exact is True
+    assert res.used_llm_synthesis is True
+    assert res.predictions == task.test_outputs
+    assert "find_objects" in client.sys_msgs[0]
+
+
+def test_arc_llm_parallel_candidate_batching_and_wave_repair():
+    """Parallel mode batches all k candidates concurrently per wave and supports wave repair."""
+    import threading
+
+    def _custom_rule(g):
+        return tuple(
+            tuple((((r + c) % 2) + 1) if g[r][c] != 0 else 0 for c in range(len(g[0])))
+            for r in range(len(g))
+        )
+
+    in1 = ((2, 2, 0), (2, 0, 3))
+    in2 = ((4, 4, 4), (0, 5, 5))
+    test_in = ((6, 6, 0), (0, 6, 2))
+    task = ArcTask(
+        task_id="parallel_wave_test",
+        train=(ArcPair(in1, _custom_rule(in1)), ArcPair(in2, _custom_rule(in2))),
+        test_inputs=(test_in,),
+        test_outputs=(_custom_rule(test_in),),
+    )
+
+    good_reply = (
+        "```python\n"
+        "def transform(grid):\n"
+        "    return [[(((r + c) % 2) + 1) if grid[r][c] != 0 else 0 "
+        "for c in range(len(grid[0]))] for r in range(len(grid))]\n"
+        "```\n"
+    )
+    bad_reply = "```python\ndef transform(grid):\n    return grid\n```\n"
+
+    # Barrier proves all 3 candidates execute genuinely concurrently in Wave 0!
+    barrier = threading.Barrier(3, timeout=5.0)
+    lock = threading.Lock()
+    wave_calls: list[tuple[int, float]] = []
+
+    class _ParallelWaveClient:
+        def chat(self, messages: list[dict[str, str]], **kwargs: Any) -> str:
+            t = float(kwargs.get("temperature", 0.0))
+            is_repair = len(messages) > 2
+            if not is_repair:
+                barrier.wait()
+            with lock:
+                wave_calls.append((len(messages), t))
+            # Wave 0: all fail. Wave 1 (repair): sampled candidate solves!
+            if is_repair and t > 0.0:
+                return good_reply
+            return bad_reply
+
+    solver = ArcCognitiveSolver(
+        client=_ParallelWaveClient(),
+        enable_llm_synthesis=True,
+        llm_candidates=3,
+        llm_parallel_candidates=True,
+        llm_temperature=0.6,
+        llm_repair_retries=1,
+    )
+    res = solver.solve(task.to_blanket(), learn=False)
+    assert res.train_exact is True
+    assert res.used_llm_synthesis is True
+    assert res.llm_repaired is True
+    assert res.predictions == task.test_outputs
+    # Wave 0 had 3 concurrent calls (len(messages)==2); Wave 1 had 3 repair calls (len(messages)==4)
+    assert sum(1 for n_msg, _t in wave_calls if n_msg == 2) == 3
+    assert sum(1 for n_msg, _t in wave_calls if n_msg == 4) == 3
+
+
+
 
 

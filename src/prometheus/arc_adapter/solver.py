@@ -10,6 +10,7 @@ Combines:
 from __future__ import annotations
 
 import ast
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import re
@@ -175,8 +176,140 @@ def extract_arc_python_source(reply: Any) -> str | None:
     return None
 
 
+# Curated, self-contained, AST-safe pure-Python grid/object helpers injected on
+# demand into sandboxed ARC programs (only when referenced and not user-defined).
+ARC_SANDBOX_HELPER_DEFS: dict[str, str] = {
+    "copy_grid": (
+        "def copy_grid(g):\n"
+        "    return [[int(v) for v in row] for row in g]\n"
+    ),
+    "make_grid": (
+        "def make_grid(h, w, fill=0):\n"
+        "    return [[int(fill)] * int(w) for _ in range(int(h))]\n"
+    ),
+    "color_counts": (
+        "def color_counts(g):\n"
+        "    counts = {}\n"
+        "    for row in g:\n"
+        "        for v in row:\n"
+        "            counts[v] = counts.get(v, 0) + 1\n"
+        "    return counts\n"
+    ),
+    "background_color": (
+        "def background_color(g):\n"
+        "    counts = {}\n"
+        "    for row in g:\n"
+        "        for v in row:\n"
+        "            counts[v] = counts.get(v, 0) + 1\n"
+        "    if not counts:\n"
+        "        return 0\n"
+        "    return min(counts.keys(), key=lambda c: (-counts[c], c))\n"
+    ),
+    "bounding_box": (
+        "def bounding_box(cells):\n"
+        "    pts = list(cells)\n"
+        "    if not pts:\n"
+        "        return (0, 0, -1, -1)\n"
+        "    rs = [p[0] for p in pts]\n"
+        "    cs = [p[1] for p in pts]\n"
+        "    return (min(rs), min(cs), max(rs), max(cs))\n"
+    ),
+    "crop": (
+        "def crop(g, r0, c0, r1, c1):\n"
+        "    return [list(g[r][c0 : c1 + 1]) for r in range(r0, r1 + 1)]\n"
+    ),
+    "rotate90": (
+        "def rotate90(g):\n"
+        "    h = len(g)\n"
+        "    w = len(g[0]) if h else 0\n"
+        "    return [[g[h - 1 - r][c] for r in range(h)] for c in range(w)]\n"
+    ),
+    "flip_h": (
+        "def flip_h(g):\n"
+        "    return [list(reversed(row)) for row in g]\n"
+    ),
+    "flip_v": (
+        "def flip_v(g):\n"
+        "    return [list(row) for row in reversed(g)]\n"
+    ),
+    "transpose": (
+        "def transpose(g):\n"
+        "    h = len(g)\n"
+        "    w = len(g[0]) if h else 0\n"
+        "    return [[g[r][c] for r in range(h)] for c in range(w)]\n"
+    ),
+    "find_objects": (
+        "def find_objects(g, bg=0, diag=False, same_color=True):\n"
+        "    h = len(g)\n"
+        "    w = len(g[0]) if h else 0\n"
+        "    seen = [[False] * w for _ in range(h)]\n"
+        "    dirs = [(-1, 0), (1, 0), (0, -1), (0, 1)]\n"
+        "    if diag:\n"
+        "        dirs = dirs + [(-1, -1), (-1, 1), (1, -1), (1, 1)]\n"
+        "    objs = []\n"
+        "    for r in range(h):\n"
+        "        for c in range(w):\n"
+        "            val = g[r][c]\n"
+        "            if val == bg or seen[r][c]:\n"
+        "                continue\n"
+        "            stack = [(r, c)]\n"
+        "            seen[r][c] = True\n"
+        "            cells = []\n"
+        "            while stack:\n"
+        "                cr, cc = stack.pop()\n"
+        "                cells.append((cr, cc))\n"
+        "                for dr, dc in dirs:\n"
+        "                    nr = cr + dr\n"
+        "                    nc = cc + dc\n"
+        "                    if 0 <= nr < h and 0 <= nc < w and not seen[nr][nc]:\n"
+        "                        nv = g[nr][nc]\n"
+        "                        if nv != bg and (not same_color or nv == val):\n"
+        "                            seen[nr][nc] = True\n"
+        "                            stack.append((nr, nc))\n"
+        "            cells.sort()\n"
+        "            r0 = min(p[0] for p in cells)\n"
+        "            c0 = min(p[1] for p in cells)\n"
+        "            r1 = max(p[0] for p in cells)\n"
+        "            c1 = max(p[1] for p in cells)\n"
+        "            cell_set = set(cells)\n"
+        "            sub = [\n"
+        "                [g[rr][cc] if (rr, cc) in cell_set else bg for cc in range(c0, c1 + 1)]\n"
+        "                for rr in range(r0, r1 + 1)\n"
+        "            ]\n"
+        "            objs.append({'color': val, 'cells': cells, 'bbox': (r0, c0, r1, c1), 'grid': sub})\n"
+        "    objs.sort(key=lambda o: (-len(o['cells']), o['bbox'][0], o['bbox'][1]))\n"
+        "    return objs\n"
+    ),
+    "flood_fill": (
+        "def flood_fill(g, r, c, new_color, diag=False):\n"
+        "    h = len(g)\n"
+        "    w = len(g[0]) if h else 0\n"
+        "    out = [[int(v) for v in row] for row in g]\n"
+        "    if not (0 <= r < h and 0 <= c < w):\n"
+        "        return out\n"
+        "    orig = out[r][c]\n"
+        "    if orig == new_color:\n"
+        "        return out\n"
+        "    dirs = [(-1, 0), (1, 0), (0, -1), (0, 1)]\n"
+        "    if diag:\n"
+        "        dirs = dirs + [(-1, -1), (-1, 1), (1, -1), (1, 1)]\n"
+        "    stack = [(r, c)]\n"
+        "    out[r][c] = int(new_color)\n"
+        "    while stack:\n"
+        "        cr, cc = stack.pop()\n"
+        "        for dr, dc in dirs:\n"
+        "            nr = cr + dr\n"
+        "            nc = cc + dc\n"
+        "            if 0 <= nr < h and 0 <= nc < w and out[nr][nc] == orig:\n"
+        "                out[nr][nc] = int(new_color)\n"
+        "                stack.append((nr, nc))\n"
+        "    return out\n"
+    ),
+}
+
+
 def normalize_arc_python_source(source: str) -> str:
-    """Auto-bind ``return_value = transform(inputs['grid'])`` when a top-level function is defined.
+    """Inject referenced sandbox helpers and auto-bind ``return_value = transform(inputs['grid'])``.
 
     Always runs *before* 3-stage Governor/Sandbox validation so security checks cover the
     exact final script executed in the sandbox.
@@ -191,16 +324,48 @@ def normalize_arc_python_source(source: str) -> str:
 
     assigns_return = False
     func_names: list[str] = []
+    defined_names: set[str] = set()
+    used_names: set[str] = set()
+    future_end_lineno = 0
+
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef):
+        if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+            future_end_lineno = max(future_end_lineno, getattr(node, "end_lineno", node.lineno))
+        elif isinstance(node, ast.FunctionDef):
             func_names.append(node.name)
+            defined_names.add(node.name)
         elif isinstance(node, ast.Assign):
             for tgt in node.targets:
-                if isinstance(tgt, ast.Name) and tgt.id == "return_value":
-                    assigns_return = True
+                if isinstance(tgt, ast.Name):
+                    defined_names.add(tgt.id)
+                    if tgt.id == "return_value":
+                        assigns_return = True
         elif isinstance(node, ast.AnnAssign):
-            if isinstance(node.target, ast.Name) and node.target.id == "return_value":
-                assigns_return = True
+            if isinstance(node.target, ast.Name):
+                defined_names.add(node.target.id)
+                if node.target.id == "return_value":
+                    assigns_return = True
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            used_names.add(node.id)
+
+    needed_helpers = [
+        name for name in ARC_SANDBOX_HELPER_DEFS if name in used_names and name not in defined_names
+    ]
+    if needed_helpers:
+        prelude = "\n".join(ARC_SANDBOX_HELPER_DEFS[name] for name in needed_helpers)
+        if future_end_lineno > 0:
+            lines = src.splitlines()
+            src = (
+                "\n".join(lines[:future_end_lineno])
+                + "\n\n"
+                + prelude
+                + "\n"
+                + "\n".join(lines[future_end_lineno:])
+            )
+        else:
+            src = f"{prelude}\n{src}"
 
     if assigns_return:
         return src
@@ -348,6 +513,7 @@ class ArcCognitiveSolver:
         llm_max_context_tokens: int = 4096,
         llm_max_tokens: int = 1024,
         llm_enable_thinking: bool | None = None,
+        llm_parallel_candidates: bool = False,
         policy: Policy | None = None,
     ) -> None:
         self.memory = memory if memory is not None else ArcAnalogyMemory()
@@ -363,6 +529,7 @@ class ArcCognitiveSolver:
         self.llm_max_context_tokens = max(1024, int(llm_max_context_tokens))
         self.llm_max_tokens = max(256, int(llm_max_tokens))
         self.llm_enable_thinking = llm_enable_thinking
+        self.llm_parallel_candidates = bool(llm_parallel_candidates)
         self.policy = policy
 
     def _instantiate_skeleton(
@@ -428,6 +595,7 @@ class ArcCognitiveSolver:
         best_eval: ArcProgramEvaluation | None,
         *,
         max_prompt_chars: int,
+        recalled_motifs: Sequence[tuple[tuple[str, ...], float]] = (),
     ) -> str:
         """Build a token-efficient compact ARC prompt within *max_prompt_chars*."""
         same_shape = all(
@@ -449,6 +617,9 @@ class ArcCognitiveSolver:
                 f"(exact={best_eval.exact_matches}/{best_eval.total_pairs}, "
                 f"pixel_acc={best_eval.pixel_accuracy:.3f})."
             )
+        if recalled_motifs:
+            motif_labels = ", ".join(" -> ".join(ops) for ops, _sim in recalled_motifs[:3])
+            header_lines.append(f"Similar solved motifs (hints): {motif_labels}.")
         header = "\n".join(header_lines) + "\n\n"
         blocks: list[str] = []
         used = len(header)
@@ -471,8 +642,13 @@ class ArcCognitiveSolver:
         self,
         task: RestrictedArcTask,
         best_eval: ArcProgramEvaluation | None,
+        recalled_motifs: Sequence[tuple[tuple[str, ...], float]] = (),
     ) -> tuple[ArcProgramEvaluation | None, int, int, bool, int, int]:
         """Ashby sandboxed Python grid-program synthesis when built-in DSL has residual error.
+
+        Supports optional wave-synchronous concurrent candidate batching
+        (``llm_parallel_candidates=True``) so vLLM serves all *k* candidates in parallel
+        per turn while preserving deterministic scoring and immediate security aborts.
 
         Returns ``(best_eval, attempts, valid_programs, repaired, client_errors, sandbox_errors)``.
         """
@@ -480,12 +656,22 @@ class ArcCognitiveSolver:
             return (None, 0, 0, False, 0, 0)
 
         use_chat_text = callable(getattr(self.client, "chat", None))
+        helpers_doc = (
+            "Pre-defined helpers available without imports:\n"
+            "- copy_grid(g), make_grid(h, w, fill=0), color_counts(g), background_color(g)\n"
+            "- bounding_box(cells) -> (r0,c0,r1,c1), crop(g, r0, c0, r1, c1)\n"
+            "- rotate90(g), flip_h(g), flip_v(g), transpose(g)\n"
+            "- find_objects(g, bg=0, diag=False, same_color=True) -> list of "
+            "{'color', 'cells', 'bbox', 'grid'} sorted largest-first\n"
+            "- flood_fill(g, r, c, new_color, diag=False) -> new grid\n"
+        )
         if use_chat_text:
             sys_msg = (
                 "You are an ARC-AGI program synthesizer operating inside a strict Python sandbox.\n"
                 "Write a pure-Python function `def transform(grid):` that takes a 2D list of ints (0..9) "
                 "and returns the transformed 2D list of ints.\n"
                 "Reply with a single ```python code block containing `def transform(grid):`.\n"
+                f"{helpers_doc}"
                 "Rules: pure Python stdlib only (optional: math, collections, itertools, copy). "
                 "DO NOT import numpy, os, sys, or any third-party/file/network module. "
                 "No eval/exec/open/dunders. Your code must match ALL training pairs 100% exactly."
@@ -497,14 +683,19 @@ class ArcCognitiveSolver:
                 "reads `grid = inputs['grid']` (list of list of ints) and assigns the transformed "
                 "2D list of ints to `return_value`.\n"
                 'Reply ONLY with JSON: {"python_source": "<python code>", "rationale": "<brief>"}.\n'
+                f"{helpers_doc}"
                 "Rules: NO imports needed (only math/collections allowed), NO os/sys/eval/exec/open/dunders. "
                 "Your code will be executed on every training input and accepted ONLY if exact."
             )
 
-        # Budget prompt chars to leave room for completion + at least one repair turn
-        prompt_token_budget = max(512, self.llm_max_context_tokens - min(self.llm_max_tokens, 1024) - 256)
+        # Budget prompt chars to leave room for completion (+ CoT when thinking=True) and repair turn
+        reserve_cap = 2048 if self.llm_enable_thinking else 1024
+        prompt_token_budget = max(512, self.llm_max_context_tokens - min(self.llm_max_tokens, reserve_cap) - 256)
         user_content = self._build_compact_llm_prompt(
-            task, best_eval, max_prompt_chars=prompt_token_budget * 3
+            task,
+            best_eval,
+            max_prompt_chars=prompt_token_budget * 3,
+            recalled_motifs=recalled_motifs,
         )
         base_messages = [
             {"role": "system", "content": sys_msg},
@@ -523,84 +714,173 @@ class ArcCognitiveSolver:
         if self.llm_enable_thinking is not None:
             extra_body_override = {"chat_template_kwargs": {"enable_thinking": bool(self.llm_enable_thinking)}}
 
+        def _compute_call_max_tokens(messages: list[dict[str, str]]) -> int | None:
+            est_prompt_toks = int(sum(len(m["content"]) for m in messages) / 2.5) + 160
+            avail_toks = self.llm_max_context_tokens - est_prompt_toks - 64
+            if avail_toks < 192:
+                return None
+            return min(self.llm_max_tokens, avail_toks)
+
+        def _invoke_client(messages: list[dict[str, str]], temp: float, call_max_tokens: int) -> Any:
+            if use_chat_text:
+                call_kw: dict[str, Any] = {"temperature": temp, "max_tokens": call_max_tokens}
+                if extra_body_override:
+                    call_kw["extra_body"] = extra_body_override
+                return self.client.chat(messages, **call_kw)  # type: ignore[union-attr]
+            return self.client.chat_json(messages)  # type: ignore[union-attr]
+
+        def _process_reply(
+            raw_reply: Any,
+            messages: list[dict[str, str]],
+            attempt_idx: int,
+        ) -> tuple[str, list[dict[str, str]] | None, ArcProgramEvaluation | None]:
+            """Validate/score one LLM reply.
+
+            Returns ``(status, next_messages, exact_ev)`` where status is one of:
+            ``'exact'``, ``'security_abort'``, ``'repair'``, ``'done'``.
+            """
+            nonlocal valid_programs, repaired, client_errors, sandbox_errs, best_llm_ev
+
+            raw_src = extract_arc_python_source(raw_reply)
+            if raw_src is None:
+                client_errors += 1
+                return ("done", None, None)
+            src = normalize_arc_python_source(raw_src)
+
+            ok, reasons = validate_arc_python_program(src, sample_grid=sample_in, policy=self.policy)
+            if not ok:
+                sandbox_errs += 1
+                if _is_security_rejection(reasons):
+                    return ("security_abort", None, None)
+                if attempt_idx >= self.llm_repair_retries:
+                    return ("done", None, None)
+                asst_msg = (
+                    f"```python\n{raw_src[:1800]}\n```"
+                    if use_chat_text
+                    else json.dumps({"python_source": raw_src})[:1800]
+                )
+                hint = (
+                    f"Your script failed sandbox validation ({'; '.join(reasons[:2])}). "
+                    + (
+                        "Fix the pure-Python `def transform(grid):` (no numpy/forbidden imports) and reply with a ```python block."
+                        if use_chat_text
+                        else "Fix the pure-Python logic and reply ONLY with JSON {'python_source': ...}."
+                    )
+                )
+                return ("repair", [*messages, {"role": "assistant", "content": asst_msg}, {"role": "user", "content": hint}], None)
+
+            valid_programs += 1
+            mdl = round(10.0 + len(raw_src) / 24.0, 3)
+            prog = ArcProgram(ops=("sandbox_python",), mdl_bits=mdl, python_source=src)
+            ev = score_program_mdl(prog, task.train)
+            if (
+                best_llm_ev is None
+                or (ev.exact and not best_llm_ev.exact)
+                or (ev.exact == best_llm_ev.exact and ev.total_mdl_bits < best_llm_ev.total_mdl_bits)
+            ):
+                best_llm_ev = ev
+            if ev.exact:
+                if attempt_idx > 0:
+                    repaired = True
+                return ("exact", None, ev)
+
+            if attempt_idx >= self.llm_repair_retries:
+                return ("done", None, None)
+            diff_msg = _format_pair_diff(task.train, prog)
+            asst_msg = (
+                f"```python\n{raw_src[:1800]}\n```"
+                if use_chat_text
+                else json.dumps({"python_source": raw_src})[:1800]
+            )
+            feedback = (
+                f"Matched {ev.exact_matches}/{ev.total_pairs} training pairs "
+                f"(pixel_acc={ev.pixel_accuracy:.3f}). {diff_msg}\n"
+                + (
+                    "Revise `def transform(grid):` to match ALL training pairs 100% and reply with a ```python block."
+                    if use_chat_text
+                    else "Revise it to match ALL training pairs exactly and reply ONLY with JSON {'python_source': ...}."
+                )
+            )
+            return ("repair", [*messages, {"role": "assistant", "content": asst_msg}, {"role": "user", "content": feedback}], None)
+
+        if self.llm_parallel_candidates and self.llm_candidates > 1:
+            cand_states: list[dict[str, Any]] = [
+                {
+                    "idx": cand_idx,
+                    "temp": 0.0 if cand_idx == 0 else max(0.4, self.llm_temperature),
+                    "messages": list(base_messages),
+                    "active": True,
+                }
+                for cand_idx in range(self.llm_candidates)
+            ]
+            for attempt_idx in range(1 + self.llm_repair_retries):
+                ready: list[tuple[dict[str, Any], int]] = []
+                for st in cand_states:
+                    if not st["active"]:
+                        continue
+                    call_max_tokens = _compute_call_max_tokens(st["messages"])
+                    if call_max_tokens is None:
+                        client_errors += 1
+                        st["active"] = False
+                        continue
+                    ready.append((st, call_max_tokens))
+                if not ready:
+                    break
+
+                def _call_one(item: tuple[dict[str, Any], int]) -> tuple[dict[str, Any], Any, Exception | None]:
+                    st_i, max_tok_i = item
+                    try:
+                        return (st_i, _invoke_client(st_i["messages"], st_i["temp"], max_tok_i), None)
+                    except ModelClientError as exc:
+                        return (st_i, None, exc)
+
+                with ThreadPoolExecutor(max_workers=len(ready)) as pool:
+                    wave_results = list(pool.map(_call_one, ready))
+
+                for st, raw_reply, call_err in wave_results:
+                    attempts += 1
+                    if call_err is not None:
+                        client_errors += 1
+                        st["active"] = False
+                        continue
+                    status, next_msgs, exact_ev = _process_reply(raw_reply, st["messages"], attempt_idx)
+                    if status == "security_abort":
+                        return (best_llm_ev, attempts, valid_programs, repaired, client_errors, sandbox_errs)
+                    if status == "exact" and exact_ev is not None:
+                        return (exact_ev, attempts, valid_programs, repaired, client_errors, sandbox_errs)
+                    if status == "repair" and next_msgs is not None:
+                        st["messages"] = next_msgs
+                    else:
+                        st["active"] = False
+
+            return (best_llm_ev, attempts, valid_programs, repaired, client_errors, sandbox_errs)
+
         for cand_idx in range(self.llm_candidates):
             messages = list(base_messages)
             temp = 0.0 if cand_idx == 0 else max(0.4, self.llm_temperature)
 
             for attempt_idx in range(1 + self.llm_repair_retries):
-                # Estimate tokens conservatively (~2.5 chars/token + chat overhead) and clamp max_tokens
-                est_prompt_toks = int(sum(len(m["content"]) for m in messages) / 2.5) + 160
-                avail_toks = self.llm_max_context_tokens - est_prompt_toks - 64
-                if avail_toks < 192:
+                call_max_tokens = _compute_call_max_tokens(messages)
+                if call_max_tokens is None:
                     client_errors += 1
                     break
-                call_max_tokens = min(self.llm_max_tokens, avail_toks)
 
                 attempts += 1
                 try:
-                    if use_chat_text:
-                        call_kw: dict[str, Any] = {"temperature": temp, "max_tokens": call_max_tokens}
-                        if extra_body_override:
-                            call_kw["extra_body"] = extra_body_override
-                        raw_reply = self.client.chat(messages, **call_kw)
-                    else:
-                        raw_reply = self.client.chat_json(messages)
+                    raw_reply = _invoke_client(messages, temp, call_max_tokens)
                 except ModelClientError:
                     client_errors += 1
                     break
 
-                raw_src = extract_arc_python_source(raw_reply)
-                if raw_src is None:
-                    client_errors += 1
-                    break
-                src = normalize_arc_python_source(raw_src)
-
-                ok, reasons = validate_arc_python_program(src, sample_grid=sample_in, policy=self.policy)
-                if not ok:
-                    sandbox_errs += 1
-                    if _is_security_rejection(reasons):
-                        return (best_llm_ev, attempts, valid_programs, repaired, client_errors, sandbox_errs)
-                    if attempt_idx >= self.llm_repair_retries:
-                        break
-                    asst_msg = f"```python\n{raw_src[:1800]}\n```" if use_chat_text else json.dumps({"python_source": raw_src})[:1800]
-                    hint = (
-                        f"Your script failed sandbox validation ({'; '.join(reasons[:2])}). "
-                        + (
-                            "Fix the pure-Python `def transform(grid):` (no numpy/forbidden imports) and reply with a ```python block."
-                            if use_chat_text
-                            else "Fix the pure-Python logic and reply ONLY with JSON {'python_source': ...}."
-                        )
-                    )
-                    messages = [*messages, {"role": "assistant", "content": asst_msg}, {"role": "user", "content": hint}]
+                status, next_msgs, exact_ev = _process_reply(raw_reply, messages, attempt_idx)
+                if status == "security_abort":
+                    return (best_llm_ev, attempts, valid_programs, repaired, client_errors, sandbox_errs)
+                if status == "exact" and exact_ev is not None:
+                    return (exact_ev, attempts, valid_programs, repaired, client_errors, sandbox_errs)
+                if status == "repair" and next_msgs is not None:
+                    messages = next_msgs
                     continue
-
-                valid_programs += 1
-                mdl = round(10.0 + len(src) / 24.0, 3)
-                prog = ArcProgram(ops=("sandbox_python",), mdl_bits=mdl, python_source=src)
-                ev = score_program_mdl(prog, task.train)
-                if best_llm_ev is None or (ev.exact and not best_llm_ev.exact) or (
-                    ev.exact == best_llm_ev.exact and ev.total_mdl_bits < best_llm_ev.total_mdl_bits
-                ):
-                    best_llm_ev = ev
-                if ev.exact:
-                    if attempt_idx > 0:
-                        repaired = True
-                    return (ev, attempts, valid_programs, repaired, client_errors, sandbox_errs)
-
-                if attempt_idx >= self.llm_repair_retries:
-                    break
-                diff_msg = _format_pair_diff(task.train, prog)
-                asst_msg = f"```python\n{raw_src[:1800]}\n```" if use_chat_text else json.dumps({"python_source": raw_src})[:1800]
-                feedback = (
-                    f"Matched {ev.exact_matches}/{ev.total_pairs} training pairs "
-                    f"(pixel_acc={ev.pixel_accuracy:.3f}). {diff_msg}\n"
-                    + (
-                        "Revise `def transform(grid):` to match ALL training pairs 100% and reply with a ```python block."
-                        if use_chat_text
-                        else "Revise it to match ALL training pairs exactly and reply ONLY with JSON {'python_source': ...}."
-                    )
-                )
-                messages = [*messages, {"role": "assistant", "content": asst_msg}, {"role": "user", "content": feedback}]
+                break
 
         return (best_llm_ev, attempts, valid_programs, repaired, client_errors, sandbox_errs)
 
@@ -844,11 +1124,14 @@ class ArcCognitiveSolver:
         )
         if best_exact is None and self.client is not None and self.enable_llm_synthesis:
             llm_ev, llm_attempts, llm_valid, llm_repaired, llm_client_errs, sandbox_errs = (
-                self._synthesize_with_llm(task, best_overall)
+                self._synthesize_with_llm(task, best_overall, recalled_motifs=recalled)
             )
             if llm_ev is not None:
                 evaluated.append(llm_ev)
-                if best_overall is None or llm_ev.exact or llm_ev.total_mdl_bits < best_overall.total_mdl_bits:
+                # Strictly additive promotion: only replace a DSL winner when the
+                # synthesized Python program matches ALL training pairs 100% exactly
+                # (preventing non-exact LLM overfitting from displacing DSL solves).
+                if best_overall is None or llm_ev.exact:
                     best_overall = llm_ev
                     used_llm = True
                     if llm_ev.exact:
@@ -869,8 +1152,13 @@ class ArcCognitiveSolver:
 
         preds: list[Grid] = []
         preds_top2: list[tuple[Grid, ...]] = []
-        # Rank all evaluated programs by Friston posterior (lower total_mdl_bits = higher posterior)
-        ranked_evals = sorted(evaluated, key=lambda e: (not e.exact, e.total_mdl_bits))
+        # Rank all evaluated programs by Friston posterior (lower total_mdl_bits = higher posterior),
+        # while keeping non-exact LLM scripts strictly behind DSL candidates so GPU synthesis is
+        # monotonically non-decreasing over the CPU DSL floor for both pass@1 and pass@2.
+        ranked_evals = sorted(
+            evaluated,
+            key=lambda e: (not e.exact, e.program.python_source is not None and not e.exact, e.total_mdl_bits),
+        )
         for test_in in task.test_inputs:
             try:
                 top1 = winner.program.apply(test_in)
@@ -1011,6 +1299,7 @@ class RawAutoregressiveArcBaseline:
 
 
 __all__ = [
+    "ARC_SANDBOX_HELPER_DEFS",
     "ArcCognitiveSolver",
     "ArcSolveResult",
     "RawAutoregressiveArcBaseline",
