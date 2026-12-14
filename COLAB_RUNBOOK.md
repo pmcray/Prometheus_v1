@@ -1,4 +1,4 @@
-# Prometheus v1 (`v0.10.2`) — Colab GPU Execution Runbook
+# Prometheus v1 (`v0.11.0`) — Colab GPU Execution Runbook
 
 Everything below is ready to execute on Google Colab GPU (**L4 / A100 / G4** recommended for unquantized BF16; **T4** supported via 4-bit bitsandbytes). No `sudo` or live workstation changes were made overnight — review Step 1 before applying any optional `deploy/` updates.
 
@@ -12,7 +12,7 @@ cd /home/pmc/Prometheus_v1
 prometheus-preflight
 ```
 
-Expected: all 7 checks `[PASS]` (`Result: READY`), confirming `v0.10.2` package/notebook/wheel parity, Lean `4.34.1` + Lean `4.9.0` compilation & `lakefile.lean` typecheck, pinned `model_pins`, and `deploy/rclone-sync.sh` telemetry coverage.
+Expected: all 7 checks `[PASS]` (`Result: READY`), confirming `v0.11.0` package/notebook/wheel parity, Lean `4.34.1` + Lean `4.9.0` compilation & `lakefile.lean` typecheck, pinned `model_pins`, and `deploy/rclone-sync.sh` telemetry coverage.
 
 ### End-to-End Cryptographic Audit Verification (`v0.7.0`, read-only)
 ```bash
@@ -25,11 +25,11 @@ sudo /home/pmc/Prometheus_v1/.venv/bin/prometheus-governor verify \
 
 ---
 
-## 1. Upload `v0.10.2` Wheel & Updated Notebook to Google Drive
+## 1. Upload `v0.11.0` Wheel & Updated Notebook to Google Drive
 
 Upload these two files to `gdrive:prometheus/` (MyDrive → `prometheus/`):
-1. `dist/prometheus_v1-0.10.2-py3-none-any.whl`
-2. Open `colab/prometheus_runtime.ipynb` in Google Colab (44 cells; Cell 2 uses semantic version sorting so `0.10.2` is automatically selected over earlier wheels).
+1. `dist/prometheus_v1-0.11.0-py3-none-any.whl`
+2. Open `colab/prometheus_runtime.ipynb` in Google Colab (44 cells; Cell 2 uses semantic version sorting so `0.11.0` is automatically selected over earlier wheels).
 
 ### Generate a Unified or Comparative Markdown/HTML Report Locally
 ```bash
@@ -72,7 +72,7 @@ prometheus-report \
 
 ### Step A — Session Bootstrap (Cells 1 → 2 → 3)
 1. **Cell 1**: keep `RUN_ID = "run-001"`, `AUDIT_SEEDS = list(range(1000, 1050))`, `MODEL_PINS = {}`.
-2. **Cell 2**: mounts Drive, installs `prometheus_v1-0.10.2-py3-none-any.whl`, initializes persistent `Gate` (`INSTALL_ROOT = "/content/installed_harness"`).
+2. **Cell 2**: mounts Drive, installs `prometheus_v1-0.11.0-py3-none-any.whl`, initializes persistent `Gate` (`INSTALL_ROOT = "/content/installed_harness"`).
 3. **Cell 3**: verifies fresh signed workstation heartbeat (`Heartbeat OK`).
 
 ### Step B — Phase 3 Law-Shift Stress Benchmark (**Cell 4f**, ~1–2 min on CPU)
@@ -111,11 +111,11 @@ prometheus-report \
 - Run **Cell 4j** to save `scorecard.json` (Tier-2 bursty-noise, large-carrier, double-shift, and noise-hardened Active Verification results) for Observatory and run `verify_run_integrity()` directly on the Drive exchange.
 - Run **Cell 4k** to run the `v0.8.0` Hidden-Law Lab v1 preview (`Tier3World`, 14 algebraic laws) with `FactoredBayesianBackend`, compare against `ExactBayesianBackend`, inspect WP2 structural lemma hints, and save `tier3_benchmark.json` for Observatory.
 
-### Step G — `v0.10.2` Multi-Domain, Hegemon Gauntlet & Resumable Official ARC-AGI-1 GPU Synthesis (**Cells 4l–4o**)
+### Step G — `v0.11.0` Multi-Domain, Hegemon Gauntlet & Resumable Official ARC-AGI-1 Parallel GPU Synthesis (**Cells 4l–4o**)
 - **Cell 4l**: Live continuous Hegemon campaign & held-out variant transfer benchmark (vLLM + Governor; bootstrap via `deploy/init-hegemon-run.sh --campaign`).
 - **Cell 4m**: 4-domain Prometheus (5-Pillar + Beer VSM S1–S5) vs. pure autoregressive scorecard (`vs_transformer_scorecard.json`).
 - **Cell 4n**: Clean-Corpus Mundaneum knowledge engine (`1914` Harris vs. `2027` Wikimedia paradigm-shift detection, `mundaneum_report.json`).
-- **Cell 4o**: `v0.10.2` Hegemon 6-track long-horizon gauntlet (`hegemon_gauntlet.json`, auto-installing Hegemon wheel) + Resumable Official ARC-AGI-1 Wake-Sleep MDL & live vLLM GPU Python synthesizer (`arc_official_eval.json` + atomic `arc_official_eval.resume_state.json` every 10 tasks, `ARC_LLM_ON_TRAIN=False` building identical DSL motifs on CPU in ~1 min so 100% of GPU time targets the 400 blind eval tasks). Start vLLM via **Cell 4b-setup** first to attach the live `ModelClient`.
+- **Cell 4o**: `v0.11.0` Hegemon 6-track long-horizon gauntlet (`hegemon_gauntlet.json`, auto-installing Hegemon wheel) + Resumable Official ARC-AGI-1 Macro Wake-Sleep / Friston LOPO & strictly-additive parallel vLLM GPU Python synthesizer (`arc_official_eval.json` + atomic `arc_official_eval.resume_state.json` every 10 tasks, `ARC_LLM_ON_TRAIN=False` building identical DSL motifs + 16 macros on CPU in ~1 min so 100% of GPU time targets the 400 blind eval tasks, `ARC_LLM_PARALLEL=True` for ~3× faster concurrent candidate batching, curated sandbox grid helpers, `ARC_LLM_MAX_TOKENS=3072`, and `ARC_LLM_ENABLE_THINKING=True` auto-gated on `max_model_len >= 6144`). Start vLLM via **Cell 4b-setup** first to attach the live `ModelClient`.
 
 ---
 

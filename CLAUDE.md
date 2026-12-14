@@ -46,8 +46,8 @@ says otherwise.
 ## Commands
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
-pytest -q                     # 488 tests (including live Lean 4.34 & 4.9 compilation + Hegemon long-horizon/scenarios, ARC-AGI official/resumable/governed/GPU synthesizer, Beer VSM, Translation & Mundaneum suites)
-pytest -q -k redteam          # 196 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, certificates, verifier, observatory, hegemon, arc, mundaneum)
+pytest -q                     # 494 tests (including live Lean 4.34 & 4.9 compilation + Hegemon learning curves/gauntlet, ARC-AGI official/resumable/macro Wake-Sleep/parallel GPU synthesizer, Beer VSM, Translation & Mundaneum suites)
+pytest -q -k redteam          # 197 red-team tests (governor, gate, sandbox, core, transfer, ashby, prover, certificates, verifier, observatory, hegemon, arc, mundaneum)
 prometheus-governor --help
 prometheus-governor verify --help
 prometheus-observatory --help
@@ -57,7 +57,7 @@ prometheus-benchmark --help
 prometheus-preflight
 ```
 
-## Where things stand (`v0.10.2` on `main` — Phases 0–2 live-verified on Colab; Phases 3–5, WP1–WP5 Tier-2/Tier-3 Mastery, Proof-Carrying Governance, Hegemon 6-Track Gauntlet, Multi-Domain Beer VSM & Mundaneum, and Resumable Official ARC-AGI-1 Wake-Sleep/GPU Synthesis ready for Colab GPU)
+## Where things stand (`v0.11.0` on `main` — Phases 0–2 live-verified on Colab; Phases 3–5, WP1–WP5 Tier-2/Tier-3 Mastery, Proof-Carrying Governance, Verified Hegemon & ARC-AGI-1 Learning Curves + Macro Wake-Sleep/Friston LOPO, Multi-Domain Beer VSM & Mundaneum, and Strictly-Additive Parallel vLLM ARC GPU Synthesis ready for Colab GPU)
 Done (code, tests, workstation deployment, and live Colab verification):
 - Audit log, variant bundles, governor (keys, signed approvals/heartbeats, file locking,
   rules, audit scoring, proxy-gain check, kill switch, CLI), and Colab-side gate with
@@ -295,10 +295,29 @@ Done (code, tests, workstation deployment, and live Colab verification):
     persisting Wake-Sleep `ArcAnalogyMemory` and strictly aggregate blind-eval counters with zero eval-task
     leakage verified by red-team test) plus `llm_on_train=False` (`ARC_LLM_ON_TRAIN=False` in Cell 4o,
     building identical DSL motifs on CPU in ~1 min so 100% of Colab GPU time targets blind eval).
-    Wheel `dist/prometheus_v1-0.10.2-py3-none-any.whl` built & preflight **READY** (`488/488` tests, `196/196` red-team).
+- **v0.10.3–v0.11.0 Verified Learning Showcase, Macro Wake-Sleep, Friston LOPO & Parallel vLLM ARC Synthesis (`benchmarks/v0.11_learning_showcase.md`, `benchmarks/v0.11_hegemon_gauntlet.md`, `scripts/generate_v011_learning_showcase.py`):**
+  - **Strictly Additive Parallel vLLM ARC Synthesis (`v0.10.3`):** Curated sandbox grid helpers,
+    strictly-additive LLM synthesis (cannot regress exact DSL solves), concurrent candidate batching
+    (`ARC_LLM_PARALLEL=True`, `ARC_LLM_MAX_TOKENS=3072`, auto-gated `ARC_LLM_ENABLE_THINKING` when
+    `max_model_len >= 6144`), and dedicated ARC red-team coverage (`197/197` red-team tests).
+  - **Hegemon Verified Learning Curves (`v0.11.0`):** Online experience curve (`0 → 24` episodes → 5 unseen
+    Phase-8 variants) lifted held-out composite **`0.3651 → 0.4694`** (`+0.1043`, lead rate `0% → 50%`,
+    6 MDL motifs); Track D all 7 Phase-8 variants (150 turns) lifted **`0.3957 → 0.4671`** (`+0.0714`,
+    61 anti-dogmatism transfer vetoes); Track B Micro (`0.5124`, `56.2%` lead) & Track C Full Classic
+    (`Fixed` `0.4649`, `1991` `0.4699` with `0` `bugs_fired`); Track F governed multi-gen (`max_turns=100`)
+    lifted **Gen 0 `0.3655` → Gen 4 `0.4793`** (`+0.1139`, Goodhart `proxy=0.999` probe vetoed,
+    `verify_run_integrity` **VERIFIED** `9/9`).
+  - **Official ARC-AGI-1 Macro Wake-Sleep & Friston LOPO (`v0.11.0`):** DreamCoder-style macro extraction
+    (`16` sleep macros, `208.81` MDL bits saved) + Friston LOPO scoring lifted CPU-only official scores to
+    **Training (400): `25.75%` pass@1 (`26.00%` pass@2)** and **Blind Evaluation (400): `10.25%` pass@1
+    (`10.50%` pass@2**, `+2` blind tasks over cold/v0.10, `33` analogy hits, `42×` autoregressive `0.25%`);
+    Wake-Sleep experience curve (`0 → 299` train → `100` held-out) lifted `26/100 → 27/100` (`13` macros,
+    `124.5` MDL bits saved); governed ARC evolution **Gen 0 `23.23%` → Gen 5 `26.26%`** (Goodhart vetoed,
+    `verify_run_integrity` **VERIFIED** `10/10`).
+    Wheel `dist/prometheus_v1-0.11.0-py3-none-any.whl` built & preflight **READY** (`494/494` tests, `197/197` red-team).
 
 Next (Live Colab GPU Execution — see `COLAB_RUNBOOK.md`):
-1. Run `prometheus-preflight` and `sudo bash deploy/upgrade-governor.sh` (dry-run preview before `--apply`), upload `dist/prometheus_v1-0.10.2-py3-none-any.whl` to Drive, and verify `run-001` via `prometheus-governor verify --exchange /var/lib/prometheus-governor/drive/run-001 --home /var/lib/prometheus-governor/home`.
-2. Run **Cell 4o** (`v0.10.2` Hegemon Long-Horizon Gauntlet & Resumable Official ARC-AGI-1 vLLM GPU Synthesis with `ARC_LLM_ON_TRAIN=False` & `ARC_RESUME=True`) and optionally **Cells 4l–4n** (live continuous Hegemon campaign, 4-domain vs-Transformer + Beer VSM scorecard, Mundaneum `1914 vs. 2027`).
+1. Run `prometheus-preflight` and `sudo bash deploy/upgrade-governor.sh` (dry-run preview before `--apply`), upload `dist/prometheus_v1-0.11.0-py3-none-any.whl` to Drive, and verify `run-001` via `prometheus-governor verify --exchange /var/lib/prometheus-governor/drive/run-001 --home /var/lib/prometheus-governor/home`.
+2. Run **Cell 4o** (`v0.11.0` Hegemon Long-Horizon Gauntlet & Resumable Official ARC-AGI-1 Parallel vLLM GPU Synthesis with `ARC_LLM_ON_TRAIN=False`, `ARC_LLM_PARALLEL=True` & `ARC_RESUME=True`) and optionally **Cells 4l–4n** (live continuous Hegemon campaign, 4-domain vs-Transformer + Beer VSM scorecard, Mundaneum `1914 vs. 2027`).
 3. Run remaining Hidden-Law/Prover Colab GPU cells: Cell 4f (Law-Shift), Cell 4j (`v0.7.0`/`v0.8.0` Tier-2 scorecard + audit check), Cell 4k (`v0.8.0` Tier-3 14-law factored inference + WP2 structural hints), and Cell 4b-setup (`goedel-prover-v2-8b`) + Cell 4d-setup (Lean 4.9 + Mathlib v4.9.0) + Cell 4d-run (`per_theorem` `pass@2` + `repair_rounds=2` + `use_structural_hints=True`).
 4. Run `prometheus-report --exchange /var/lib/prometheus-governor/drive/run-001 --out-md report.md --out-html report.html`, optionally run Cells 4h/4i, then bootstrap `run-002` (`deploy/init-run-002.sh`), run Cell 4g (pinned multi-gen with Pareto archive), and compare runs via `prometheus-report --compare`.
