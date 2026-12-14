@@ -532,6 +532,30 @@ class ArcCognitiveSolver:
         self.llm_parallel_candidates = bool(llm_parallel_candidates)
         self.policy = policy
 
+    def _lopo_generalization_rate(self, ops: tuple[str, ...], pairs: Sequence[ArcPair]) -> float:
+        """Friston Leave-One-Pair-Out predictive evidence for exact program skeletons.
+
+        Pure unary chains have zero fitted parameters (automatic 1.0 LOPO score).
+        Inductive skeletons are refitted on every ``(n-1)`` fold and checked on
+        the held-out training pair to penalize lookup-table overfitting.
+        """
+        if len(pairs) < 2:
+            return 1.0
+        if all(op in UNARY_PRIMITIVES for op in ops):
+            return 1.0
+        hits = 0
+        for hold_i in range(len(pairs)):
+            sub_pairs = [p for idx, p in enumerate(pairs) if idx != hold_i]
+            prog_cv = self._instantiate_skeleton(ops, sub_pairs)
+            if prog_cv is None:
+                continue
+            try:
+                if prog_cv.apply(pairs[hold_i].input) == pairs[hold_i].output:
+                    hits += 1
+            except Exception:
+                continue
+        return hits / len(pairs)
+
     def _instantiate_skeleton(
         self, ops: tuple[str, ...], pairs: Sequence[ArcPair]
     ) -> ArcProgram | None:
@@ -970,7 +994,7 @@ class ArcCognitiveSolver:
 
             # General inductive relational learners (panels, scaling, holes, object properties, repair, rays, crops, CA, rigid move)
             for lname, learner_fn in INDUCTIVE_LEARNERS:
-                if len(exact_evals) >= 3:
+                if len(exact_evals) >= 5:
                     break
                 for sub_p, sub_b in learner_fn(pairs):
                     prog = ArcProgram(ops=(lname,), params={lname: sub_p}, mdl_bits=sub_b)
@@ -1112,6 +1136,121 @@ class ArcCognitiveSolver:
                     if best_exact is not None:
                         break
 
+            # 3d. DreamCoder Wake-Sleep Macro Composition (only unlocked by learned memory!)
+            # Extends effective search depth to 3-4 by composing sleep-compressed macros &
+            # structurally analogous recalled motifs with unary / inductive finishers.
+            if best_exact is None and self.memory.motifs:
+                macro_pool: list[tuple[str, ...]] = []
+                seen_m: set[tuple[str, ...]] = set()
+                for ops_m, _sim in recalled[:6]:
+                    if ops_m not in seen_m:
+                        seen_m.add(ops_m)
+                        macro_pool.append(ops_m)
+                for ops_m in getattr(self.memory, "learned_macros", ())[:12]:
+                    if ops_m not in seen_m:
+                        seen_m.add(ops_m)
+                        macro_pool.append(ops_m)
+
+                for base_ops in macro_pool:
+                    if not base_ops or not all(op in UNARY_PRIMITIVES for op in base_ops):
+                        continue
+                    try:
+                        cur_p = list(pairs)
+                        base_bits = 0.0
+                        for bop in base_ops:
+                            bfn, bb = UNARY_PRIMITIVES[bop]
+                            base_bits += bb
+                            cur_p = [ArcPair(input=bfn(p.input), output=p.output) for p in cur_p]
+                    except Exception:
+                        continue
+                    if all(mp.input == p.input for mp, p in zip(cur_p, pairs)):
+                        continue
+                    # Discount MDL slightly for sleep-compressed reusable macros (Good's MDL)
+                    macro_bits = max(2.0, base_bits * 0.8)
+                    cur_same = all(
+                        len(mp.input) == len(mp.output) and len(mp.input[0]) == len(mp.output[0])
+                        for mp in cur_p
+                    )
+                    if cur_same:
+                        for post_ind in ("color_remap", "outline_nonzero", "recolor_by_size"):
+                            prog = self._instantiate_skeleton((*base_ops, post_ind), pairs)
+                            if prog is not None:
+                                ev = _try_prog(
+                                    ArcProgram(ops=prog.ops, params=prog.params, mdl_bits=min(prog.mdl_bits, macro_bits + 4.5))
+                                )
+                                _record_exact(ev)
+                                if best_exact is not None:
+                                    break
+                        if best_exact is None:
+                            for lname in ("fill_enclosed_color", "object_property_recolor", "line_or_ray", "stripe_or_box", "symmetry_periodic_repair"):
+                                for sub_p, sub_b in _INDUCTIVE_LEARNER_MAP[lname](cur_p):
+                                    ev = _try_prog(
+                                        ArcProgram(ops=(*base_ops, lname), params={lname: sub_p}, mdl_bits=macro_bits + sub_b)
+                                    )
+                                    _record_exact(ev)
+                                if best_exact is not None:
+                                    break
+                        if best_exact is None:
+                            for post_u in (*_D4_SYMMETRY_OPS, "hollow_objects", "fill_enclosed_same_color", "mirror_complete_h", "mirror_complete_v", "gravity_down", "gravity_up", "gravity_left", "gravity_right"):
+                                _fn_u, bu = UNARY_PRIMITIVES[post_u]
+                                ev = _try_prog(ArcProgram(ops=(*base_ops, post_u), mdl_bits=macro_bits + bu))
+                                _record_exact(ev)
+                                if best_exact is not None:
+                                    break
+                    else:
+                        for lname in ("scale_tile_ds", "panel_op", "crop_quadrant_or_color", "subgrid_cell_summary"):
+                            for sub_p, sub_b in _INDUCTIVE_LEARNER_MAP[lname](cur_p):
+                                ev = _try_prog(
+                                    ArcProgram(ops=(*base_ops, lname), params={lname: sub_p}, mdl_bits=macro_bits + sub_b)
+                                )
+                                _record_exact(ev)
+                            if best_exact is not None:
+                                break
+                        if best_exact is None:
+                            for post_u in ("crop_nonbg", "crop_nonzero", "scale_2x", "scale_3x", "tile_2x2", "tile_mirror_h", "tile_mirror_v", *_D4_SYMMETRY_OPS):
+                                _fn_u, bu = UNARY_PRIMITIVES[post_u]
+                                ev = _try_prog(ArcProgram(ops=(*base_ops, post_u), mdl_bits=macro_bits + bu))
+                                _record_exact(ev)
+                                if best_exact is not None:
+                                    break
+                    if best_exact is not None:
+                        used_analogy_hit = True
+                        self.memory.total_transfer_hits += 1
+                        break
+
+                # Also compose pre-op (D4/crop/denoise) -> recalled inductive skeleton
+                if best_exact is None:
+                    ind_rec = [ops_m for ops_m, _s in recalled[:5] if len(ops_m) == 1 and ops_m[0] in _INDUCTIVE_LEARNER_MAP]
+                    for pre_u in ("crop_nonbg", "denoise_isolated", "rot90", "flip_h", "flip_v", "transpose"):
+                        fn_pre, b_pre = UNARY_PRIMITIVES[pre_u]
+                        try:
+                            pre_pairs = [ArcPair(input=fn_pre(p.input), output=p.output) for p in pairs]
+                        except Exception:
+                            continue
+                        if all(mp.input == p.input for mp, p in zip(pre_pairs, pairs)):
+                            continue
+                        for rec_ops in ind_rec:
+                            lname = rec_ops[0]
+                            for sub_p, sub_b in _INDUCTIVE_LEARNER_MAP[lname](pre_pairs):
+                                ev = _try_prog(
+                                    ArcProgram(ops=(pre_u, lname), params={lname: sub_p}, mdl_bits=b_pre + sub_b)
+                                )
+                                _record_exact(ev)
+                            if best_exact is not None:
+                                break
+                        if best_exact is not None:
+                            used_analogy_hit = True
+                            self.memory.total_transfer_hits += 1
+                            break
+
+        # Re-rank multiple exact hypotheses by Friston LOPO predictive generalization + MDL
+        lopo_scores: dict[int, float] = {}
+        if len(exact_evals) >= 2 and len(pairs) >= 2:
+            for ev in exact_evals:
+                lopo_scores[id(ev)] = self._lopo_generalization_rate(ev.program.ops, pairs)
+            exact_evals.sort(key=lambda e: (-lopo_scores.get(id(e), 1.0), e.total_mdl_bits))
+            best_exact = exact_evals[0]
+
         # 4. Ashby sandboxed Python LLM synthesis fallback when DSL has residual error
         used_llm = False
         llm_attempts = 0
@@ -1152,12 +1291,17 @@ class ArcCognitiveSolver:
 
         preds: list[Grid] = []
         preds_top2: list[tuple[Grid, ...]] = []
-        # Rank all evaluated programs by Friston posterior (lower total_mdl_bits = higher posterior),
+        # Rank all evaluated programs by Friston LOPO predictive evidence + MDL posterior,
         # while keeping non-exact LLM scripts strictly behind DSL candidates so GPU synthesis is
         # monotonically non-decreasing over the CPU DSL floor for both pass@1 and pass@2.
         ranked_evals = sorted(
             evaluated,
-            key=lambda e: (not e.exact, e.program.python_source is not None and not e.exact, e.total_mdl_bits),
+            key=lambda e: (
+                not e.exact,
+                -lopo_scores.get(id(e), 1.0) if e.exact else 0.0,
+                e.program.python_source is not None and not e.exact,
+                e.total_mdl_bits,
+            ),
         )
         for test_in in task.test_inputs:
             try:

@@ -249,6 +249,16 @@ def load_scenario_contract(scenario_path: Path | str) -> StrategicContract:
     )
 
 
+def _rel_role(role_scores: dict[str, float], role: str) -> float:
+    """Normalize *role*'s EFE priority relative to the mean across roles, clamped to [0.25, 2.75]."""
+    if not role_scores:
+        return 1.0
+    mean_v = sum(max(0.05, float(v)) for v in role_scores.values()) / max(1, len(role_scores))
+    if mean_v <= 1e-6:
+        return 1.0
+    return max(0.25, min(2.75, float(role_scores.get(role, mean_v)) / mean_v))
+
+
 def _torus_dist(
     x1: int, y1: int, x2: int, y2: int, *, width: int, wraps: bool
 ) -> int:
@@ -551,6 +561,7 @@ class HegemonCognitiveAgent:
         raw_obs: dict[str, Any],
         s_obs: StrategicObservation,
         belief: StrategicBelief,
+        role_scores: dict[str, float] | None = None,
         contract: StrategicContract | None,
         player: int,
     ) -> dict[str, Any] | None:
@@ -564,6 +575,7 @@ class HegemonCognitiveAgent:
 
         # Determine target (tax, lux); remaining percentage goes to science
         want_lux = 20 if s_obs.own_disorder_cities > 0 else 0
+        rs = role_scores or {}
         if contract is not None and contract.launch_spaceship:
             # High tax to rush-buy spaceship parts with surplus shields/gold
             want_tax = 80 if s_obs.own_disorder_cities == 0 else 60
@@ -574,10 +586,18 @@ class HegemonCognitiveAgent:
             want_tax = 0 if s_obs.own_gold >= 20 else 20
         elif belief.map_regime == "singularity":
             want_tax = 20
-        elif s_obs.own_gold < 20:
-            want_tax = 40
         else:
-            want_tax = 20
+            econ_rel = _rel_role(rs, "economy")
+            sci_rel = _rel_role(rs, "science")
+            exp_rel = _rel_role(rs, "expand")
+            if econ_rel + 0.35 * exp_rel > sci_rel * 1.35:
+                want_tax = 60 if s_obs.own_disorder_cities == 0 else 40
+            elif econ_rel > sci_rel * 1.05 or s_obs.own_gold < 20:
+                want_tax = 40
+            elif sci_rel > econ_rel * 1.25 and s_obs.own_gold >= 30:
+                want_tax = 0
+            else:
+                want_tax = 20
 
         if cur_tax == want_tax and cur_lux == want_lux:
             return None
@@ -639,18 +659,37 @@ class HegemonCognitiveAgent:
         settle_goal = contract is not None and contract.target_cities is not None
         city_cap_hit = contract is not None and contract.max_cities is not None and s_obs.own_cities >= contract.max_cities
 
+        exp_rel = _rel_role(role_scores, "expand")
+        found_rel = _rel_role(role_scores, "found_city")
+        mil_rel = _rel_role(role_scores, "military")
+        def_rel = _rel_role(role_scores, "defend")
+        sci_rel = _rel_role(role_scores, "science")
+        econ_rel = _rel_role(role_scores, "economy")
+        won_rel = _rel_role(role_scores, "wonder")
+        clean_rel = _rel_role(role_scores, "clean_pollution")
+        nav_rel = _rel_role(role_scores, "naval_explore")
+        dip_rel = _rel_role(role_scores, "diplomacy")
+
+        dyn_city_target = max(2, min(14, int(round(6.0 * (0.5 * exp_rel + 0.5 * found_rel)))))
         target_n_cities = (
             contract.target_cities
             if (contract is not None and contract.target_cities is not None)
-            else (9 if pacifist else 8)
+            else (10 if pacifist else dyn_city_target)
         )
+        max_settlers_active = 3 if (settle_goal or pacifist or (exp_rel + found_rel) >= 2.6) else (1 if (exp_rel + found_rel) < 1.3 else 2)
         need_settlers = (
             not city_cap_hit
             and (s_obs.own_cities + s_obs.own_settlers) < target_n_cities
             and (
                 (settle_goal and c_size >= 2 and s_obs.own_settlers < 3)
-                or (pacifist and c_size >= 2 and s_obs.own_settlers < 2)
-                or (not settle_goal and not pacifist and c_size >= 2 and s_obs.own_settlers < 2 and (defenders_in_city >= 1 or s_obs.own_cities < 3))
+                or (pacifist and c_size >= 2 and s_obs.own_settlers < 3)
+                or (
+                    not settle_goal
+                    and not pacifist
+                    and c_size >= 2
+                    and s_obs.own_settlers < max_settlers_active
+                    and (defenders_in_city >= 1 or s_obs.own_cities < max(2, dyn_city_target // 2))
+                )
             )
             and not (contract is not None and (contract.launch_spaceship or contract.survive_turns is not None or contract.hold_city_xy is not None))
         )
@@ -694,7 +733,8 @@ class HegemonCognitiveAgent:
             if not self._is_action_permitted_by_s5(act, s_obs=s_obs, contract=contract):
                 continue
             role = classify_action_role(act)
-            sc = float(role_scores.get(role, 0.5)) * 0.35
+            role_mult = 1.0 if contract is not None else _rel_role(role_scores, role)
+            sc = float(role_scores.get(role, 0.5)) * (0.35 if contract is not None else 2.2)
 
             if "part" in act:
                 part = str(act["part"]).lower()
@@ -732,98 +772,103 @@ class HegemonCognitiveAgent:
                     sc -= 40.0
                 elif wid == "singularity_project":
                     sc += 55.0
-                elif pacifist and s_obs.own_cities >= 3 and c_size >= 3 and c_shields >= 3:
+                elif pacifist and s_obs.own_cities >= 4 and c_size >= 4 and c_shields >= 4 and s_obs.turn <= 50:
                     # One strong city builds a wonder (+20 score directly toward PeacefulScore >= 25)
                     sc += 26.0
                 elif c_size < 4 or c_shields < 4:
                     # Never stall a tiny size 1-3 city on a 200-shield wonder!
                     sc -= 12.0
                 elif belief.map_regime == "earth_park":
-                    sc += 18.0
+                    sc += 18.0 * (1.0 if contract is not None else won_rel)
                 elif contract is not None and contract.max_cities == 1 and "library" in c_imps:
                     sc += 11.0
                 elif s_obs.own_cities >= 4 and not city_threatened:
-                    sc += 6.0
+                    sc += 7.5 * (1.0 if contract is not None else won_rel)
                 else:
                     sc -= 4.0
 
             elif "improvement" in act:
                 imp = str(act["improvement"]).lower()
                 if imp == "city_walls" and (city_threatened or belief.map_opponent == "aggressive_conqueror"):
-                    sc += 18.0
+                    sc += 16.0 * (1.0 if contract is not None else def_rel)
                 elif imp in ("recycling_center", "mass_transit", "hydro_plant", "solar_plant"):
                     if belief.map_regime in ("climate_breakdown", "earth_park") or s_obs.polluted_seen > 0 or s_obs.warming_bouts > 0:
-                        sc += 16.0
+                        sc += 15.0 * (1.0 if contract is not None else clean_rel)
                     else:
-                        sc += 2.0
+                        sc += 2.0 * (1.0 if contract is not None else clean_rel)
                 elif imp == "granary":
                     # Granary is the premier growth engine in Hegemon!
                     if c_size <= 6 and not settle_goal and not (contract is not None and contract.hold_city_xy is not None):
-                        sc += 15.0 if (pacifist or c_size <= 3) else 10.0
+                        base_g = 16.0 if (pacifist or c_size <= 3) else 10.0
+                        sc += base_g * (1.0 if contract is not None else (0.55 * econ_rel + 0.45 * exp_rel))
                     else:
-                        sc += 4.0
+                        sc += 4.0 * (1.0 if contract is not None else econ_rel)
                 elif imp in ("library", "university"):
-                    sc += 16.0 if (
+                    base_s = 16.0 if (
                         contract is not None and (contract.target_techs is not None or contract.target_advance is not None)
                         or belief.map_regime in ("singularity", "tech_tree")
-                    ) else (7.5 if "granary" in c_imps or c_size >= 3 else 4.0)
+                    ) else (8.5 if "granary" in c_imps or c_size >= 3 else 4.5)
+                    sc += base_s * (1.0 if contract is not None else sci_rel)
                 elif imp in ("temple", "colosseum", "cathedral"):
-                    sc += 18.0 if (city.get("disorder") or s_obs.own_disorder_cities > 0) else (7.5 if c_size >= 3 else 3.0)
+                    base_t = 18.0 if (city.get("disorder") or s_obs.own_disorder_cities > 0) else (8.5 if (pacifist or c_size >= 3) else 3.0)
+                    sc += base_t * (1.0 if contract is not None else (0.6 * econ_rel + 0.4 * won_rel))
                 elif imp in ("marketplace", "bank"):
-                    sc += 8.0 if (pacifist or c_size >= 3) else 3.5
+                    sc += (9.0 if (pacifist or c_size >= 3) else 4.0) * (1.0 if contract is not None else econ_rel)
                 elif imp == "barracks":
                     if not pacifist and (city_threatened or (contract is not None and contract.hold_city_xy is not None)):
-                        sc += 9.5
-                    elif not pacifist and s_obs.own_cities >= 3 and c_size >= 3:
-                        sc += 4.5
+                        sc += 9.5 * (1.0 if contract is not None else mil_rel)
+                    elif not pacifist and s_obs.own_cities >= 2 and c_size >= 2:
+                        sc += 5.5 * (1.0 if contract is not None else mil_rel)
                     else:
                         sc -= 1.0
                 elif imp == "sdi_defense":
-                    sc += 16.0 if belief.map_regime == "nuclear_armageddon" else 2.5
+                    sc += (16.0 if belief.map_regime == "nuclear_armageddon" else 2.5) * (1.0 if contract is not None else def_rel)
                 elif imp == "factory":
-                    sc += 5.0 if belief.map_regime != "climate_breakdown" else -2.0
+                    sc += (5.5 * (1.0 if contract is not None else econ_rel)) if belief.map_regime != "climate_breakdown" else -2.0
 
             elif "unit" in act:
                 uk = str(act["unit"]).lower()
                 if uk == "settlers":
                     if need_settlers:
-                        sc += 26.0 if (settle_goal or pacifist) else 19.0
+                        base_set = 26.0 if (settle_goal or pacifist) else 16.0 * (0.5 * exp_rel + 0.5 * found_rel)
+                        sc += base_set
                     elif s_obs.polluted_seen > 0 and s_obs.own_settlers == 0:
-                        sc += 12.0
+                        sc += 12.0 * (1.0 if contract is not None else clean_rel)
                     elif contract is not None and contract.max_cities == 1 and s_obs.own_settlers == 0:
                         sc += 8.0
                     else:
-                        sc += 0.5
+                        sc += 0.5 * role_mult
                 elif uk in _SEA_UNITS:
                     if city_is_coastal and s_obs.own_sea_units < 2 and (
                         belief.map_regime == "circumnavigation" or (s_obs.own_cities >= 3 and s_obs.explored_longitude_fraction < 0.7)
                     ):
-                        sc += 18.0 if belief.map_regime == "circumnavigation" else 8.5
+                        sc += (18.0 if belief.map_regime == "circumnavigation" else 8.5) * (1.0 if contract is not None else nav_rel)
                     else:
-                        sc += 1.0
+                        sc += 1.0 * (1.0 if contract is not None else nav_rel)
                 elif uk in _DEFENSIVE_UNITS:
                     if space_needs_def:
                         sc += 42.0 + (3.0 if uk in ("phalanx", "pikemen", "musketeers", "riflemen", "mech_inf") else 0.0)
                     elif city_threatened or (defenders_in_city == 0 and not settle_goal and not pacifist and not (contract is not None and contract.max_cities == 1)):
-                        sc += 17.0 + (3.5 if uk in ("phalanx", "pikemen", "musketeers", "riflemen", "mech_inf") else 0.0)
+                        base_d = 14.5 + (3.0 if uk in ("phalanx", "pikemen", "musketeers", "riflemen", "mech_inf") else 0.0)
+                        sc += base_d * (1.0 if contract is not None else def_rel)
                     elif defenders_in_city < 2 and (
                         contract is not None and contract.survive_turns is not None
                         or belief.map_opponent == "aggressive_conqueror"
                     ):
-                        sc += 15.0
+                        sc += 13.0 * (1.0 if contract is not None else def_rel)
                     else:
-                        sc += 3.0
+                        sc += 3.0 * (1.0 if contract is not None else def_rel)
                 elif uk in _OFFENSIVE_UNITS:
                     if space_needs_def and uk in ("artillery", "armor", "cavalry", "cannon"):
                         sc += 45.0
                     elif contract is not None and contract.hold_city_xy is not None:
                         sc += 20.0
                     elif belief.map_opponent in ("aggressive_conqueror", "seafaring_raider") or s_obs.at_war_rivals > 0:
-                        sc += 11.5
+                        sc += 12.0 * (1.0 if contract is not None else mil_rel)
                     else:
-                        sc += 4.0
+                        sc += 6.5 * (1.0 if contract is not None else mil_rel)
                 elif uk in ("diplomat", "caravan"):
-                    sc += 9.0 if (pacifist or belief.map_regime == "earth_park") else 3.0
+                    sc += (9.0 if (pacifist or belief.map_regime == "earth_park") else 3.5) * (1.0 if contract is not None else dip_rel)
 
             if sc > best_sc:
                 best_sc = sc
@@ -877,16 +922,20 @@ class HegemonCognitiveAgent:
 
         # 1. Settler logic: found cities at well-spaced tiles, clean pollution, improve land
         if "settler" in ukind:
+            exp_rel = _rel_role(role_scores, "expand")
+            found_rel = _rel_role(role_scores, "found_city")
             found_a = next((a for a in filtered if a.get("type") == "found_city"), None)
             if found_a is not None:
                 min_city_d = min((_torus_dist(ux, uy, cx, cy, width=mw, wraps=wraps) for cx, cy, _ in own_cities), default=99)
                 t_here = str(terrain_arr[uy * mw + ux]).lower() if (0 <= uy * mw + ux < len(terrain_arr)) else "plains"
+                pref_spacing = 3 if (contract is not None or found_rel >= 0.85) else 4
                 want_fast_found = (
                     not own_cities
-                    or min_city_d >= 3
+                    or min_city_d >= pref_spacing
                     or (min_city_d >= 2 and contract is not None and contract.target_cities is not None and s_obs.turn >= 45)
+                    or (min_city_d >= 2 and contract is None and found_rel >= 1.55 and t_here in _GOOD_CITY_TERRAIN)
                 )
-                if want_fast_found and (not own_cities or min_city_d >= 3 or t_here in _GOOD_CITY_TERRAIN):
+                if want_fast_found and (not own_cities or min_city_d >= pref_spacing or t_here in _GOOD_CITY_TERRAIN):
                     return found_a
 
             # Clean pollution immediately if standing on polluted tile
@@ -900,10 +949,11 @@ class HegemonCognitiveAgent:
             # Only switch settlers to land improvements once city cap or empire target is met
             # (never hoard idle road-building settlers that drain food upkeep from tiny cities!)
             at_cap = contract is not None and contract.max_cities is not None and s_obs.own_cities >= contract.max_cities
+            dyn_cap = max(2, min(14, int(round(6.0 * (0.5 * exp_rel + 0.5 * found_rel)))))
             empire_full = len(own_cities) >= (
                 contract.target_cities
                 if (contract is not None and contract.target_cities is not None)
-                else (9 if (contract is not None and contract.max_military == 0) else 8)
+                else (10 if (contract is not None and contract.max_military == 0) else dyn_cap)
             )
             if at_cap or empire_full:
                 for pref_job in ("irrigate", "road", "mine"):
@@ -1240,8 +1290,14 @@ class HegemonCognitiveAgent:
         llm_calls = 0
 
         role_scores: dict[str, float] = {r: 1.0 for r in STRATEGIC_ROLES}
+        role_prior_accum: dict[str, float] = {r: 0.0 for r in STRATEGIC_ROLES}
         prefer_mcts = bool(hp.use_mcts)
         s3_budget_scale = 1.0
+        cached_tool_overrides: dict[str, float] | None = None
+        cached_tool_mcts: bool | None = None
+        last_tool_turn = -999
+        last_tool_regime = ""
+        last_tool_threat = -1
 
         # Per-turn anti-spin guards (never loop on non-consuming empire/city config actions!)
         turn_action_count = 0
@@ -1310,6 +1366,9 @@ class HegemonCognitiveAgent:
                 # 3. Friston EFE role scoring
                 efe_scores = self.inference.score_roles(s_obs, role_boosts=boosts)
                 role_scores = {s.role: s.priority for s in efe_scores}
+                for _rk, _rv in role_scores.items():
+                    if _rk in role_prior_accum:
+                        role_prior_accum[_rk] += max(0.0, float(_rv))
                 prefer_mcts = bool(hp.use_mcts)
 
                 # 4. Beer VSM S1–S5 tick (anti-oscillation S2, budget scaling S3, shift S4, ethos S5)
@@ -1350,23 +1409,46 @@ class HegemonCognitiveAgent:
                         role_scores[adv_role] = role_scores.get(adv_role, 1.0) + 1.5
 
                 # 6. Optional sandboxed Python strategy hook (harness/tools/strategy.py)
+                # Refresh on turn 1, every 5 turns, or immediately on regime/threat change.
                 if hp.use_tool_hook and self.harness.tool_source:
-                    t_in = {
-                        "observation": s_obs.to_summary_dict(),
-                        "belief": bel.to_summary_dict(),
-                        "role_scores": dict(role_scores),
-                    }
-                    tres = run_harness_tool(self.harness.tool_source, t_in)
-                    if tres.error:
-                        sandbox_errors += 1
-                    elif isinstance(tres.return_value, dict):
-                        new_rs = tres.return_value.get("role_scores")
-                        if isinstance(new_rs, dict):
-                            for k, v in new_rs.items():
-                                if k in STRATEGIC_ROLES and isinstance(v, (int, float)) and not isinstance(v, bool):
-                                    role_scores[k] = max(0.05, min(25.0, float(v)))
-                        if isinstance(tres.return_value.get("prefer_mcts"), bool):
-                            prefer_mcts = bool(tres.return_value["prefer_mcts"]) and bool(hp.use_mcts)
+                    need_tool_refresh = (
+                        cached_tool_overrides is None
+                        or (turns_observed - last_tool_turn) >= 5
+                        or bel.map_regime != last_tool_regime
+                        or int(s_obs.threatened_cities) != last_tool_threat
+                    )
+                    if need_tool_refresh:
+                        last_tool_turn = turns_observed
+                        last_tool_regime = bel.map_regime
+                        last_tool_threat = int(s_obs.threatened_cities)
+                        t_in = {
+                            "observation": s_obs.to_summary_dict(),
+                            "belief": bel.to_summary_dict(),
+                            "role_scores": dict(role_scores),
+                        }
+                        tres = run_harness_tool(self.harness.tool_source, t_in)
+                        if tres.error:
+                            sandbox_errors += 1
+                            cached_tool_overrides = {}
+                            cached_tool_mcts = None
+                        elif isinstance(tres.return_value, dict):
+                            parsed_rs: dict[str, float] = {}
+                            new_rs = tres.return_value.get("role_scores")
+                            if isinstance(new_rs, dict):
+                                for k, v in new_rs.items():
+                                    if k in STRATEGIC_ROLES and isinstance(v, (int, float)) and not isinstance(v, bool):
+                                        parsed_rs[k] = max(0.05, min(25.0, float(v)))
+                            cached_tool_overrides = parsed_rs
+                            cached_tool_mcts = (
+                                bool(tres.return_value["prefer_mcts"])
+                                if isinstance(tres.return_value.get("prefer_mcts"), bool)
+                                else None
+                            )
+                    if cached_tool_overrides:
+                        for k, v in cached_tool_overrides.items():
+                            role_scores[k] = v
+                    if cached_tool_mcts is not None:
+                        prefer_mcts = cached_tool_mcts and bool(hp.use_mcts)
 
                 # Simultaneous-turn mode: submit complete player command plan in one call
                 if is_sim:
@@ -1443,6 +1525,7 @@ class HegemonCognitiveAgent:
                     raw_obs=cur_raw_obs,
                     s_obs=cur_s_obs,
                     belief=cur_bel,
+                    role_scores=role_scores,
                     contract=contract,
                     player=view.player,
                 )
@@ -1590,7 +1673,11 @@ class HegemonCognitiveAgent:
                     and c_sh > 0
                     and own_gold >= bprice + 10
                 )
-                if urgent_space or urgent_def or urgent_expand or (c_sh >= 4 and own_gold >= bprice + 100):
+                econ_rel_b = _rel_role(role_scores, "economy")
+                exp_rel_b = _rel_role(role_scores, "expand")
+                rush_reserve = int(max(12, min(140, round(95.0 / max(0.45, 0.55 * econ_rel_b + 0.45 * exp_rel_b)))))
+                rush_min_sh = 1 if (econ_rel_b + exp_rel_b) >= 2.5 else (8 if (econ_rel_b + exp_rel_b) < 1.3 else 4)
+                if urgent_space or urgent_def or urgent_expand or (c_sh >= rush_min_sh and own_gold >= bprice + rush_reserve):
                     buy_a = next(
                         (a for a in legal if a.get("type") == "buy" and int(a.get("city", -1)) == cid),
                         None,
@@ -1710,6 +1797,7 @@ class HegemonCognitiveAgent:
             "essential_metrics": metrics,
             "history": history,
             "role_usage": role_usage,
+            "active_role_prior": role_prior_accum,
             "actions_taken": actions_taken,
             "turns_observed": turns_observed,
             "transfer_hints_used": transfer_hints_used,
@@ -1801,17 +1889,21 @@ def run_hegemon_episode(
     mdl_action = "read_only"
     mdl_gain = 0.0
     if learn:
-        outcome_q = (
+        margin = float(score - opp_score)
+        mp = 0.5 + 0.5 * (margin / (abs(margin) + 200.0))
+        wp = (
             1.0
             if (won or obj_met is True)
-            else (0.75 if leading else (0.40 if alive else 0.10))
+            else (0.72 if leading else (0.30 if alive else 0.05))
         )
+        outcome_q = max(0.05, min(1.0, 0.55 * wp + 0.45 * mp))
         sig = extract_structural_signature(out["history"])
         mdl_action, mdl_gain = agent.memory.absorb(
             signature=sig,
             belief=out["final_belief"],
             role_usage=out["role_usage"],
             outcome_quality=outcome_q,
+            active_role_prior=out.get("active_role_prior"),
         )
 
     em: EssentialMetrics = out["essential_metrics"]

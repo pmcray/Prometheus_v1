@@ -1,0 +1,191 @@
+{
+  "benchmark": "arc_agi1_official",
+  "config_fingerprint": "ae9df5ba4b99fe6a3eb64ec8e4acfa3c0b2ee1a15cd9f9aef2a5774a5fda5d80",
+  "eval_dir": "/home/pmc/Prometheus_v0_PoC/data/arc/evaluation",
+  "evaluation_blind": {
+    "autoregressive_pass1": 1,
+    "autoregressive_pass1_rate": 0.0025,
+    "elapsed_sec": 1084.0,
+    "llm_telemetry": {
+      "client_errors": 0,
+      "exact_solves_pass1": 0,
+      "exact_solves_pass2": 0,
+      "repaired_solves": 0,
+      "sandbox_errors": 0,
+      "tasks_attempted": 0,
+      "total_attempts": 0,
+      "valid_programs": 0
+    },
+    "n_tasks": 400,
+    "prometheus_cold_mean_candidates": 1066.75,
+    "prometheus_cold_pass1": 39,
+    "prometheus_cold_pass1_rate": 0.0975,
+    "prometheus_cold_pass2": 40,
+    "prometheus_cold_pass2_rate": 0.1,
+    "prometheus_transfer_mean_candidates": 1120.2,
+    "prometheus_transfer_mean_pixel_accuracy": 0.6808,
+    "prometheus_transfer_pass1": 41,
+    "prometheus_transfer_pass1_rate": 0.1025,
+    "prometheus_transfer_pass2": 42,
+    "prometheus_transfer_pass2_rate": 0.105,
+    "transfer_analogy_hits": 33,
+    "transfer_search_speedup_x": 0.95
+  },
+  "llm_on_train": false,
+  "total_elapsed_sec": 1370.0,
+  "train_dir": "/home/pmc/Prometheus_v0_PoC/data/arc/training",
+  "training": {
+    "autoregressive_pass1": 6,
+    "autoregressive_pass1_rate": 0.015,
+    "elapsed_sec": 286.0,
+    "excluded_cross_split_dups": [
+      "40853293"
+    ],
+    "llm_on_train": false,
+    "llm_telemetry": {
+      "client_errors": 0,
+      "exact_solves_pass1": 0,
+      "exact_solves_pass2": 0,
+      "repaired_solves": 0,
+      "sandbox_errors": 0,
+      "tasks_attempted": 0,
+      "total_attempts": 0,
+      "valid_programs": 0
+    },
+    "mean_candidates": 862.35,
+    "mean_pixel_accuracy": 0.7276,
+    "motifs_learned": 57,
+    "n_tasks": 400,
+    "prometheus_pass1": 103,
+    "prometheus_pass1_rate": 0.2575,
+    "prometheus_pass2": 104,
+    "prometheus_pass2_rate": 0.26,
+    "sleep_compression": {
+      "learned_macros": 16,
+      "mdl_bits_saved": 208.81,
+      "merged_in_sleep": 18,
+      "motifs_after": 57,
+      "motifs_before": 75,
+      "reused_macro_instances": 51
+    },
+    "taxonomy_training_only": {
+      "crop_extract_or_downsample": {
+        "solved_pass1": 20,
+        "solved_pass2": 20,
+        "total": 60
+      },
+      "grid_dividers_or_panels": {
+        "solved_pass1": 33,
+        "solved_pass2": 33,
+        "total": 109
+      },
+      "mixed_shape_transform": {
+        "solved_pass1": 0,
+        "solved_pass2": 0,
+        "total": 1
+      },
+      "same_shape_recolor_or_fill": {
+        "solved_pass1": 4,
+        "solved_pass2": 5,
+        "total": 27
+      },
+      "same_shape_recolor_or_fill_multiobj": {
+        "solved_pass1": 20,
+        "solved_pass2": 20,
+        "total": 86
+      },
+      "same_shape_spatial_or_symmetry": {
+        "solved_pass1": 18,
+        "solved_pass2": 18,
+        "total": 93
+      },
+      "upscale_or_tiling": {
+        "solved_pass1": 8,
+        "solved_pass2": 8,
+        "total": 24
+      }
+    },
+    "top_solved_programs": [
+      [
+        "symmetry_periodic_repair",
+        7
+      ],
+      [
+        "object_property_recolor",
+        7
+      ],
+      [
+        "line_or_ray",
+        6
+      ],
+      [
+        "crop_nonzero -> scale_tile_ds",
+        6
+      ],
+      [
+        "panel_op",
+        6
+      ],
+      [
+        "local_ca",
+        6
+      ],
+      [
+        "extract_rarest_color_crop",
+        5
+      ],
+      [
+        "stripe_or_box",
+        5
+      ],
+      [
+        "color_remap",
+        4
+      ],
+      [
+        "tile_mirror_2x2",
+        3
+      ],
+      [
+        "fill_enclosed_color",
+        2
+      ],
+      [
+        "diag_or_template",
+        2
+      ],
+      [
+        "shift_or_gravity",
+        2
+      ],
+      [
+        "largest_object_crop",
+        2
+      ],
+      [
+        "rot180",
+        2
+      ],
+      [
+        "palette_summary",
+        2
+      ],
+      [
+        "mirror_complete_v",
+        2
+      ],
+      [
+        "dedup_rows_cols",
+        2
+      ],
+      [
+        "transpose",
+        2
+      ],
+      [
+        "tile_1x2",
+        2
+      ]
+    ]
+  }
+}

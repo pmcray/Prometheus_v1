@@ -75,6 +75,29 @@ class StrategicAnalogyTransfer:
         if recalled is None or recalled.confidence < 0.25:
             return None
 
+        # Dynamic negative-transfer / epistemic mismatch veto (anti-dogmatism):
+        # suspend stale analogies if the current confident fog-only belief sharply
+        # contradicts the recalled motif's regime, or if the empire stalls under war pressure.
+        if len(history) >= 12:
+            cur_r_prob = float(belief.regime_probs.get(belief.map_regime, 0.0))
+            rec_r_prob = float(recalled.prior_regime_probs.get(belief.map_regime, 0.0))
+            regime_conflict = cur_r_prob >= 0.45 and rec_r_prob < 0.14
+            stalled_under_threat = (
+                history[-1].threatened_cities > 0
+                and history[-1].own_score <= history[-10].own_score
+            )
+            if regime_conflict or stalled_under_threat:
+                self.surprise_vetoes += 1
+                return StrategicTransferHint(
+                    prior_regime_probs=None,
+                    prior_opponent_probs=None,
+                    role_prior_boosts={},
+                    probe_roles=("defend", "explore", "science"),
+                    source_motif_id=recalled.best_motif_id,
+                    confidence=0.0,
+                    vetoed_by_surprise=True,
+                )
+
         # Anneal transfer blend by confidence and early-turn uncertainty
         blend = min(float(self.params.prior_blend), 0.75 * recalled.confidence)
         u_r = 1.0 / len(VARIANT_REGIMES)
@@ -88,9 +111,20 @@ class StrategicAnalogyTransfer:
             for o in OPPONENT_ARCHETYPES
         }
 
-        # Convert recalled motif role weights into bounded additive boosts
+        # Convert recalled motif role advantages into impactful bounded boosts
+        # centered around uniform so winning roles transfer meaningfully into EFE
+        u_role = 1.0 / len(STRATEGIC_ROLES)
         boosts = {
-            role: round(recalled.confidence * 1.2 * recalled.role_weights.get(role, 0.0), 4)
+            role: round(
+                max(
+                    -0.5,
+                    min(
+                        5.5,
+                        recalled.confidence * 22.0 * (recalled.role_weights.get(role, u_role) - 0.72 * u_role),
+                    ),
+                ),
+                4,
+            )
             for role in STRATEGIC_ROLES
         }
 

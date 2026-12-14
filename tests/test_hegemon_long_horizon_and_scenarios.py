@@ -151,3 +151,109 @@ def test_hegemon_simultaneous_turns_and_multi_rival_inference():
     assert bel.rival_map_archetypes[1] == "peaceful_builder"
     assert bel.rival_map_archetypes[2] == "aggressive_conqueror"
     assert bel.rival_map_archetypes[3] == "seafaring_raider"
+
+
+def test_hegemon_transfer_dynamic_negative_transfer_veto_and_experience_curve(tmp_path: Path):
+    """Verify dynamic regime-conflict/threat-stall vetoing and experience learning curve API."""
+    from prometheus.hegemon_adapter import (
+        HegemonParams,
+        StrategicAnalogyTransfer,
+        StrategicAssemblyMemory,
+        run_hegemon_experience_learning_curve,
+    )
+    from prometheus.hegemon_adapter.blanket import StrategicObservation
+    from prometheus.hegemon_adapter.inference import OPPONENT_ARCHETYPES, STRATEGIC_ROLES, VARIANT_REGIMES, StrategicBelief
+
+    # 1. Build a memory motif trained on earth_park, then verify dynamic veto fires on nuclear_armageddon conflict
+    mem = StrategicAssemblyMemory()
+    ep_probs = {r: (0.86 if r == "earth_park" else 0.02) for r in VARIANT_REGIMES}
+    op_probs = {o: (0.80 if o == "peaceful_builder" else 0.05) for o in OPPONENT_ARCHETYPES}
+    b_ep = StrategicBelief(
+        regime_probs=ep_probs,
+        opponent_probs=op_probs,
+        joint_probs=(0.025,) * 40,
+        entropy_bits=1.0,
+        regime_entropy_bits=0.6,
+        opponent_entropy_bits=0.4,
+        map_regime="earth_park",
+        map_opponent="peaceful_builder",
+        mean_confidence=0.90,
+    )
+    sig = (0.8, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 0.4, 0.2)
+    mem.absorb(
+        signature=sig,
+        belief=b_ep,
+        role_usage={r: 1.0 for r in STRATEGIC_ROLES},
+        outcome_quality=0.90,
+    )
+    assert len(mem.motifs) == 1
+
+    # Now agent faces a confident nuclear_armageddon regime conflict at turn 14 -> MUST VETO
+    nuc_probs = {r: (0.86 if r == "nuclear_armageddon" else 0.02) for r in VARIANT_REGIMES}
+    b_nuc = StrategicBelief(
+        regime_probs=nuc_probs,
+        opponent_probs=op_probs,
+        joint_probs=(0.025,) * 40,
+        entropy_bits=1.0,
+        regime_entropy_bits=0.6,
+        opponent_entropy_bits=0.4,
+        map_regime="nuclear_armageddon",
+        map_opponent="peaceful_builder",
+        mean_confidence=0.90,
+    )
+    hist = [
+        StrategicObservation(
+            turn=t,
+            year=-4000 + 20 * t,
+            own_cities=2,
+            own_pop=4,
+            own_units=3,
+            own_settlers=1,
+            own_military_units=2,
+            own_sea_units=0,
+            own_air_units=0,
+            own_nuclear_units=0,
+            own_gold=50,
+            own_techs=2,
+            own_score=10 + t,
+            score_delta=1,
+            peace_score=8 * t,
+            peace_delta=8,
+            wonder_score=40,
+            pollution_score=0,
+            circumnavigation_score=0,
+            polluted_seen=0,
+            warming_bouts=0,
+            sun_indicator=0,
+            explored_tiles=40,
+            explored_fraction=0.2,
+            visible_enemy_units=0,
+            visible_enemy_cities=0,
+            visible_enemy_sea_units=0,
+            known_rivals=1,
+            at_war_rivals=0,
+            peace_rivals=1,
+        )
+        for t in range(14)
+    ]
+    tr = StrategicAnalogyTransfer(HegemonParams(transfer_enabled=True, transfer_surprise_veto=4.5))
+    hint = tr.propose_transfer(belief=b_nuc, history=hist, memory=mem, mean_surprise=0.5, max_surprise=1.0)
+    assert hint is not None and hint.vetoed_by_surprise is True
+    assert tr.surprise_vetoes == 1
+
+    # 2. Fast experience learning curve smoke test (2 checkpoints, 20-turn horizon)
+    cp = tmp_path / "heg_lc.json"
+    lc = run_hegemon_experience_learning_curve(
+        checkpoints=(0, 2),
+        source_max_turns=25,
+        eval_max_turns=25,
+        eval_variants=("new_units",),
+        eval_seeds=(310000,),
+        checkpoint_path=cp,
+    )
+    assert cp.is_file()
+    assert len(lc["curve"]) == 2
+    assert lc["curve"][0]["episodes_experienced"] == 0
+    assert lc["curve"][1]["episodes_experienced"] == 2
+    assert lc["curve"][1]["motifs_count"] >= 1
+

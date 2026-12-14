@@ -1,6 +1,6 @@
 """ARC-AGI cognitive adapter for Prometheus v1 (Workstream 1)."""
 
-from .benchmark import run_arc_benchmark, run_official_arc_benchmark
+from .benchmark import run_arc_benchmark, run_arc_wake_sleep_learning_curve, run_official_arc_benchmark
 from .blanket import (
     ARC_PROCEDURAL_FAMILIES,
     ArcPair,
@@ -70,6 +70,7 @@ __all__ = [
     "normalize_arc_python_source",
     "normalize_grid",
     "run_arc_benchmark",
+    "run_arc_wake_sleep_learning_curve",
     "run_governed_arc_campaign",
     "run_official_arc_benchmark",
     "score_program_mdl",

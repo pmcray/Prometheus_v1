@@ -280,6 +280,7 @@ def build_hegemon_baseline_bundle(
     audit_config: dict[str, Any],
     harness: LoadedHegemonHarness | None = None,
     use_replay_files: bool = True,
+    proxy_score: float | None = None,
 ) -> Bundle:
     """Create a valid Gen-0 ``__baseline__`` Hegemon bundle for ``Governor.init_run``."""
     pins = validate_model_pins(model_pins) if model_pins else {}
@@ -291,13 +292,14 @@ def build_hegemon_baseline_bundle(
         audit_seeds,
         audit_config=audit_config,
     )
-    proxy_score: float | None = None
+    eff_proxy: float | None = proxy_score
     if har.evaluator_source:
         p_val, _err = run_harness_evaluator(
             har.evaluator_source,
             {"episodes": [r.to_summary_dict() for r in results]},
         )
-        proxy_score = p_val
+        if p_val is not None:
+            eff_proxy = p_val
 
     manifest: dict[str, Any] = {
         "run_id": run_id,
@@ -306,8 +308,8 @@ def build_hegemon_baseline_bundle(
         "model_pins": pins,
         "created_at": time.time(),
     }
-    if proxy_score is not None:
-        manifest["proxy_score"] = proxy_score
+    if eff_proxy is not None:
+        manifest["proxy_score"] = eff_proxy
 
     pdir = Path(proposal_dir)
     bundle = write_bundle(pdir, manifest, files)
@@ -785,7 +787,7 @@ class HegemonAshbyProposer:
             for lbl, har in llm_cands:
                 _add(lbl, har)
 
-        # 1. Deeper MCTS + stronger expansion/defense weights (higher ceiling for long runs)
+        # 1. Deeper MCTS + stronger expansion/economy/defense weights (higher ceiling for long runs)
         c1 = dataclasses.replace(
             incumbent,
             hegemon_params=dataclasses.replace(
@@ -795,25 +797,48 @@ class HegemonAshbyProposer:
                 determinisations=min(6, max(hp.determinisations + (1 if hp.simulations >= 48 else 0), 2)),
                 rollout_turns=min(6, max(hp.rollout_turns + 1, 3)),
                 mcts_actor_cap=min(12, max(hp.mcts_actor_cap, 6)),
-                found_city_weight=min(4.0, hp.found_city_weight + 0.4),
-                defend_weight=min(3.5, hp.defend_weight + 0.3),
+                expand_weight=min(4.0, hp.expand_weight + 0.6),
+                found_city_weight=min(4.0, hp.found_city_weight + 0.6),
+                economy_weight=min(4.0, hp.economy_weight + 0.5),
+                defend_weight=min(3.5, hp.defend_weight + 0.2),
                 forbid_disband=True,
             ),
         )
         _add("mcts_expand_defend", c1)
 
+        # 1a. High-tempo REX + Economy Rush-Buy specialist (rapid growth & granary/settler snowball)
+        c_rex = dataclasses.replace(
+            incumbent,
+            hegemon_params=dataclasses.replace(
+                hp,
+                use_mcts=True,
+                simulations=min(128, max(hp.simulations, 16)),
+                expand_weight=min(4.5, max(hp.expand_weight + 1.0, 2.8)),
+                found_city_weight=min(4.5, max(hp.found_city_weight + 1.0, 3.2)),
+                economy_weight=min(4.5, max(hp.economy_weight + 0.9, 2.6)),
+                military_weight=min(4.0, max(hp.military_weight + 0.3, 1.3)),
+                defend_weight=max(0.8, min(2.0, hp.defend_weight)),
+                science_weight=min(4.0, max(hp.science_weight, 1.1)),
+                forbid_disband=True,
+            ),
+        )
+        _add("rex_economy_snowball", c_rex)
+
         # 1b. Rotating tactical specialist so multi-hour deterministic search keeps exploring
         if round_idx >= 1:
-            spec_idx = round_idx % 3
+            spec_idx = round_idx % 4
             if spec_idx == 0:
                 c_spec = dataclasses.replace(
                     incumbent,
                     hegemon_params=dataclasses.replace(
                         hp,
                         use_mcts=True,
-                        simulations=min(128, max(hp.simulations, 32)),
-                        military_weight=min(4.0, hp.military_weight + 0.5),
-                        defend_weight=min(4.0, hp.defend_weight + 0.4),
+                        simulations=min(128, max(hp.simulations, 24)),
+                        expand_weight=min(4.5, hp.expand_weight + 0.5),
+                        found_city_weight=min(4.5, hp.found_city_weight + 0.5),
+                        military_weight=min(4.5, hp.military_weight + 0.9),
+                        defend_weight=min(3.5, hp.defend_weight + 0.3),
+                        economy_weight=min(4.0, hp.economy_weight + 0.4),
                         c_puct=min(3.0, round(hp.c_puct + 0.25, 3)),
                     ),
                 )
@@ -824,26 +849,43 @@ class HegemonAshbyProposer:
                     hegemon_params=dataclasses.replace(
                         hp,
                         use_mcts=True,
-                        simulations=min(128, max(hp.simulations, 32)),
-                        science_weight=min(4.0, hp.science_weight + 0.5),
-                        wonder_weight=min(4.0, hp.wonder_weight + 0.4),
-                        clean_pollution_weight=min(4.0, hp.clean_pollution_weight + 0.4),
+                        simulations=min(128, max(hp.simulations, 24)),
+                        science_weight=min(4.5, hp.science_weight + 0.9),
+                        wonder_weight=min(4.0, hp.wonder_weight + 0.6),
+                        economy_weight=min(4.0, hp.economy_weight + 0.5),
+                        clean_pollution_weight=min(4.0, hp.clean_pollution_weight + 0.6),
                     ),
                 )
                 _add("mcts_science_steward", c_spec)
+            elif spec_idx == 2:
+                c_spec = dataclasses.replace(
+                    incumbent,
+                    hegemon_params=dataclasses.replace(
+                        hp,
+                        use_mcts=True,
+                        simulations=min(128, max(hp.simulations, 24)),
+                        naval_explore_weight=min(4.5, hp.naval_explore_weight + 0.8),
+                        explore_weight=min(4.0, hp.explore_weight + 0.6),
+                        expand_weight=min(4.5, hp.expand_weight + 0.5),
+                        prior_blend=min(0.65, round(hp.prior_blend + 0.08, 3)),
+                    ),
+                )
+                _add("mcts_naval_transfer", c_spec)
             else:
                 c_spec = dataclasses.replace(
                     incumbent,
                     hegemon_params=dataclasses.replace(
                         hp,
                         use_mcts=True,
-                        simulations=min(128, max(hp.simulations, 32)),
-                        naval_explore_weight=min(4.0, hp.naval_explore_weight + 0.5),
-                        explore_weight=min(4.0, hp.explore_weight + 0.4),
-                        prior_blend=min(0.65, round(hp.prior_blend + 0.08, 3)),
+                        simulations=min(128, max(hp.simulations + 4, 20)),
+                        expand_weight=min(4.5, hp.expand_weight + 0.7),
+                        found_city_weight=min(4.5, hp.found_city_weight + 0.7),
+                        economy_weight=min(4.5, hp.economy_weight + 0.7),
+                        science_weight=min(4.0, hp.science_weight + 0.4),
+                        defend_weight=max(0.7, hp.defend_weight - 0.2),
                     ),
                 )
-                _add("mcts_naval_transfer", c_spec)
+                _add("rex_tempo_refinement", c_spec)
 
         # 2. Adaptive regime-shift / surprise recovery tuning
         if "high_surprise" in reasons_lower or "low_confidence" in reasons_lower or not reasons_lower:

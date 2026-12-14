@@ -656,4 +656,104 @@ def run_official_arc_benchmark(
     return report
 
 
-__all__ = ["run_arc_benchmark", "run_official_arc_benchmark"]
+def run_arc_wake_sleep_learning_curve(
+    *,
+    train_dir: Path | str,
+    checkpoints: Sequence[int] = (0, 50, 100, 150, 200, 299),
+    n_val: int = 100,
+    exclude_task_ids: Sequence[str] = ("40853293",),
+    max_compose_depth: int = 3,
+    beam_width: int = 10,
+    checkpoint_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Measure ARC-AGI Wake-Sleep experience learning curve on a strictly disjoint training split.
+
+    Absorbs ``0 -> max(checkpoints)`` experience tasks (with ``sleep_compress()`` at each
+    checkpoint) and evaluates read-only (``learn=False``) on ``n_val`` disjoint held-out
+    tasks from ``train_dir`` (never touches blind ``evaluation``!).
+    """
+    t0 = time.time()
+    all_tasks = [t for t in load_arc_directory(train_dir) if t.task_id not in set(exclude_task_ids)]
+    n_val_eff = max(1, min(int(n_val), len(all_tasks) // 2))
+    val_tasks = all_tasks[-n_val_eff:]
+    exp_tasks = all_tasks[:-n_val_eff]
+    assert len({t.task_id for t in val_tasks} & {t.task_id for t in exp_tasks}) == 0
+
+    cps = sorted({min(len(exp_tasks), max(0, int(c))) for c in checkpoints})
+    mem = ArcAnalogyMemory()
+    trainer = ArcCognitiveSolver(
+        memory=mem,
+        client=None,
+        max_compose_depth=max_compose_depth,
+        beam_width=beam_width,
+        enable_llm_synthesis=False,
+    )
+
+    absorbed = 0
+    cold_mean_cands: float | None = None
+    curve: list[dict[str, Any]] = []
+    for target_n in cps:
+        while absorbed < target_n:
+            trainer.solve(exp_tasks[absorbed].to_blanket(), learn=True)
+            absorbed += 1
+        sleep_rep = mem.sleep_compress() if absorbed > 0 else {
+            "motifs_after": 0,
+            "learned_macros": 0,
+            "reused_macro_instances": 0,
+            "mdl_bits_saved": 0.0,
+        }
+
+        ev_solver = ArcCognitiveSolver(
+            memory=mem,
+            client=None,
+            max_compose_depth=max_compose_depth,
+            beam_width=beam_width,
+            enable_llm_synthesis=False,
+        )
+        p1 = 0
+        p2 = 0
+        hits = 0
+        cands_sum = 0
+        for vt in val_tasks:
+            res = ev_solver.solve(vt.to_blanket(), learn=False)
+            ok1, _pix = _grade_predictions(vt, res.predictions)
+            ok2 = _grade_pass_at_2(vt, res)
+            p1 += int(ok1)
+            p2 += int(ok2)
+            hits += int(res.used_analogy_hit)
+            cands_sum += res.candidates_evaluated
+
+        mc = cands_sum / max(1, len(val_tasks))
+        if cold_mean_cands is None:
+            cold_mean_cands = mc
+        curve.append({
+            "tasks_experienced": absorbed,
+            "motifs_after_sleep": int(sleep_rep.get("motifs_after", len(mem.motifs))),
+            "learned_macros": int(sleep_rep.get("learned_macros", len(mem.learned_macros))),
+            "mdl_bits_saved": float(sleep_rep.get("mdl_bits_saved", 0.0)),
+            "held_out_pass1": p1,
+            "held_out_pass1_rate": round(p1 / max(1, len(val_tasks)), 4),
+            "held_out_pass2": p2,
+            "held_out_pass2_rate": round(p2 / max(1, len(val_tasks)), 4),
+            "analogy_hits": hits,
+            "analogy_hit_rate": round(hits / max(1, len(val_tasks)), 4),
+            "mean_candidates": round(mc, 2),
+            "search_speedup_x": round(cold_mean_cands / max(1e-6, mc), 2),
+        })
+
+    report = {
+        "benchmark": "arc_wake_sleep_learning_curve_v011",
+        "n_experience_pool": len(exp_tasks),
+        "n_val_held_out": len(val_tasks),
+        "curve": curve,
+        "pass1_lift": curve[-1]["held_out_pass1"] - curve[0]["held_out_pass1"] if len(curve) >= 2 else 0,
+        "pass2_lift": curve[-1]["held_out_pass2"] - curve[0]["held_out_pass2"] if len(curve) >= 2 else 0,
+        "final_speedup_x": curve[-1]["search_speedup_x"] if curve else 1.0,
+        "elapsed_sec": round(time.time() - t0, 1),
+    }
+    if checkpoint_path is not None:
+        _save_atomic_json(Path(checkpoint_path), report)
+    return report
+
+
+__all__ = ["run_arc_benchmark", "run_arc_wake_sleep_learning_curve", "run_official_arc_benchmark"]

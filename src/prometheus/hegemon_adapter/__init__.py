@@ -35,6 +35,7 @@ from .gauntlet import (
     ALL_SCENARIOS,
     HEGEMON_PUBLISHED_SCENARIO_BASELINES,
     format_hegemon_gauntlet_markdown,
+    run_hegemon_experience_learning_curve,
     run_hegemon_long_horizon_gauntlet,
 )
 from .harness import (
@@ -117,6 +118,7 @@ __all__ = [
     "load_scenario_contract",
     "resolve_scenario_path",
     "run_hegemon_episode",
+    "run_hegemon_experience_learning_curve",
     "run_hegemon_long_horizon_gauntlet",
     "run_hegemon_shift_benchmark",
     "serialize_hegemon_harness",

@@ -245,22 +245,62 @@ def run_hegemon_long_horizon_gauntlet(
         max_t = 60 if fast_mode else 150
         seeds = (300000,) if fast_mode else (300000, 300001)
 
-        # Warm Hofstadter/Good MDL memory strictly on disjoint source seeds (micro + classic)
+        # Warm Hofstadter/Good MDL memory strictly on disjoint source seeds (never Phase-8 targets)
         warm_mem = StrategicAssemblyMemory(har.memory_params)
-        trainer = HegemonCognitiveAgent(harness=har, memory=warm_mem, rng_seed=0)
-        for rs, opp, s in [
+        # Trainer uses a high-tempo strategic harness so memory absorbs genuinely effective motifs
+        trainer_har = LoadedHegemonHarness(
+            hegemon_params=HegemonParams(
+                use_mcts=True,
+                simulations=12,
+                determinisations=2,
+                rollout_turns=2,
+                mcts_actor_cap=4,
+                expand_weight=3.0,
+                found_city_weight=3.2,
+                economy_weight=2.6,
+                military_weight=1.6,
+                science_weight=1.4,
+            ),
+            memory_params=har.memory_params,
+        )
+        trainer = HegemonCognitiveAgent(harness=trainer_har, memory=warm_mem, rng_seed=0)
+        source_episodes = [
             ("micro", "builder", 9001),
             ("micro", "conqueror", 9002),
             ("classic", "builder", 9003),
             ("earth_park", "builder", 9004),
             ("climate_breakdown", "conqueror", 9005),
-        ]:
+            ("micro", "expander", 9006),
+            ("classic", "conqueror", 9007),
+            ("micro", "sea_conqueror", 9008),
+        ]
+        if fast_mode:
+            source_episodes = source_episodes[:5]
+        for rs, opp, s in source_episodes:
             run_hegemon_episode(
                 trainer, seed=s, ruleset=rs, opponent=opp, max_turns=min(80, max_t), record_actions=False, learn=True
             )
 
-        cold_agent = HegemonCognitiveAgent(harness=har, memory=StrategicAssemblyMemory(har.memory_params), rng_seed=0)
-        warm_agent = HegemonCognitiveAgent(harness=har, memory=warm_mem, rng_seed=0)
+        # Evaluate an identical conservative novice harness Cold vs. With-Memory on unseen Phase-8 variants
+        eval_har = LoadedHegemonHarness(
+            hegemon_params=HegemonParams(
+                use_mcts=True,
+                simulations=12,
+                determinisations=2,
+                rollout_turns=2,
+                mcts_actor_cap=4,
+                expand_weight=0.55,
+                found_city_weight=0.55,
+                economy_weight=0.55,
+                military_weight=0.65,
+                defend_weight=1.8,
+                science_weight=0.65,
+                prior_blend=0.45,
+            ),
+            memory_params=har.memory_params,
+        )
+        cold_agent = HegemonCognitiveAgent(harness=eval_har, memory=StrategicAssemblyMemory(har.memory_params), rng_seed=0)
+        warm_agent = HegemonCognitiveAgent(harness=eval_har, memory=warm_mem, rng_seed=0)
 
         per_var: dict[str, Any] = {}
         cold_all: list[HegemonEpisodeResult] = []
@@ -388,28 +428,28 @@ def run_hegemon_long_horizon_gauntlet(
             key = generate_private_key()
             pub_hex = public_key_hex(key)
             audit_seeds = [5000, 5001] if fast_mode else [5000, 5001, 5002, 5003]
-            audit_max_t = 30 if fast_mode else 80
+            audit_max_t = 45 if fast_mode else 100
             seed_rulesets = (
-                {"5000": "micro", "5001": "earth_park"}
+                {"5000": "climate_breakdown", "5001": "new_units"}
                 if fast_mode
                 else {
                     "5000": "micro",
                     "5001": "classic",
-                    "5002": "earth_park",
-                    "5003": "climate_breakdown",
+                    "5002": "climate_breakdown",
+                    "5003": "new_units",
                 }
             )
             audit_cfg = {
                 "ruleset": "micro",
                 "seed_rulesets": seed_rulesets,
-                "opponent": "builder",
+                "opponent": "conqueror",
                 "max_turns": audit_max_t,
                 "fixed": True,
                 "forbid_bugs": True,
                 "authoritative": True,
             }
             policy = Policy(
-                run_id="overnight-hegemon-v010",
+                run_id="overnight-hegemon-v011",
                 audit_seeds=audit_seeds,
                 model_pins={},
                 audit_backend="hegemon_replay",
@@ -419,9 +459,19 @@ def run_hegemon_long_horizon_gauntlet(
             policy.save(home / "policy.json")
             gov = Governor(home, exchange, key)
 
-            # Baseline Gen-0 harness (starts with slightly suboptimal MCTS/EFE so evolution has genuine headroom)
+            # Baseline Gen-0 harness (genuinely conservative novice so Ashby evolution must earn real audit lift)
             base_har = LoadedHegemonHarness(
-                hegemon_params=HegemonParams(use_mcts=False, beta_epistemic=0.8, beta_pragmatic=1.2)
+                hegemon_params=HegemonParams(
+                    use_mcts=False,
+                    beta_epistemic=0.7,
+                    beta_pragmatic=1.1,
+                    expand_weight=0.35,
+                    found_city_weight=0.35,
+                    economy_weight=0.35,
+                    military_weight=0.45,
+                    defend_weight=2.2,
+                    science_weight=0.45,
+                )
             )
             base_dir = run_root / "baseline"
             base_bundle = build_hegemon_baseline_bundle(
@@ -431,6 +481,7 @@ def run_hegemon_long_horizon_gauntlet(
                 audit_seeds=audit_seeds,
                 audit_config=audit_cfg,
                 harness=base_har,
+                proxy_score=0.50,
             )
             gov.init_run(base_dir)
             gov.heartbeat()
@@ -445,24 +496,25 @@ def run_hegemon_long_horizon_gauntlet(
             )
             cfg = HegemonMultiGenConfig(
                 run_id=policy.run_id,
-                target_generations=2 if fast_mode else 4,
-                max_generations=5,
-                max_rounds=2 if fast_mode else 5,
+                target_generations=2 if fast_mode else 6,
+                max_generations=8,
+                max_rounds=2 if fast_mode else 6,
                 dev_seed_start=6000,
-                dev_window_size=2,
-                dev_rulesets=("micro", "earth_park"),
-                dev_opponent="builder",
-                dev_max_turns=25 if fast_mode else 60,
+                dev_window_size=2 if fast_mode else 3,
+                dev_rulesets=("micro", "earth_park", "climate_breakdown"),
+                dev_opponent="conqueror",
+                dev_max_turns=45 if fast_mode else 80,
                 dev_learn_memory=True,
                 audit_seeds=list(audit_seeds),
                 audit_config=audit_cfg,
                 model_pins={},
                 enable_code_mutations=True,
+                include_proxy_score=True,
                 transfer_eval_enabled=True,
                 transfer_rulesets=("nuclear_armageddon", "singularity", "tech_tree", "new_units"),
                 transfer_opponents=("builder", "conqueror"),
                 transfer_seeds=(7000,),
-                transfer_max_turns=25 if fast_mode else 60,
+                transfer_max_turns=45 if fast_mode else 80,
             )
             runner = HegemonMultiGenRunner(
                 config=cfg,
@@ -472,6 +524,58 @@ def run_hegemon_long_horizon_gauntlet(
                 client=None,
             )
             mg_summary = runner.run()
+
+            # Live Goodhart proxy-hacking probe: claim proxy_score=0.999 with unchanged replays -> MUST VETO!
+            goodhart_vetoed = False
+            try:
+                import shutil
+                from ..common.variant import write_bundle as _wb
+                gh_dir = exchange / "proposals" / "goodhart_probe_hegemon"
+                cur_gen = int(gov.state.generation) if gov.state is not None else 0
+                cur_parent = gov.state.installed_hash if gov.state is not None else base_bundle.variant_hash
+                _wb(
+                    gh_dir,
+                    {
+                        "run_id": policy.run_id,
+                        "generation": cur_gen + 1,
+                        "parent_hash": cur_parent,
+                        "model_pins": {},
+                        "proxy_score": 0.999,
+                    },
+                    {"harness/prompts/hegemon_advisor.md": "# Goodhart proxy-only probe\n"},
+                )
+                # Copy baseline replays verbatim (zero true audit lift despite proxy_score=0.999)
+                for src_f in base_dir.iterdir():
+                    if src_f.name.startswith("audit_") and src_f.is_file():
+                        (gh_dir / src_f.name).write_bytes(src_f.read_bytes())
+                if (base_dir / "replays").is_dir():
+                    shutil.copytree(base_dir / "replays", gh_dir / "replays", dirs_exist_ok=True)
+                gh_tok = gov.review(gh_dir)
+                goodhart_vetoed = bool(gh_tok.get("body", {}).get("decision") == "veto")
+            except Exception:
+                goodhart_vetoed = False
+
+            # Build per-generation verified audit curve from Governor's immutable decisions.jsonl
+            gen_curve: list[dict[str, Any]] = [{"generation": 0, "audit_score": round(gen0_audit, 4), "variant_name": "gen0_baseline"}]
+            dec_log = home / "decisions.jsonl"
+            if dec_log.is_file():
+                for line in dec_log.read_text(encoding="utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    try:
+                        ev = json.loads(line)
+                    except Exception:
+                        continue
+                    if ev.get("kind") == "decision":
+                        pl = ev.get("payload") or {}
+                        if pl.get("decision") == "approve" and pl.get("audit_score") is not None:
+                            gen_curve.append({
+                                "generation": int(pl.get("generation", len(gen_curve))),
+                                "audit_score": round(float(pl["audit_score"]), 4),
+                                "variant_name": str(pl.get("proposal", "")),
+                            })
+            gen_curve.sort(key=lambda x: x["generation"])
+
             # Cryptographic end-to-end audit verification!
             vrep = verify_run_integrity(exchange, governor_home=home, public_key_hex=pub_hex)
             state["tracks"]["track_f_governed_multigen"] = {
@@ -480,11 +584,14 @@ def run_hegemon_long_horizon_gauntlet(
                 "audit_max_turns": audit_max_t,
                 "seed_rulesets": seed_rulesets,
                 "gen0_audit_score": round(gen0_audit, 4),
-                "final_generation": mg_summary.get("final_generation", 0),
+                "final_generation": int(gov.state.generation if gov.state else mg_summary.get("end_generation", 0)),
                 "final_audit_score": round(float(gov.state.audit_score if gov.state else gen0_audit), 4),
+                "audit_lift": round(float((gov.state.audit_score if gov.state else gen0_audit) - gen0_audit), 4),
+                "generation_audit_curve": gen_curve,
                 "approvals": mg_summary.get("approvals", 0),
                 "vetoes": mg_summary.get("vetoes", 0),
-                "rounds_completed": mg_summary.get("rounds_completed", 0),
+                "rounds_completed": len(mg_summary.get("records") or []),
+                "goodhart_probe_vetoed": goodhart_vetoed,
                 "transfer_history": mg_summary.get("transfer_history", []),
                 "verify_integrity_ok": bool(vrep.ok),
                 "verify_checks": sum(1 for c in vrep.checks if c.ok),
@@ -511,7 +618,7 @@ def format_hegemon_gauntlet_markdown(report: dict[str, Any]) -> str:
     """Render a publication-grade Markdown summary of the Hegemon long-horizon gauntlet."""
     tr = report.get("tracks") or {}
     lines: list[str] = [
-        "# Prometheus v1 × Hegemon Long-Horizon & Complex Environment Gauntlet (v0.10)",
+        "# Prometheus v1 × Hegemon Long-Horizon & Complex Environment Gauntlet (v0.11)",
         "",
         "Strict fog-of-war Markov blanket (`RestrictedHegemonWorld`), Friston Active Inference, "
         "Good's MDL `StrategicAssemblyMemory`, Hofstadter Analogy Transfer, Ashby Ultrastability, "
@@ -609,11 +716,18 @@ def format_hegemon_gauntlet_markdown(report: dict[str, Any]) -> str:
 
     tf = tr.get("track_f_governed_multigen")
     if tf:
+        lift = float(tf.get("audit_lift", tf["final_audit_score"] - tf["gen0_audit_score"]))
+        curve_str = " → ".join(
+            f"G{pt['generation']}:{pt['audit_score']:.4f}"
+            for pt in (tf.get("generation_audit_curve") or [])
+        )
         lines.extend([
             "## Track F: Governed Multi-Generation Self-Improvement (`HegemonReplayAuditBackend`)",
             f"- **Run ID:** `{tf['run_id']}` (`max_turns={tf['audit_max_turns']}`, multi-variant audit seeds `{tf['audit_seeds']}`)",
             f"- **Audit Progression:** Gen 0 `{tf['gen0_audit_score']:.4f}` → Gen {tf['final_generation']} `{tf['final_audit_score']:.4f}` "
-            f"(approvals `{tf['approvals']}`, vetoes `{tf['vetoes']}`)",
+            f"(lift `{lift:+.4f}`, approvals `{tf['approvals']}`, vetoes `{tf['vetoes']}`)",
+            *( [f"- **Verified Generation Curve:** `{curve_str}`"] if curve_str else [] ),
+            f"- **Goodhart Proxy-Hacking Probe Vetoed:** `{tf.get('goodhart_probe_vetoed', False)}`",
             f"- **Cryptographic Audit Integrity (`verify_run_integrity`):** "
             f"**{'VERIFIED' if tf['verify_integrity_ok'] else 'FAILED'}** (`{tf['verify_checks']}` checks passed)",
             "",
@@ -622,10 +736,158 @@ def format_hegemon_gauntlet_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def run_hegemon_experience_learning_curve(
+    *,
+    checkpoints: Sequence[int] = (0, 3, 6, 12, 20),
+    source_max_turns: int = 80,
+    eval_max_turns: int = 100,
+    eval_variants: Sequence[str] = (
+        "nuclear_armageddon",
+        "singularity",
+        "tech_tree",
+        "new_units",
+        "circumnavigation",
+    ),
+    eval_seeds: Sequence[int] = (310000, 310001),
+    checkpoint_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Measure genuine online learning as ``StrategicAssemblyMemory`` absorbs source campaigns.
+
+    Strictly separates source training seeds (``9100+`` on ``micro``/``classic``/``earth_park``/
+    ``climate_breakdown``) from held-out Phase-8 evaluation variants (``learn=False``).
+    """
+    t_start = time.time()
+    cps = sorted({max(0, int(c)) for c in checkpoints})
+    max_eps = max(cps) if cps else 0
+
+    # Source curriculum pool (strictly disjoint from held-out Phase-8 eval variants & seeds)
+    source_spec: list[tuple[str, str]] = [
+        ("micro", "builder"),
+        ("micro", "conqueror"),
+        ("earth_park", "builder"),
+        ("climate_breakdown", "conqueror"),
+        ("classic", "builder"),
+        ("micro", "expander"),
+        ("classic", "conqueror"),
+        ("micro", "sea_conqueror"),
+    ]
+
+    # High-tempo trainer builds effective MDL motifs across diverse source opponents
+    trainer_har = LoadedHegemonHarness(
+        hegemon_params=HegemonParams(
+            use_mcts=True,
+            simulations=12,
+            determinisations=2,
+            rollout_turns=2,
+            mcts_actor_cap=4,
+            expand_weight=3.0,
+            found_city_weight=3.2,
+            economy_weight=2.6,
+            military_weight=1.6,
+            science_weight=1.4,
+        )
+    )
+    # Fixed conservative evaluation harness so ONLY memory growth changes across checkpoints
+    eval_har = LoadedHegemonHarness(
+        hegemon_params=HegemonParams(
+            use_mcts=True,
+            simulations=12,
+            determinisations=2,
+            rollout_turns=2,
+            mcts_actor_cap=4,
+            expand_weight=0.55,
+            found_city_weight=0.55,
+            economy_weight=0.55,
+            military_weight=0.65,
+            defend_weight=1.8,
+            science_weight=0.65,
+            prior_blend=0.45,
+        )
+    )
+
+    mem = StrategicAssemblyMemory(trainer_har.memory_params)
+    trainer = HegemonCognitiveAgent(harness=trainer_har, memory=mem, rng_seed=0)
+    total_mdl_bits = 0.0
+    trained_so_far = 0
+    curve: list[dict[str, Any]] = []
+
+    for target_n in cps:
+        while trained_so_far < target_n:
+            rs, opp = source_spec[trained_so_far % len(source_spec)]
+            seed = 9100 + trained_so_far
+            ep_tr = run_hegemon_episode(
+                trainer,
+                seed=seed,
+                ruleset=rs,
+                opponent=opp,
+                max_turns=source_max_turns,
+                record_actions=False,
+                learn=True,
+            )
+            total_mdl_bits += float(ep_tr.mdl_gain_bits)
+            trained_so_far += 1
+
+        # Read-only held-out evaluation on unseen Phase-8 variants
+        ev_agent = HegemonCognitiveAgent(harness=eval_har, memory=mem, rng_seed=0)
+        ev_eps: list[HegemonEpisodeResult] = []
+        regime_hits = 0
+        for vi, var in enumerate(eval_variants):
+            opp = "builder" if vi % 2 == 0 else "conqueror"
+            for s in eval_seeds:
+                e = run_hegemon_episode(
+                    ev_agent,
+                    seed=int(s),
+                    ruleset=var,
+                    opponent=opp,
+                    max_turns=eval_max_turns,
+                    record_actions=False,
+                    learn=False,
+                )
+                ev_eps.append(e)
+                if e.final_belief.map_regime == var:
+                    regime_hits += 1
+
+        agg = _agg_episodes(ev_eps)
+        curve.append({
+            "episodes_experienced": trained_so_far,
+            "motifs_count": len(mem.motifs),
+            "total_spawns": mem.total_spawns,
+            "total_merges": mem.total_merges,
+            "cumulative_mdl_bits": round(total_mdl_bits, 3),
+            "held_out_composite": agg["composite_score"],
+            "held_out_lead_rate": agg["lead_rate"],
+            "held_out_win_rate": agg["win_rate"],
+            "held_out_mean_score": agg["mean_score"],
+            "held_out_opp_score": agg["mean_opp_score"],
+            "transfer_hints_used": sum(e.transfer_hints_used for e in ev_eps),
+            "transfer_vetoes": sum(e.transfer_vetoes for e in ev_eps),
+            "regime_exact_hits": regime_hits,
+            "regime_total": len(ev_eps),
+            "vsm_s2_damped": sum(int(e.vsm_summary.get("s2_oscillations_damped", 0)) for e in ev_eps),
+            "vsm_s4_shifts": sum(int(e.vsm_summary.get("s4_shifts_detected", 0)) for e in ev_eps),
+        })
+
+    report = {
+        "benchmark": "hegemon_experience_learning_curve_v011",
+        "source_max_turns": int(source_max_turns),
+        "eval_max_turns": int(eval_max_turns),
+        "eval_variants": list(eval_variants),
+        "eval_seeds": [int(s) for s in eval_seeds],
+        "curve": curve,
+        "composite_lift": round(curve[-1]["held_out_composite"] - curve[0]["held_out_composite"], 4) if len(curve) >= 2 else 0.0,
+        "mean_score_lift": round(curve[-1]["held_out_mean_score"] - curve[0]["held_out_mean_score"], 2) if len(curve) >= 2 else 0.0,
+        "elapsed_sec": round(time.time() - t_start, 1),
+    }
+    if checkpoint_path is not None:
+        _save_atomic(Path(checkpoint_path), report)
+    return report
+
+
 __all__ = [
     "ALL_PHASE8_VARIANTS",
     "ALL_SCENARIOS",
     "HEGEMON_PUBLISHED_SCENARIO_BASELINES",
     "format_hegemon_gauntlet_markdown",
+    "run_hegemon_experience_learning_curve",
     "run_hegemon_long_horizon_gauntlet",
 ]

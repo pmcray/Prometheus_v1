@@ -162,8 +162,13 @@ class StrategicAssemblyMemory:
         belief: StrategicBelief,
         role_usage: dict[str, float],
         outcome_quality: float,
+        active_role_prior: dict[str, float] | None = None,
     ) -> tuple[str, float]:
         """Assimilate a completed episode via Good's MDL spawn/merge criterion.
+
+        Reinforces strategic role profiles weighted by *outcome_quality* so winning
+        campaigns shape recalled transfer priors without losing episodes diluting
+        proven motifs.
 
         Returns ``(action_taken, mdl_gain_bits)`` where ``action_taken`` is one
         of ``"skipped_low_confidence"``, ``"merged"``, or ``"spawned"``.
@@ -174,20 +179,50 @@ class StrategicAssemblyMemory:
         for m in self.motifs:
             m.strength *= decay
 
-        # Confidence / quality gate (normalized to Hegemon's belief scale)
-        if belief.mean_confidence < max(0.55, float(self.params.min_confidence_to_learn) - 0.25):
+        # Confidence / quality gate (normalized to Hegemon's belief scale [0.5, 1.0])
+        oq = max(0.05, min(1.0, float(outcome_quality)))
+        min_conf = max(0.51, float(self.params.min_confidence_to_learn) - 0.30)
+        if belief.mean_confidence < min_conf and oq < 0.60:
             return ("skipped_low_confidence", 0.0)
 
         sig = tuple(float(x) for x in signature)
         vec = self._dist_vec(belief.regime_probs, belief.opponent_probs)
 
-        # Normalize role weights
+        # Normalize role usage & prioritize active strategic intent prior when supplied
+        u_role = 1.0 / len(STRATEGIC_ROLES)
         r_tot = sum(max(0.0, float(v)) for v in role_usage.values())
         if r_tot > 1e-9:
-            norm_roles = {r: max(0.0, float(role_usage.get(r, 0.0))) / r_tot for r in STRATEGIC_ROLES}
+            norm_usage = {r: max(0.0, float(role_usage.get(r, 0.0))) / r_tot for r in STRATEGIC_ROLES}
         else:
-            u = 1.0 / len(STRATEGIC_ROLES)
-            norm_roles = {r: u for r in STRATEGIC_ROLES}
+            norm_usage = {r: u_role for r in STRATEGIC_ROLES}
+
+        if active_role_prior:
+            p_tot = sum(max(0.0, float(v)) for v in active_role_prior.values())
+            if p_tot > 1e-9:
+                norm_prior = {r: max(0.0, float(active_role_prior.get(r, 0.0))) / p_tot for r in STRATEGIC_ROLES}
+                norm_roles = {r: 0.15 * norm_usage[r] + 0.85 * norm_prior[r] for r in STRATEGIC_ROLES}
+            else:
+                norm_roles = norm_usage
+        else:
+            norm_roles = norm_usage
+
+        # For low-outcome episodes, shift stored policy away from whatever failed toward
+        # defensive/expansion/economy recovery instead of copying losing habits.
+        if oq < 0.45:
+            recovery = {
+                "expand": 0.16,
+                "found_city": 0.16,
+                "economy": 0.14,
+                "defend": 0.14,
+                "military": 0.10,
+                "science": 0.08,
+                "explore": 0.06,
+                "naval_explore": 0.04,
+                "clean_pollution": 0.04,
+                "wonder": 0.04,
+                "diplomacy": 0.04,
+            }
+            norm_roles = {r: 0.35 * norm_roles[r] + 0.65 * recovery[r] for r in STRATEGIC_ROLES}
 
         # Compare coding cost under uniform vs best existing motif
         unif_vec = [1.0 / len(VARIANT_REGIMES)] * len(VARIANT_REGIMES) + [
@@ -218,13 +253,17 @@ class StrategicAssemblyMemory:
                 o: (1.0 - alpha) * m.opponent_probs.get(o, 0.0) + alpha * belief.opponent_probs[o]
                 for o in OPPONENT_ARCHETYPES
             }
-            m.role_weights = {
-                r: (1.0 - alpha) * m.role_weights.get(r, 0.0) + alpha * norm_roles[r]
-                for r in STRATEGIC_ROLES
-            }
+            # Outcome-weighted policy update: strong outcomes pull role_weights harder,
+            # while weaker outcomes never overwrite a proven motif's winning posture.
+            if oq >= m.mean_outcome - 0.05:
+                role_alpha = min(0.65, alpha * (1.0 + 1.5 * oq))
+                m.role_weights = {
+                    r: (1.0 - role_alpha) * m.role_weights.get(r, u_role) + role_alpha * norm_roles[r]
+                    for r in STRATEGIC_ROLES
+                }
             m.episodes_absorbed += 1
-            m.mean_outcome = (1.0 - alpha) * m.mean_outcome + alpha * float(outcome_quality)
-            m.strength = min(10.0, m.strength + 0.5 + 0.5 * max(0.0, float(outcome_quality)))
+            m.mean_outcome = (1.0 - alpha) * m.mean_outcome + alpha * oq
+            m.strength = min(10.0, m.strength + 0.35 + 0.9 * (oq ** 2))
             self.total_merges += 1
             return ("merged", max(0.0, unif_kl - best_kl))
 
@@ -236,7 +275,14 @@ class StrategicAssemblyMemory:
             # Too little MDL gain to justify a separate assembly; merge into closest
             m = self.motifs[best_idx]
             m.episodes_absorbed += 1
-            m.strength = min(10.0, m.strength + 0.25)
+            if oq > m.mean_outcome:
+                role_alpha = min(0.5, 0.25 + 0.35 * (oq - m.mean_outcome))
+                m.role_weights = {
+                    r: (1.0 - role_alpha) * m.role_weights.get(r, u_role) + role_alpha * norm_roles[r]
+                    for r in STRATEGIC_ROLES
+                }
+            m.mean_outcome = 0.8 * m.mean_outcome + 0.2 * oq
+            m.strength = min(10.0, m.strength + 0.25 + 0.4 * oq)
             self.total_merges += 1
             return ("merged", mdl_gain)
 
@@ -247,8 +293,8 @@ class StrategicAssemblyMemory:
             opponent_probs=dict(belief.opponent_probs),
             role_weights=norm_roles,
             episodes_absorbed=1,
-            mean_outcome=float(outcome_quality),
-            strength=1.0 + max(0.0, float(outcome_quality)),
+            mean_outcome=oq,
+            strength=1.0 + oq,
             mdl_gain_bits=round(mdl_gain, 4),
         )
         self._next_id += 1
@@ -277,8 +323,9 @@ class StrategicAssemblyMemory:
         scored: list[tuple[float, float, StrategicMotif]] = []
         for m in self.motifs:
             sim = _cosine_sim(sig, m.signature)
-            # Soft weight combining structural similarity, outcome quality, and Hebbian strength
-            logit = (sim * max(0.2, m.mean_outcome) * math.log1p(m.strength)) * temp
+            # Soft weight strongly preferring structurally similar, high-outcome motifs
+            qual = max(0.15, m.mean_outcome) ** 2
+            logit = (sim * qual * math.log1p(m.strength)) * temp * 2.5
             scored.append((logit, sim, m))
 
         max_logit = max(x[0] for x in scored)
@@ -297,7 +344,7 @@ class StrategicAssemblyMemory:
             for role in STRATEGIC_ROLES:
                 role_w[role] += w * m.role_weights.get(role, 1.0 / len(STRATEGIC_ROLES))
 
-        best_idx = max(range(len(scored)), key=lambda i: scored[i][1])
+        best_idx = max(range(len(scored)), key=lambda i: (scored[i][1] * max(0.2, scored[i][2].mean_outcome)))
         best_sim = scored[best_idx][1]
         best_motif = scored[best_idx][2]
         confidence = max(0.0, min(1.0, best_sim * max(0.3, best_motif.mean_outcome)))

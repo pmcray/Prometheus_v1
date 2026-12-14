@@ -900,6 +900,55 @@ def test_arc_llm_parallel_candidate_batching_and_wave_repair():
     assert sum(1 for n_msg, _t in wave_calls if n_msg == 4) == 3
 
 
+def test_arc_wake_sleep_macro_compression_and_learning_curve(tmp_path: Path):
+    """Verify DreamCoder sleep macro extraction, round-trip serialization, and learning curve API."""
+    from prometheus.arc_adapter import run_arc_wake_sleep_learning_curve
+
+    mem = ArcAnalogyMemory()
+    sig = (0.0,) * 16
+    mem.absorb(ops=("crop_nonzero", "rot90"), signature=sig, mdl_bits=9.0)
+    mem.absorb(ops=("crop_nonzero", "rot90"), signature=sig, mdl_bits=9.0)
+    mem.absorb(ops=("crop_nonbg", "flip_h", "scale_2x"), signature=sig, mdl_bits=14.0)
+    sleep = mem.sleep_compress()
+    assert sleep["learned_macros"] >= 2
+    assert ("crop_nonzero", "rot90") in mem.learned_macros
+
+    # Serialization preserves learned_macros
+    reloaded = ArcAnalogyMemory.from_dict(mem.to_dict())
+    assert reloaded.learned_macros == mem.learned_macros
+
+    # Learning curve smoke test on 12 synthetic tasks (8 experience + 4 held-out val)
+    tdir = tmp_path / "arc_lc_train"
+    tdir.mkdir()
+    for i in range(12):
+        t = generate_arc_task(700 + i)
+        (tdir / f"lc_{i:02d}.json").write_text(
+            json.dumps({
+                "train": [{"input": grid_to_list(p.input), "output": grid_to_list(p.output)} for p in t.train],
+                "test": [
+                    {"input": grid_to_list(ti), "output": grid_to_list(to)}
+                    for ti, to in zip(t.test_inputs, t.test_outputs or ())
+                ],
+            }),
+            encoding="utf-8",
+        )
+    cp = tmp_path / "arc_lc.json"
+    rep = run_arc_wake_sleep_learning_curve(
+        train_dir=tdir,
+        checkpoints=(0, 4, 8),
+        n_val=4,
+        exclude_task_ids=(),
+        checkpoint_path=cp,
+    )
+    assert cp.is_file()
+    assert len(rep["curve"]) == 3
+    assert rep["curve"][0]["tasks_experienced"] == 0
+    assert rep["curve"][-1]["tasks_experienced"] == 8
+    assert rep["curve"][-1]["motifs_after_sleep"] >= 1
+    assert rep["final_speedup_x"] > 0.0
+
+
+
 
 
 

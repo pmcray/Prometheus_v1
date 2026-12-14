@@ -138,6 +138,7 @@ class ArcAnalogyMemory:
         self.merge_similarity = float(merge_similarity)
         self.max_motifs = int(max_motifs)
         self.motifs: list[ArcMotif] = []
+        self.learned_macros: list[tuple[str, ...]] = []
         self._next_id: int = 1
         self.total_absorbed: int = 0
         self.total_recalls: int = 0
@@ -231,6 +232,19 @@ class ArcAnalogyMemory:
             if not did_merge:
                 consolidated.append(m)
         self.motifs = consolidated[: self.max_motifs]
+        # Extract reusable multi-step macro abstractions (DreamCoder sleep library compression)
+        macro_scores: dict[tuple[str, ...], float] = {}
+        for m in self.motifs:
+            if len(m.ops) >= 2:
+                macro_scores[m.ops] = macro_scores.get(m.ops, 0.0) + m.support * (1.0 + 0.5 * len(m.ops))
+            # Also extract frequent 2-op contiguous subchains from depth-3+ programs
+            if len(m.ops) >= 3:
+                for i in range(len(m.ops) - 1):
+                    sub = m.ops[i : i + 2]
+                    macro_scores[sub] = macro_scores.get(sub, 0.0) + 0.8 * m.support
+        self.learned_macros = [
+            ops for ops, _sc in sorted(macro_scores.items(), key=lambda kv: (-kv[1], len(kv[0])))[:24]
+        ]
         # MDL savings: each reused occurrence (support - 1) saves ~log2(|DSL|) bits of search code
         reused = sum(max(0, m.support - 1) for m in self.motifs)
         mdl_bits_saved = round(sum(max(0, m.support - 1) * max(2.0, m.mean_mdl_bits * 0.45) for m in self.motifs), 2)
@@ -238,6 +252,7 @@ class ArcAnalogyMemory:
             "motifs_before": before,
             "motifs_after": len(self.motifs),
             "merged_in_sleep": merged_count,
+            "learned_macros": len(self.learned_macros),
             "reused_macro_instances": reused,
             "mdl_bits_saved": mdl_bits_saved,
         }
@@ -249,6 +264,7 @@ class ArcAnalogyMemory:
             "total_recalls": self.total_recalls,
             "total_transfer_hits": self.total_transfer_hits,
             "motifs": [m.to_dict() for m in self.motifs],
+            "learned_macros": [list(ops) for ops in self.learned_macros],
         }
 
     @classmethod
@@ -259,6 +275,7 @@ class ArcAnalogyMemory:
         mem.total_recalls = int(raw.get("total_recalls", 0))
         mem.total_transfer_hits = int(raw.get("total_transfer_hits", 0))
         mem.motifs = [ArcMotif.from_dict(m) for m in raw.get("motifs", [])]
+        mem.learned_macros = [tuple(str(x) for x in ops) for ops in raw.get("learned_macros", ())]
         return mem
 
     def save(self, path: Path | str) -> None:
