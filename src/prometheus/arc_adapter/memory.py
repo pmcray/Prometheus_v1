@@ -139,6 +139,8 @@ class ArcAnalogyMemory:
         self.max_motifs = int(max_motifs)
         self.motifs: list[ArcMotif] = []
         self.learned_macros: list[tuple[str, ...]] = []
+        self.learned_macro_signatures: dict[tuple[str, ...], tuple[float, ...]] = {}
+        self.learned_macro_support: dict[tuple[str, ...], float] = {}
         self._next_id: int = 1
         self.total_absorbed: int = 0
         self.total_recalls: int = 0
@@ -233,18 +235,43 @@ class ArcAnalogyMemory:
                 consolidated.append(m)
         self.motifs = consolidated[: self.max_motifs]
         # Extract reusable multi-step macro abstractions (DreamCoder sleep library compression)
+        # along with support-weighted structural signatures so macro recall is Friston-gated
+        # to structurally compatible tasks rather than expanding search blindly.
         macro_scores: dict[tuple[str, ...], float] = {}
+        macro_sig_acc: dict[tuple[str, ...], list[float]] = {}
+        macro_sig_w: dict[tuple[str, ...], float] = {}
+
+        def _add_macro(sub_ops: tuple[str, ...], weight: float, sig: tuple[float, ...]) -> None:
+            macro_scores[sub_ops] = macro_scores.get(sub_ops, 0.0) + weight
+            if sig:
+                acc = macro_sig_acc.get(sub_ops)
+                if acc is None:
+                    macro_sig_acc[sub_ops] = [v * weight for v in sig]
+                    macro_sig_w[sub_ops] = weight
+                else:
+                    n = min(len(acc), len(sig))
+                    for j in range(n):
+                        acc[j] += sig[j] * weight
+                    macro_sig_w[sub_ops] += weight
+
         for m in self.motifs:
             if len(m.ops) >= 2:
-                macro_scores[m.ops] = macro_scores.get(m.ops, 0.0) + m.support * (1.0 + 0.5 * len(m.ops))
+                _add_macro(m.ops, m.support * (1.0 + 0.5 * len(m.ops)), m.signature)
             # Also extract frequent 2-op contiguous subchains from depth-3+ programs
             if len(m.ops) >= 3:
                 for i in range(len(m.ops) - 1):
-                    sub = m.ops[i : i + 2]
-                    macro_scores[sub] = macro_scores.get(sub, 0.0) + 0.8 * m.support
-        self.learned_macros = [
-            ops for ops, _sc in sorted(macro_scores.items(), key=lambda kv: (-kv[1], len(kv[0])))[:24]
-        ]
+                    _add_macro(m.ops[i : i + 2], 0.8 * m.support, m.signature)
+
+        ranked_macros = sorted(macro_scores.items(), key=lambda kv: (-kv[1], len(kv[0])))[:24]
+        self.learned_macros = [ops for ops, _sc in ranked_macros]
+        self.learned_macro_signatures = {}
+        self.learned_macro_support = {}
+        for ops, sc in ranked_macros:
+            self.learned_macro_support[ops] = round(sc, 4)
+            w = macro_sig_w.get(ops, 0.0)
+            acc = macro_sig_acc.get(ops)
+            if acc and w > 1e-9:
+                self.learned_macro_signatures[ops] = tuple(round(v / w, 4) for v in acc)
         # MDL savings: each reused occurrence (support - 1) saves ~log2(|DSL|) bits of search code
         reused = sum(max(0, m.support - 1) for m in self.motifs)
         mdl_bits_saved = round(sum(max(0, m.support - 1) * max(2.0, m.mean_mdl_bits * 0.45) for m in self.motifs), 2)
@@ -257,6 +284,35 @@ class ArcAnalogyMemory:
             "mdl_bits_saved": mdl_bits_saved,
         }
 
+    def recall_macros(
+        self,
+        signature: Sequence[float],
+        *,
+        top_k: int = 4,
+        min_similarity: float = 0.72,
+    ) -> list[tuple[tuple[str, ...], float]]:
+        """Recall DreamCoder sleep macros gated by structural signature similarity & support."""
+        if not self.learned_macros:
+            return []
+        scored: list[tuple[tuple[str, ...], float, float]] = []
+        for ops in self.learned_macros:
+            msig = self.learned_macro_signatures.get(ops)
+            if msig is None:
+                # Backward-compat fallback when loading older checkpoints without macro signatures
+                matching_sims = [
+                    _cosine(m.signature, signature)
+                    for m in self.motifs
+                    if m.ops == ops or (len(ops) == 2 and len(m.ops) >= 2 and ops == m.ops[:2])
+                ]
+                sim = max(matching_sims) if matching_sims else 0.0
+            else:
+                sim = _cosine(msig, signature)
+            if sim >= min_similarity:
+                sup = self.learned_macro_support.get(ops, 1.0)
+                scored.append((ops, round(sim, 4), sim * math.log1p(1.0 + sup)))
+        scored.sort(key=lambda t: (t[2], t[1]), reverse=True)
+        return [(ops, sim) for ops, sim, _w in scored[: max(1, int(top_k))]]
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "next_id": self._next_id,
@@ -265,6 +321,12 @@ class ArcAnalogyMemory:
             "total_transfer_hits": self.total_transfer_hits,
             "motifs": [m.to_dict() for m in self.motifs],
             "learned_macros": [list(ops) for ops in self.learned_macros],
+            "learned_macro_signatures": {
+                " -> ".join(ops): list(sig) for ops, sig in self.learned_macro_signatures.items()
+            },
+            "learned_macro_support": {
+                " -> ".join(ops): sup for ops, sup in self.learned_macro_support.items()
+            },
         }
 
     @classmethod
@@ -276,6 +338,18 @@ class ArcAnalogyMemory:
         mem.total_transfer_hits = int(raw.get("total_transfer_hits", 0))
         mem.motifs = [ArcMotif.from_dict(m) for m in raw.get("motifs", [])]
         mem.learned_macros = [tuple(str(x) for x in ops) for ops in raw.get("learned_macros", ())]
+        raw_sigs = raw.get("learned_macro_signatures") or {}
+        if isinstance(raw_sigs, dict):
+            for k, v in raw_sigs.items():
+                ops_t = tuple(s.strip() for s in str(k).split(" -> ") if s.strip())
+                if ops_t and isinstance(v, list):
+                    mem.learned_macro_signatures[ops_t] = tuple(float(x) for x in v)
+        raw_sup = raw.get("learned_macro_support") or {}
+        if isinstance(raw_sup, dict):
+            for k, v in raw_sup.items():
+                ops_t = tuple(s.strip() for s in str(k).split(" -> ") if s.strip())
+                if ops_t:
+                    mem.learned_macro_support[ops_t] = float(v)
         return mem
 
     def save(self, path: Path | str) -> None:

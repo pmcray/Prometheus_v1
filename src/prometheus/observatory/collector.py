@@ -789,8 +789,12 @@ def collect_snapshot(
     mundaneum_report = mundaneum_raw if isinstance(mundaneum_raw, dict) else None
     hg_gauntlet_raw = _safe_read_json(ex / "hegemon_gauntlet.json")
     hegemon_gauntlet = hg_gauntlet_raw if isinstance(hg_gauntlet_raw, dict) else None
+    hg_lc_raw = _safe_read_json(ex / "hegemon_learning_curve.json")
+    hegemon_learning_curve = hg_lc_raw if isinstance(hg_lc_raw, dict) else None
     arc_off_raw = _safe_read_json(ex / "arc_official_eval.json")
     arc_official = arc_off_raw if isinstance(arc_off_raw, dict) else None
+    arc_ws_raw = _safe_read_json(ex / "arc_wake_sleep_curve.json")
+    arc_wake_sleep_curve = arc_ws_raw if isinstance(arc_ws_raw, dict) else None
     arc_gov_raw = _safe_read_json(ex / "arc_governed_campaign.json")
     arc_governed = arc_gov_raw if isinstance(arc_gov_raw, dict) else None
 
@@ -917,7 +921,9 @@ def collect_snapshot(
         "hegemon_multigen": hegemon_multigen,
         "hegemon_replay": hegemon_replay,
         "hegemon_gauntlet": hegemon_gauntlet,
+        "hegemon_learning_curve": hegemon_learning_curve,
         "arc_official": arc_official,
+        "arc_wake_sleep_curve": arc_wake_sleep_curve,
         "arc_governed": arc_governed,
         "vs_transformer": vs_transformer,
         "mundaneum": mundaneum_report,

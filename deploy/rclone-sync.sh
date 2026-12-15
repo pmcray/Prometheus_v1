@@ -39,9 +39,11 @@ rclone copy "${REMOTE}" "${LOCAL}" --max-depth 1 \
     --include "multigen_replay.json" \
     --include "hegemon_multigen_checkpoint.json" \
     --include "hegemon_gauntlet.json" \
+    --include "hegemon_learning_curve.json" \
     --include "vs_transformer_scorecard.json" \
     --include "arc_benchmark.json" \
     --include "arc_official_eval.json" \
+    --include "arc_wake_sleep_curve.json" \
     --include "arc_governed_campaign.json" \
     --include "translation_benchmark.json" \
     --include "mundaneum_report.json" \

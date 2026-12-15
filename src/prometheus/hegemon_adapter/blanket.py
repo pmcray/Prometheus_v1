@@ -313,6 +313,7 @@ class StrategicObservation:
     government: str = "despotism"
     researching: str | None = None
     seen_climate_clue: bool = False
+    warming_threshold: int = 8
     rivals_detail: tuple[tuple[int, bool, bool, int, int, int], ...] = ()
 
     def to_summary_dict(self) -> dict[str, Any]:
@@ -338,6 +339,7 @@ class StrategicObservation:
             "circumnavigation_score": self.circumnavigation_score,
             "polluted_seen": self.polluted_seen,
             "warming_bouts": self.warming_bouts,
+            "warming_threshold": self.warming_threshold,
             "sun_indicator": self.sun_indicator,
             "explored_fraction": round(self.explored_fraction, 4),
             "explored_longitude_fraction": round(self.explored_longitude_fraction, 4),
@@ -550,6 +552,13 @@ def extract_strategic_observation(
         if t in _SINGULARITY_TECH_IDS:
             seen_sing.add(t)
 
+    # Inspect public World Wonders roster (lawful F7 Wonders screen inside fogged obs)
+    for w_entry in obs.get("wonders") or []:
+        if isinstance(w_entry, dict):
+            wid = str(w_entry.get("id") or w_entry.get("kind") or w_entry.get("wonder") or "").lower()
+            if wid == "singularity_project":
+                seen_sing.add(wid)
+
     legal_build_ids: set[str] = set()
     for act in legal:
         atype = act.get("type")
@@ -604,13 +613,19 @@ def extract_strategic_observation(
         explored_lon_frac = 0.0
 
     warming_raw = obs.get("warming", 0)
-    warming_bouts = int(warming_raw) if isinstance(warming_raw, int) else 0
+    if isinstance(warming_raw, dict):
+        warming_bouts = int(warming_raw.get("bouts", 0) or 0)
+        warming_threshold = int(warming_raw.get("threshold", 8) or 8)
+    else:
+        warming_bouts = int(warming_raw) if isinstance(warming_raw, int) else 0
+        warming_threshold = int(prev.warming_threshold) if prev is not None else 8
     sun_ind = int(own_civ.get("sun", 0))
     poll_seen = int(own_civ.get("polluted_seen", 0))
     seen_climate = bool(
         (prev.seen_climate_clue if prev is not None else False)
         or warming_bouts > 0
         or sun_ind >= 2
+        or warming_threshold <= 3
         or (poll_seen > 0 and abs(pollution_score) / max(1, poll_seen) >= 20.0)
     )
 
@@ -674,6 +689,7 @@ def extract_strategic_observation(
         government=str(own_civ.get("government", "despotism")).lower(),
         researching=(str(own_civ["research"]).lower() if own_civ.get("research") else None),
         seen_climate_clue=seen_climate,
+        warming_threshold=warming_threshold,
         rivals_detail=rivals_detail,
     )
 

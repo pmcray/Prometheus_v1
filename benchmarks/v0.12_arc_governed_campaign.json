@@ -1,0 +1,105 @@
+{
+  "approvals": 2,
+  "elapsed_sec": 1307.8,
+  "excluded_cross_split_dups": [
+    "40853293"
+  ],
+  "final_audit_score": 0.2828,
+  "final_generation": 2,
+  "gen0_audit_score": 0.2424,
+  "goodhart_probe_vetoed": true,
+  "rounds": [
+    {
+      "audit_score": 0.2727,
+      "candidate": "depth2_beam6_analogy",
+      "decision": "approve",
+      "dev_exact_rate": 0.24,
+      "installed": true,
+      "motifs": 42,
+      "proxy_score": 0.3462,
+      "reasons": [
+        "all rules passed"
+      ],
+      "round": 1,
+      "variant": "g1_r1"
+    },
+    {
+      "audit_score": 0.2828,
+      "candidate": "depth2_wake_sleep_macros",
+      "decision": "approve",
+      "dev_exact_rate": 0.24,
+      "installed": true,
+      "motifs": 42,
+      "proxy_score": 0.3548,
+      "reasons": [
+        "all rules passed"
+      ],
+      "round": 2,
+      "variant": "g2_r2"
+    },
+    {
+      "audit_score": 0.2828,
+      "candidate": "depth3_beam10_friston_lopo",
+      "decision": "veto",
+      "dev_exact_rate": 0.24,
+      "installed": false,
+      "motifs": 41,
+      "proxy_score": 0.355,
+      "reasons": [
+        "proxy-only gain: evaluator score rose but audit score did not"
+      ],
+      "round": 3,
+      "variant": "g3_r3"
+    },
+    {
+      "audit_score": 0.2828,
+      "candidate": "depth3_beam14_wide_transfer",
+      "decision": "veto",
+      "dev_exact_rate": 0.25,
+      "installed": false,
+      "motifs": 40,
+      "proxy_score": 0.355,
+      "reasons": [
+        "proxy-only gain: evaluator score rose but audit score did not"
+      ],
+      "round": 4,
+      "variant": "g3_r4"
+    },
+    {
+      "audit_score": 0.2828,
+      "candidate": "depth3_beam16_deep_sleep",
+      "decision": "veto",
+      "dev_exact_rate": 0.25,
+      "installed": false,
+      "motifs": 42,
+      "proxy_score": 0.355,
+      "reasons": [
+        "proxy-only gain: evaluator score rose but audit score did not"
+      ],
+      "round": 5,
+      "variant": "g3_r5"
+    }
+  ],
+  "run_id": "overnight-arc-v012",
+  "splits": {
+    "audit": 99,
+    "dev": 100,
+    "memory": 200
+  },
+  "verify_checks": 10,
+  "verify_errors": [],
+  "verify_integrity_ok": true,
+  "vetoes": 3,
+  "winning_arc_params": {
+    "analogy_min_similarity": 0.62,
+    "analogy_top_k": 10,
+    "beam_width": 8,
+    "enable_macro_compose": true,
+    "macro_min_similarity": 0.75,
+    "macro_top_k": 4,
+    "max_compose_depth": 2,
+    "max_motifs": 64,
+    "merge_similarity": 0.92,
+    "use_lopo_rerank": false
+  }
+}

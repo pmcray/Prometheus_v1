@@ -277,6 +277,10 @@ def _clone_cpu_solver(proto: ArcCognitiveSolver, mem: ArcAnalogyMemory) -> ArcCo
         beam_width=proto.beam_width,
         analogy_top_k=proto.analogy_top_k,
         analogy_min_similarity=proto.analogy_min_similarity,
+        enable_macro_compose=proto.enable_macro_compose,
+        macro_top_k=proto.macro_top_k,
+        macro_min_similarity=proto.macro_min_similarity,
+        use_lopo_rerank=proto.use_lopo_rerank,
         enable_llm_synthesis=False,
         policy=proto.policy,
     )

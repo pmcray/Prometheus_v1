@@ -313,20 +313,45 @@ class StrategicAssemblyMemory:
         signature: Sequence[float],
         *,
         temperature: float | None = None,
+        belief_regime_probs: dict[str, float] | None = None,
     ) -> MotifRecallResult | None:
-        """Recall a tempered strategic prior from stored MDL motifs."""
+        """Recall a tempered strategic prior from stored MDL motifs.
+
+        When *belief_regime_probs* is supplied (strictly from the agent's live
+        fog-only posterior), motifs whose stored regime distribution aligns with
+        the current regime are prioritized so incompatible regimes (e.g. conquest
+        motifs during an ``earth_park`` campaign) do not induce negative transfer.
+        """
         if not self.motifs:
             return None
         temp = max(0.05, float(temperature if temperature is not None else self.params.recall_temperature))
         sig = tuple(float(x) for x in signature)
 
-        scored: list[tuple[float, float, StrategicMotif]] = []
+        scored: list[tuple[float, float, float, StrategicMotif]] = []
         for m in self.motifs:
             sim = _cosine_sim(sig, m.signature)
             # Soft weight strongly preferring structurally similar, high-outcome motifs
             qual = max(0.15, m.mean_outcome) ** 2
-            logit = (sim * qual * math.log1p(m.strength)) * temp * 2.5
-            scored.append((logit, sim, m))
+            regime_compat = 1.0
+            if belief_regime_probs:
+                max_bel = max(float(v) for v in belief_regime_probs.values())
+                if max_bel >= 0.30:
+                    overlap = sum(
+                        float(belief_regime_probs.get(r, 0.0)) * float(m.regime_probs.get(r, 0.0))
+                        for r in VARIANT_REGIMES
+                    )
+                    cur_ep = float(belief_regime_probs.get("earth_park", 0.0))
+                    mot_ep = float(m.regime_probs.get("earth_park", 0.0))
+                    # Symmetric peace-regime isolation (only when live belief is confident):
+                    # earth_park's +10/turn peace-scoring posture should neither hijack
+                    # non-earth_park campaigns nor be overwritten by conquest motifs.
+                    if (cur_ep >= 0.40 and mot_ep < 0.20) or (mot_ep >= 0.40 and cur_ep < 0.20):
+                        regime_compat = 0.12
+                    else:
+                        regime_compat = max(0.55, min(2.0, 0.65 + 2.5 * overlap))
+            eff_sim = sim * (0.70 + 0.30 * min(1.0, regime_compat))
+            logit = (sim * regime_compat * qual * math.log1p(m.strength)) * temp * 2.5
+            scored.append((logit, sim, eff_sim, m))
 
         max_logit = max(x[0] for x in scored)
         weights = [math.exp(max(-20.0, x[0] - max_logit)) for x in scored]
@@ -336,7 +361,7 @@ class StrategicAssemblyMemory:
         r_prior = {r: 0.0 for r in VARIANT_REGIMES}
         o_prior = {o: 0.0 for o in OPPONENT_ARCHETYPES}
         role_w = {r: 0.0 for r in STRATEGIC_ROLES}
-        for w, (_logit, _sim, m) in zip(norm_w, scored):
+        for w, (_logit, _sim, _esim, m) in zip(norm_w, scored):
             for r in VARIANT_REGIMES:
                 r_prior[r] += w * m.regime_probs.get(r, 1.0 / len(VARIANT_REGIMES))
             for o in OPPONENT_ARCHETYPES:
@@ -344,9 +369,9 @@ class StrategicAssemblyMemory:
             for role in STRATEGIC_ROLES:
                 role_w[role] += w * m.role_weights.get(role, 1.0 / len(STRATEGIC_ROLES))
 
-        best_idx = max(range(len(scored)), key=lambda i: (scored[i][1] * max(0.2, scored[i][2].mean_outcome)))
+        best_idx = max(range(len(scored)), key=lambda i: (scored[i][2] * max(0.2, scored[i][3].mean_outcome)))
         best_sim = scored[best_idx][1]
-        best_motif = scored[best_idx][2]
+        best_motif = scored[best_idx][3]
         confidence = max(0.0, min(1.0, best_sim * max(0.3, best_motif.mean_outcome)))
         return MotifRecallResult(
             prior_regime_probs=r_prior,

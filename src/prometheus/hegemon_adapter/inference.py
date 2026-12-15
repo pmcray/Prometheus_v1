@@ -322,11 +322,32 @@ class StrategicActiveInference:
                 ll[idx["climate_breakdown"]] -= 0.9
                 ll[idx["earth_park"]] -= 1.1
 
-        # 3. Early warming / sun indicator / climate clue
+        # 3. Early warming / sun indicator / public climate fragility threshold
+        if obs.warming_threshold <= 3:
+            ll[idx["climate_breakdown"]] += 2.2
+            ll[idx["earth_park"]] -= 0.4
+            ll[idx["classic_standard"]] -= 0.8
+            ll[idx["nuclear_armageddon"]] -= 0.6
+        elif obs.warming_threshold == 4:
+            ll[idx["earth_park"]] += 1.5
+            ll[idx["climate_breakdown"]] += 0.3
+            ll[idx["classic_standard"]] -= 0.7
+            ll[idx["nuclear_armageddon"]] -= 0.5
+        elif obs.warming_threshold == 5:
+            ll[idx["nuclear_armageddon"]] += 2.1
+            ll[idx["classic_standard"]] -= 0.7
+            ll[idx["climate_breakdown"]] -= 0.6
+            ll[idx["earth_park"]] -= 0.8
+        elif obs.warming_threshold >= 8 and obs.turn >= 2:
+            # Standard warming threshold rules out the heightened-fragility regimes
+            ll[idx["climate_breakdown"]] -= 0.45
+            ll[idx["earth_park"]] -= 0.45
+            ll[idx["nuclear_armageddon"]] -= 0.45
+
         if obs.warming_bouts > 0 or obs.sun_indicator >= 2 or obs.seen_climate_clue:
-            ll[idx["climate_breakdown"]] += 1.6
-            ll[idx["nuclear_armageddon"]] += 0.5
-            ll[idx["earth_park"]] += 0.4
+            ll[idx["climate_breakdown"]] += 1.4
+            ll[idx["nuclear_armageddon"]] += 0.4
+            ll[idx["earth_park"]] += 0.3
 
         # 4. Circumnavigation bonus
         if obs.circumnavigation_score > 0:
@@ -351,6 +372,9 @@ class StrategicActiveInference:
             for k in VARIANT_REGIMES:
                 if k != "singularity":
                     ll[idx[k]] -= 0.6
+        elif obs.turn >= 2 and obs.warming_threshold >= 8:
+            # Public Wonders roster lacks singularity_project -> smoothly discount singularity
+            ll[idx["singularity"]] -= 0.55
         if obs.seen_early_nuclear_clue or obs.seen_no_sdi_clue:
             ll[idx["nuclear_armageddon"]] += 3.2
             ll[idx["earth_park"]] -= 2.0
@@ -359,11 +383,13 @@ class StrategicActiveInference:
         if obs.wonder_score > 0 and obs.wonder_score % 40 == 0 and obs.wonder_score >= 40:
             ll[idx["earth_park"]] += 0.55
 
-        # 7. Weak Occam preference for classic_standard only after genuine mid-game
-        #    evidence has accumulated without any variant-specific signal
+        # 7. Gentle Occam preference for classic_standard only after substantial mid-game
+        #    evidence has accumulated without any variant-specific signal (capped so
+        #    tech_tree/new_units/circumnavigation remain open for epistemic discovery).
         if (
-            obs.turn >= 18
-            and obs.own_techs >= 3
+            obs.turn >= 45
+            and obs.own_techs >= 6
+            and obs.warming_threshold >= 8
             and obs.peace_score == 0
             and obs.circumnavigation_score == 0
             and not obs.seen_new_units
@@ -374,8 +400,8 @@ class StrategicActiveInference:
             and not obs.seen_climate_clue
             and obs.polluted_seen == 0
         ):
-            ll[idx["classic_standard"]] += 0.14
-            ll[idx["earth_park"]] -= 0.35
+            ll[idx["classic_standard"]] += 0.06
+            ll[idx["earth_park"]] -= 0.25
 
         return ll
 

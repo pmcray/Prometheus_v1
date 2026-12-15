@@ -71,22 +71,34 @@ class StrategicAnalogyTransfer:
             )
 
         sig = extract_structural_signature(history)
-        recalled = memory.recall(sig)
+        recalled = memory.recall(sig, belief_regime_probs=belief.regime_probs)
         if recalled is None or recalled.confidence < 0.25:
             return None
 
         # Dynamic negative-transfer / epistemic mismatch veto (anti-dogmatism):
-        # suspend stale analogies if the current confident fog-only belief sharply
-        # contradicts the recalled motif's regime, or if the empire stalls under war pressure.
-        if len(history) >= 12:
-            cur_r_prob = float(belief.regime_probs.get(belief.map_regime, 0.0))
-            rec_r_prob = float(recalled.prior_regime_probs.get(belief.map_regime, 0.0))
-            regime_conflict = cur_r_prob >= 0.45 and rec_r_prob < 0.14
+        # 1) Never let non-peace motifs override a confident earth_park peace-scoring regime.
+        # 2) Suspend stale analogies if the empire stalls under war pressure.
+        # Note: On OTHER unseen variants (e.g. singularity, nuclear_armageddon, tech_tree),
+        # keep transferring structural role wisdom while NOT overwriting the live fog-only
+        # regime posterior when the agent is already confident about its regime!
+        cur_r_prob = float(belief.regime_probs.get(belief.map_regime, 0.0))
+        rec_r_prob = float(recalled.prior_regime_probs.get(belief.map_regime, 0.0))
+        cur_ep = float(belief.regime_probs.get("earth_park", 0.0))
+        rec_ep = float(recalled.prior_regime_probs.get("earth_park", 0.0))
+        is_earth_park = belief.map_regime == "earth_park" and cur_ep >= 0.45
+        if len(history) >= 4:
+            # Symmetric peace-regime conflict veto: neither let conquest motifs hijack
+            # earth_park nor let an earth_park peace-farming motif hijack a confident
+            # non-earth_park regime (e.g. nuclear_armageddon).
+            earth_park_conflict = (is_earth_park and rec_r_prob < 0.20) or (
+                cur_r_prob >= 0.45 and rec_ep >= 0.45 and cur_ep < 0.20
+            )
             stalled_under_threat = (
-                history[-1].threatened_cities > 0
+                len(history) >= 12
+                and history[-1].threatened_cities > 0
                 and history[-1].own_score <= history[-10].own_score
             )
-            if regime_conflict or stalled_under_threat:
+            if earth_park_conflict or stalled_under_threat:
                 self.surprise_vetoes += 1
                 return StrategicTransferHint(
                     prior_regime_probs=None,
@@ -98,14 +110,20 @@ class StrategicAnalogyTransfer:
                     vetoed_by_surprise=True,
                 )
 
-        # Anneal transfer blend by confidence and early-turn uncertainty
+        # Anneal transfer blend by confidence; preserve confident live fog-only regime posteriors
+        # instead of pulling an identified unseen variant back toward source-episode regimes.
         blend = min(float(self.params.prior_blend), 0.75 * recalled.confidence)
         u_r = 1.0 / len(VARIANT_REGIMES)
         u_o = 1.0 / len(OPPONENT_ARCHETYPES)
-        tempered_r = {
-            r: (1.0 - blend) * u_r + blend * recalled.prior_regime_probs.get(r, u_r)
-            for r in VARIANT_REGIMES
-        }
+        regime_already_confident = cur_r_prob >= 0.45 and rec_r_prob < 0.20
+        tempered_r = (
+            None
+            if regime_already_confident
+            else {
+                r: (1.0 - blend) * u_r + blend * recalled.prior_regime_probs.get(r, u_r)
+                for r in VARIANT_REGIMES
+            }
+        )
         tempered_o = {
             o: (1.0 - blend) * u_o + blend * recalled.prior_opponent_probs.get(o, u_o)
             for o in OPPONENT_ARCHETYPES
@@ -114,19 +132,12 @@ class StrategicAnalogyTransfer:
         # Convert recalled motif role advantages into impactful bounded boosts
         # centered around uniform so winning roles transfer meaningfully into EFE
         u_role = 1.0 / len(STRATEGIC_ROLES)
-        boosts = {
-            role: round(
-                max(
-                    -0.5,
-                    min(
-                        5.5,
-                        recalled.confidence * 22.0 * (recalled.role_weights.get(role, u_role) - 0.72 * u_role),
-                    ),
-                ),
-                4,
-            )
-            for role in STRATEGIC_ROLES
-        }
+        boosts: dict[str, float] = {}
+        for role in STRATEGIC_ROLES:
+            raw_b = recalled.confidence * 22.0 * (recalled.role_weights.get(role, u_role) - 0.72 * u_role)
+            if is_earth_park and role == "military":
+                raw_b = min(raw_b, 0.0)
+            boosts[role] = round(max(-0.5, min(5.5, raw_b)), 4)
 
         # Recommend discriminative epistemic probes when regime/opponent entropy is still elevated
         probes: list[str] = []

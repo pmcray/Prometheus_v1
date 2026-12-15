@@ -121,7 +121,7 @@ def run_hegemon_long_horizon_gauntlet(
         hegemon_params=HegemonParams(use_mcts=True, simulations=12, determinisations=2, rollout_turns=2, mcts_actor_cap=4)
     )
     t_start = time.time()
-    state.setdefault("benchmark", "hegemon_long_horizon_gauntlet_v010")
+    state.setdefault("benchmark", "hegemon_long_horizon_gauntlet_v012")
     state.setdefault("tracks", {})
 
     def _ckpt() -> None:
@@ -449,7 +449,7 @@ def run_hegemon_long_horizon_gauntlet(
                 "authoritative": True,
             }
             policy = Policy(
-                run_id="overnight-hegemon-v011",
+                run_id="overnight-hegemon-v012",
                 audit_seeds=audit_seeds,
                 model_pins={},
                 audit_backend="hegemon_replay",
@@ -618,7 +618,7 @@ def format_hegemon_gauntlet_markdown(report: dict[str, Any]) -> str:
     """Render a publication-grade Markdown summary of the Hegemon long-horizon gauntlet."""
     tr = report.get("tracks") or {}
     lines: list[str] = [
-        "# Prometheus v1 × Hegemon Long-Horizon & Complex Environment Gauntlet (v0.11)",
+        "# Prometheus v1 × Hegemon Long-Horizon & Complex Environment Gauntlet (v0.12)",
         "",
         "Strict fog-of-war Markov blanket (`RestrictedHegemonWorld`), Friston Active Inference, "
         "Good's MDL `StrategicAssemblyMemory`, Hofstadter Analogy Transfer, Ashby Ultrastability, "
@@ -868,7 +868,7 @@ def run_hegemon_experience_learning_curve(
         })
 
     report = {
-        "benchmark": "hegemon_experience_learning_curve_v011",
+        "benchmark": "hegemon_experience_learning_curve_v012",
         "source_max_turns": int(source_max_turns),
         "eval_max_turns": int(eval_max_turns),
         "eval_variants": list(eval_variants),

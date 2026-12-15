@@ -53,10 +53,14 @@ class ArcHarnessParams:
 
     max_compose_depth: int = 2
     beam_width: int = 8
-    analogy_top_k: int = 6
+    analogy_top_k: int = 8
     analogy_min_similarity: float = 0.65
     merge_similarity: float = 0.92
     max_motifs: int = 64
+    enable_macro_compose: bool = True
+    macro_top_k: int = 3
+    macro_min_similarity: float = 0.78
+    use_lopo_rerank: bool = True
 
 
 @dataclass(frozen=True)
@@ -114,6 +118,12 @@ def load_arc_harness(harness_dir: Path | str | None = None) -> LoadedArcHarness:
                 raw, "merge_similarity", d.merge_similarity, lo=0.60, hi=0.99
             ),
             max_motifs=_check_int(raw, "max_motifs", d.max_motifs, lo=8, hi=256),
+            enable_macro_compose=bool(raw.get("enable_macro_compose", d.enable_macro_compose)),
+            macro_top_k=_check_int(raw, "macro_top_k", d.macro_top_k, lo=1, hi=12),
+            macro_min_similarity=_check_float(
+                raw, "macro_min_similarity", d.macro_min_similarity, lo=0.45, hi=0.98
+            ),
+            use_lopo_rerank=bool(raw.get("use_lopo_rerank", d.use_lopo_rerank)),
         )
         loaded.append("memory_params/arc_params.json")
 
@@ -141,6 +151,10 @@ def _evaluate_arc_tasks(
         beam_width=ap.beam_width,
         analogy_top_k=ap.analogy_top_k,
         analogy_min_similarity=ap.analogy_min_similarity,
+        enable_macro_compose=ap.enable_macro_compose,
+        macro_top_k=ap.macro_top_k,
+        macro_min_similarity=ap.macro_min_similarity,
+        use_lopo_rerank=ap.use_lopo_rerank,
     )
     claims: dict[str, dict[str, Any]] = {}
     ep_rows: list[dict[str, Any]] = []
@@ -164,11 +178,26 @@ def _evaluate_arc_tasks(
 
 # Structured bounded Ashby mutation catalogue for governed ARC self-improvement
 _ARC_MUTATION_CATALOGUE: tuple[tuple[str, dict[str, Any]], ...] = (
-    ("depth2_beam8_analogy", {"max_compose_depth": 2, "beam_width": 8, "analogy_top_k": 8, "analogy_min_similarity": 0.60}),
-    ("depth3_beam10_balanced", {"max_compose_depth": 3, "beam_width": 10, "analogy_top_k": 10, "analogy_min_similarity": 0.58}),
-    ("depth3_beam14_wide_transfer", {"max_compose_depth": 3, "beam_width": 14, "analogy_top_k": 12, "analogy_min_similarity": 0.52, "max_motifs": 128}),
-    ("depth3_beam16_deep_sleep", {"max_compose_depth": 3, "beam_width": 16, "analogy_top_k": 14, "analogy_min_similarity": 0.50, "merge_similarity": 0.85, "max_motifs": 128}),
-    ("depth2_high_thresh_pruned", {"max_compose_depth": 2, "beam_width": 6, "analogy_top_k": 4, "analogy_min_similarity": 0.85}),
+    (
+        "depth2_beam6_analogy",
+        {"max_compose_depth": 2, "beam_width": 6, "analogy_top_k": 8, "analogy_min_similarity": 0.68, "enable_macro_compose": False, "use_lopo_rerank": False},
+    ),
+    (
+        "depth2_wake_sleep_macros",
+        {"max_compose_depth": 2, "beam_width": 8, "analogy_top_k": 10, "analogy_min_similarity": 0.62, "enable_macro_compose": True, "macro_top_k": 4, "macro_min_similarity": 0.75},
+    ),
+    (
+        "depth3_beam10_friston_lopo",
+        {"max_compose_depth": 3, "beam_width": 10, "analogy_top_k": 12, "analogy_min_similarity": 0.60, "enable_macro_compose": True, "use_lopo_rerank": True, "max_motifs": 128},
+    ),
+    (
+        "depth3_beam14_wide_transfer",
+        {"max_compose_depth": 3, "beam_width": 14, "analogy_top_k": 14, "analogy_min_similarity": 0.56, "macro_top_k": 5, "macro_min_similarity": 0.72, "merge_similarity": 0.85, "max_motifs": 160},
+    ),
+    (
+        "depth3_beam16_deep_sleep",
+        {"max_compose_depth": 3, "beam_width": 16, "analogy_top_k": 16, "analogy_min_similarity": 0.54, "macro_top_k": 6, "macro_min_similarity": 0.70, "merge_similarity": 0.82, "max_motifs": 192},
+    ),
 )
 
 
@@ -209,7 +238,7 @@ def run_governed_arc_campaign(
     audit_seeds = list(range(len(audit_tasks)))
     seed_task_ids = {str(i): t.task_id for i, t in enumerate(audit_tasks)}
     policy = Policy(
-        run_id="overnight-arc-v010",
+        run_id="overnight-arc-v012",
         audit_seeds=audit_seeds,
         model_pins={},
         audit_backend="arc_agi",
@@ -224,10 +253,17 @@ def run_governed_arc_campaign(
     pub_hex = public_key_hex(key)
     gov = Governor(home, exchange, key)
 
-    # Gen 0 baseline: intentionally start at depth=1 (unary + inductive only) so multi-gen evolution
-    # has clear verifiable compositional headroom to Gen 1..N!
+    # Gen 0 baseline: intentionally start at depth=1 (unary + inductive only, no macro compose / LOPO)
+    # so multi-gen evolution has clear verifiable compositional headroom across Gen 1..N!
     base_har = LoadedArcHarness(
-        arc_params=ArcHarnessParams(max_compose_depth=1, beam_width=4, analogy_top_k=4, analogy_min_similarity=0.80)
+        arc_params=ArcHarnessParams(
+            max_compose_depth=1,
+            beam_width=4,
+            analogy_top_k=2,
+            analogy_min_similarity=0.85,
+            enable_macro_compose=False,
+            use_lopo_rerank=False,
+        )
     )
 
     def _build_memory_for(har: LoadedArcHarness) -> ArcAnalogyMemory:

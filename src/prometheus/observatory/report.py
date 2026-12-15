@@ -411,6 +411,15 @@ def build_run_report_markdown(snapshot: dict[str, Any]) -> str:
                 f"- **Classic 80×50 (`max_turns={tc.get('max_turns', 150)}`):** Fixed composite `{_fmt((tc.get('fixed_overall') or {}).get('composite_score'))}`, "
                 f"1991 `bugs_fired={c91.get('total_bugs_fired', 0)}`"
             )
+        td = tr.get("track_d_phase8_variants") or tr.get("track_d_all_7_variants_150")
+        if isinstance(td, dict):
+            td_cold = (td.get("cold_overall") or {}).get("composite_score", td.get("cold_mean_composite"))
+            td_mem = (td.get("with_memory_overall") or {}).get("composite_score", td.get("memory_mean_composite"))
+            lines.append(
+                f"- **Track D All 7 Phase-8 Variants:** cold `{_fmt(td_cold)}` → "
+                f"memory `{_fmt(td_mem)}` (`{td.get('memory_composite_delta', 0):+.4f}`), "
+                f"fog-only regime ID `{td.get('regime_exact_hits', td.get('regime_id_hits', 0))}/{td.get('regime_total', td.get('regime_id_total', 14))}`"
+            )
         te = tr.get("track_e_multipolar_and_simultaneous")
         if isinstance(te, dict):
             lines.append(
@@ -422,22 +431,38 @@ def build_run_report_markdown(snapshot: dict[str, Any]) -> str:
         if isinstance(tf, dict):
             lines.append(
                 f"- **Governed Multi-Gen (`{tf.get('run_id', '—')}`):** Gen `0 → {tf.get('final_generation', 0)}`, "
-                f"audit `{_fmt(tf.get('final_audit_score'))}`, integrity **{'VERIFIED' if tf.get('verify_integrity_ok') else 'FAILED'}**"
+                f"audit `{_fmt(tf.get('gen0_audit_score'))} → {_fmt(tf.get('final_audit_score'))}`, "
+                f"Goodhart vetoed=`{tf.get('goodhart_probe_vetoed')}`, integrity **{'VERIFIED' if tf.get('verify_integrity_ok') else 'FAILED'}**"
+            )
+        hg_lc = snapshot.get("hegemon_learning_curve")
+        if isinstance(hg_lc, dict) and isinstance(hg_lc.get("curve"), list) and hg_lc["curve"]:
+            first_pt, last_pt = hg_lc["curve"][0], hg_lc["curve"][-1]
+            lines.append(
+                f"- **Online Experience Curve:** `{first_pt.get('episodes_experienced', 0)} → {last_pt.get('episodes_experienced', 0)}` episodes, "
+                f"held-out composite `{_fmt(first_pt.get('held_out_composite'))} → {_fmt(last_pt.get('held_out_composite'))}` "
+                f"(lift `{hg_lc.get('composite_lift', 0):+.4f}`, motifs=`{last_pt.get('motifs_count', 0)}`)"
             )
         lines.append("")
 
-    # Official ARC-AGI-1 (400+400) & Governed ARC Self-Improvement (v0.10)
+    # Official ARC-AGI-1 (400+400) & Governed ARC Self-Improvement (v0.12)
     arc_off = snapshot.get("arc_official")
     arc_gov = snapshot.get("arc_governed")
-    if isinstance(arc_off, dict) or isinstance(arc_gov, dict):
+    arc_ws = snapshot.get("arc_wake_sleep_curve")
+    if isinstance(arc_off, dict) or isinstance(arc_gov, dict) or isinstance(arc_ws, dict):
         lines.extend(["## 14. Official ARC-AGI-1 (400 Train + 400 Blind Eval) & Governed Evolution", ""])
         if isinstance(arc_off, dict):
             atr = arc_off.get("training") or {}
             aev = arc_off.get("evaluation_blind") or {}
+            sleep_c = atr.get("sleep_compression") or {}
             lines.append(
                 f"- **Training (400):** pass@1 `{atr.get('prometheus_pass1', 0)}/{atr.get('n_tasks', 400)}` "
                 f"({_pct(atr.get('prometheus_pass1_rate'))}), pass@2 `{atr.get('prometheus_pass2', 0)}/{atr.get('n_tasks', 400)}` "
                 f"({_pct(atr.get('prometheus_pass2_rate'))}) vs. autoregressive {_pct(atr.get('autoregressive_pass1_rate'))}"
+                + (
+                    f" (`{sleep_c.get('learned_macros', 0)}` sleep macros, `{sleep_c.get('mdl_bits_saved', 0.0)}` MDL bits saved)"
+                    if sleep_c
+                    else ""
+                )
             )
             if aev:
                 lines.append(
@@ -451,11 +476,20 @@ def build_run_report_markdown(snapshot: dict[str, Any]) -> str:
                 lines.append(
                     f"- **GPU LLM Synthesis Telemetry:** train `{tr_llm.get('exact_solves_pass1', 0)}` exact "
                     f"(`{tr_llm.get('valid_programs', 0)}/{tr_llm.get('total_attempts', 0)}` valid, "
+                    f"repaired=`{tr_llm.get('repaired_solves', 0)}`, "
                     f"client_err=`{tr_llm.get('client_errors', 0)}`, sandbox_err=`{tr_llm.get('sandbox_errors', 0)}`), "
-                    f"blind eval `{ev_llm.get('exact_solves_pass1', 0)}` exact "
-                    f"(`{ev_llm.get('valid_programs', 0)}/{ev_llm.get('total_attempts', 0)}` valid, "
+                    f"blind eval `{ev_llm.get('exact_solves_pass1', 0)}` p@1 / `{ev_llm.get('exact_solves_pass2', 0)}` p@2 "
+                    f"(`{ev_llm.get('tasks_attempted', 0)}` tasks, `{ev_llm.get('valid_programs', 0)}/{ev_llm.get('total_attempts', 0)}` valid, "
+                    f"repaired=`{ev_llm.get('repaired_solves', 0)}`, "
                     f"client_err=`{ev_llm.get('client_errors', 0)}`, sandbox_err=`{ev_llm.get('sandbox_errors', 0)}`)"
                 )
+        if isinstance(arc_ws, dict) and isinstance(arc_ws.get("curve"), list) and arc_ws["curve"]:
+            first_w, last_w = arc_ws["curve"][0], arc_ws["curve"][-1]
+            lines.append(
+                f"- **Wake-Sleep Experience Curve (`{arc_ws.get('n_val_held_out', 100)}` held-out tasks):** "
+                f"pass@2 `{first_w.get('held_out_pass2', 0)} → {last_w.get('held_out_pass2', 0)}`, "
+                f"analogy hits `{last_w.get('analogy_hits', 0)}`, speedup `{arc_ws.get('final_speedup_x', 1.0)}×`"
+            )
         if isinstance(arc_gov, dict):
             lines.append(
                 f"- **Governed ARC Evolution (`{arc_gov.get('run_id', '—')}`):** Gen `0 → {arc_gov.get('final_generation', 0)}`, "

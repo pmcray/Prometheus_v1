@@ -191,6 +191,34 @@ _TECH_PRIORITY_BY_GOAL: dict[str, tuple[str, ...]] = {
         "nuclear_power",
         "fusion_power",
     ),
+    "peaceful_wonder": (
+        "bronze_working",
+        "pottery",
+        "ceremonial_burial",
+        "alphabet",
+        "code_of_laws",
+        "masonry",
+        "writing",
+        "monarchy",
+        "literacy",
+    ),
+    "epistemic_probe": (
+        "monarchy",
+        "feudalism",
+        "bronze_working",
+        "masonry",
+        "ceremonial_burial",
+        "code_of_laws",
+        "alphabet",
+        "mathematics",
+        "mysticism",
+        "astronomy",
+        "optics",
+        "map_making",
+        "writing",
+        "literacy",
+        "navigation",
+    ),
 }
 
 
@@ -536,6 +564,8 @@ class HegemonCognitiveAgent:
             goal = "monarchy" if contract.target_advance == "monarchy" else "science"
         elif contract is not None and contract.launch_spaceship:
             goal = "space"
+        elif contract is not None and contract.peaceful_min_score is not None:
+            goal = "peaceful_wonder"
         elif contract is not None and contract.target_techs is not None:
             goal = "science"
         elif belief.map_regime == "singularity":
@@ -546,6 +576,8 @@ class HegemonCognitiveAgent:
             goal = "climate"
         elif belief.map_opponent == "aggressive_conqueror":
             goal = "military"
+        elif contract is None and belief.regime_entropy_bits >= 1.35:
+            goal = "epistemic_probe"
         else:
             goal = "monarchy"
 
@@ -580,8 +612,14 @@ class HegemonCognitiveAgent:
             # High tax to rush-buy spaceship parts with surplus shields/gold
             want_tax = 80 if s_obs.own_disorder_cities == 0 else 60
         elif contract is not None and contract.peaceful_min_score is not None:
-            # High tax to rush-buy granaries/wonders/settlers for rapid score growth
-            want_tax = 80 if s_obs.own_disorder_cities == 0 else 60
+            # Research Bronze Working/Pottery first (0% tax) until a Wonder is available,
+            # then switch to 80% tax to rush-buy a 200-shield Wonder (+20 score!) + granaries.
+            known_t = {str(t).lower() for t in (own_civ.get("known") or [])}
+            has_wonder_tech = bool(known_t & {"bronze_working", "pottery", "masonry", "map_making", "mysticism"})
+            if not has_wonder_tech and s_obs.turn < 25:
+                want_tax = 0
+            else:
+                want_tax = 80 if s_obs.own_disorder_cities == 0 else 60
         elif contract is not None and (contract.target_techs is not None or contract.target_advance is not None):
             want_tax = 0 if s_obs.own_gold >= 20 else 20
         elif belief.map_regime == "singularity":
@@ -674,15 +712,15 @@ class HegemonCognitiveAgent:
         target_n_cities = (
             contract.target_cities
             if (contract is not None and contract.target_cities is not None)
-            else (10 if pacifist else dyn_city_target)
+            else (5 if pacifist else dyn_city_target)
         )
-        max_settlers_active = 3 if (settle_goal or pacifist or (exp_rel + found_rel) >= 2.6) else (1 if (exp_rel + found_rel) < 1.3 else 2)
+        max_settlers_active = 1 if pacifist else (3 if (settle_goal or (exp_rel + found_rel) >= 2.6) else (1 if (exp_rel + found_rel) < 1.3 else 2))
         need_settlers = (
             not city_cap_hit
             and (s_obs.own_cities + s_obs.own_settlers) < target_n_cities
             and (
                 (settle_goal and c_size >= 2 and s_obs.own_settlers < 3)
-                or (pacifist and c_size >= 2 and s_obs.own_settlers < 3)
+                or (pacifist and c_size >= 2 and s_obs.own_settlers < 1 and s_obs.turn <= 45)
                 or (
                     not settle_goal
                     and not pacifist
@@ -716,9 +754,19 @@ class HegemonCognitiveAgent:
                 or (cur_id == "structure" and (ship_counts.get("structure", 0) + ship_counts.get("structural", 0)) >= 3)
             )
         )
+        allow_pacifist_wonder_switch = (
+            pacifist
+            and s_obs.wonder_score == 0
+            and not in_flight_wonders
+            and "wonder" not in cur_b
+            and c_size >= 2
+            and c_shields >= 2
+            and any("wonder" in a for a in city_prods)
+        )
         if (
             not cur_is_forbidden
             and not allow_rex_switch
+            and not allow_pacifist_wonder_switch
             and not space_overbuilt_part
             and cur_shields > 0
             and not (city_threatened and defenders_in_city == 0)
@@ -772,9 +820,10 @@ class HegemonCognitiveAgent:
                     sc -= 40.0
                 elif wid == "singularity_project":
                     sc += 55.0
-                elif pacifist and s_obs.own_cities >= 4 and c_size >= 4 and c_shields >= 4 and s_obs.turn <= 50:
-                    # One strong city builds a wonder (+20 score directly toward PeacefulScore >= 25)
-                    sc += 26.0
+                elif pacifist and not in_flight_wonders and s_obs.wonder_score == 0 and c_size >= 2 and c_shields >= 2:
+                    # Dedicate one productive city to a 200-shield Wonder (+20 score directly toward PeacefulScore >= 25!)
+                    cheap_bonus = 12.0 if wid in ("colossus", "hanging_gardens", "lighthouse", "great_wall") else 0.0
+                    sc += 42.0 + cheap_bonus
                 elif c_size < 4 or c_shields < 4:
                     # Never stall a tiny size 1-3 city on a 200-shield wonder!
                     sc -= 12.0
@@ -862,7 +911,10 @@ class HegemonCognitiveAgent:
                     if space_needs_def and uk in ("artillery", "armor", "cavalry", "cannon"):
                         sc += 45.0
                     elif contract is not None and contract.hold_city_xy is not None:
-                        sc += 20.0
+                        if (int(city.get("x", -1)), int(city.get("y", -1))) == contract.hold_city_xy and defenders_in_city < 2:
+                            sc += 8.0
+                        else:
+                            sc += 20.0
                     elif belief.map_opponent in ("aggressive_conqueror", "seafaring_raider") or s_obs.at_war_rivals > 0:
                         sc += 12.0 * (1.0 if contract is not None else mil_rel)
                     else:
@@ -928,7 +980,7 @@ class HegemonCognitiveAgent:
             if found_a is not None:
                 min_city_d = min((_torus_dist(ux, uy, cx, cy, width=mw, wraps=wraps) for cx, cy, _ in own_cities), default=99)
                 t_here = str(terrain_arr[uy * mw + ux]).lower() if (0 <= uy * mw + ux < len(terrain_arr)) else "plains"
-                pref_spacing = 3 if (contract is not None or found_rel >= 0.85) else 4
+                pref_spacing = 2 if (contract is not None and contract.max_military == 0) else (3 if (contract is not None or found_rel >= 0.85) else 4)
                 want_fast_found = (
                     not own_cities
                     or min_city_d >= pref_spacing
@@ -953,7 +1005,7 @@ class HegemonCognitiveAgent:
             empire_full = len(own_cities) >= (
                 contract.target_cities
                 if (contract is not None and contract.target_cities is not None)
-                else (10 if (contract is not None and contract.max_military == 0) else dyn_cap)
+                else (5 if (contract is not None and contract.max_military == 0) else dyn_cap)
             )
             if at_cap or empire_full:
                 for pref_job in ("irrigate", "road", "mine"):
@@ -1012,7 +1064,7 @@ class HegemonCognitiveAgent:
             )
             hold_here = (
                 (contract is not None and contract.survive_turns is not None)
-                or (contract is not None and contract.hold_city_xy == (ux, uy))
+                or (contract is not None and contract.hold_city_xy == (ux, uy) and allies_here <= 3)
                 or (
                     contract is not None
                     and contract.launch_spaceship
@@ -1043,10 +1095,51 @@ class HegemonCognitiveAgent:
 
             # Determine primary spatial objective for land combat/explorer units
             target_xy: tuple[int, int] | None = None
-            if contract is not None and contract.hold_city_xy is not None:
-                hx, hy = contract.hold_city_xy
+            hold_city_raze_risk = False
+            hold_xy = contract.hold_city_xy if contract is not None else None
+            if hold_xy is not None:
+                hx, hy = hold_xy
+                hold_enemy_city = next(
+                    (c for c in cities if int(c.get("owner", -1)) != player and int(c.get("x", -1)) == hx and int(c.get("y", -1)) == hy),
+                    None,
+                )
+                if hold_enemy_city is not None and int(hold_enemy_city.get("size", 2)) <= 1:
+                    # Civ I / Hegemon anti-raze discipline: capturing a size-1 unwalled city
+                    # destroys it instead of capturing it, which would fail a hold_city contract!
+                    hold_city_raze_risk = True
+                # Prioritize clearing enemy field units outside the fortress first so they
+                # do not retreat inside and drain city population to 0 during siege!
+                field_enemies = [
+                    (ex, ey) for ex, ey, _ in enemy_units if (ex, ey) != (hx, hy)
+                ]
                 if not any(cx == hx and cy == hy for cx, cy, _ in own_cities):
-                    target_xy = (hx, hy)
+                    if field_enemies and any(
+                        _torus_dist(ux, uy, ex, ey, width=mw, wraps=wraps) <= 5 for ex, ey in field_enemies
+                    ):
+                        target_xy = min(
+                            field_enemies,
+                            key=lambda xy: _torus_dist(ux, uy, xy[0], xy[1], width=mw, wraps=wraps),
+                        )
+                    else:
+                        target_xy = (hx, hy)
+                else:
+                    # We already captured hold_city_xy! Reinforce its garrison up to 3 defenders
+                    # so a counterattack cannot recapture and raze a newly captured size-1 city.
+                    garr_at_hold = sum(
+                        1
+                        for u in units
+                        if int(u.get("owner", -1)) == player
+                        and int(u.get("x", -1)) == hx
+                        and int(u.get("y", -1)) == hy
+                        and "settler" not in str(u.get("kind", "")).lower()
+                    )
+                    if garr_at_hold < 3 and (ux, uy) != (hx, hy):
+                        target_xy = (hx, hy)
+                    elif field_enemies:
+                        target_xy = min(
+                            field_enemies,
+                            key=lambda xy: _torus_dist(ux, uy, xy[0], xy[1], width=mw, wraps=wraps),
+                        )
             if target_xy is None and enemy_cities and not is_sea and (ukind in _OFFENSIVE_UNITS or role_scores.get("military", 0.0) >= role_scores.get("explore", 0.0)):
                 target_xy = min(
                     enemy_cities,
@@ -1068,11 +1161,14 @@ class HegemonCognitiveAgent:
                     continue
                 nx, ny = nxt
                 sc = 0.0
-                # Immediate attack on enemy city or unit
-                if any(ex == nx and ey == ny for ex, ey in enemy_cities):
+                # Immediate attack on enemy city or unit (with anti-raze guard for hold_city_xy)
+                if hold_city_raze_risk and hold_xy == (nx, ny):
+                    sc -= 80.0
+                elif any(ex == nx and ey == ny for ex, ey in enemy_cities):
                     sc += 25.0
                 if any(ex == nx and ey == ny for ex, ey, _ in enemy_units):
-                    sc += 14.0 if ukind in _OFFENSIVE_UNITS else 6.0
+                    if not (hold_city_raze_risk and hold_xy == (nx, ny)):
+                        sc += 28.0 if (hold_xy is not None and (nx, ny) != hold_xy) else (14.0 if ukind in _OFFENSIVE_UNITS else 6.0)
 
                 # Advance toward spatial target (border_war fortress or enemy city)
                 if target_xy is not None:
@@ -1536,9 +1632,21 @@ class HegemonCognitiveAgent:
                     continue
 
             # Stage 2c: Government revolution when upgraded government unlocked
+            # Avoid revolution into Monarchy while a pacifist scenario has excess settlers
+            # (Monarchy doubles settler food upkeep to 2/turn, starving tiny cities).
             if not configured_revolution:
                 configured_revolution = True
-                if cur_s_obs.government == "despotism" and cur_s_obs.own_cities >= 1 and cur_s_obs.threatened_cities == 0:
+                pacifist_hold_rev = (
+                    contract is not None
+                    and contract.max_military == 0
+                    and (s_obs.own_settlers >= 2 or s_obs.own_cities < 3)
+                )
+                if (
+                    cur_s_obs.government == "despotism"
+                    and cur_s_obs.own_cities >= 1
+                    and cur_s_obs.threatened_cities == 0
+                    and not pacifist_hold_rev
+                ):
                     own_civ = next(
                         (c for c in (cur_raw_obs.get("civs") or []) if int(c.get("index", -1)) == view.player),
                         {},
@@ -1653,13 +1761,25 @@ class HegemonCognitiveAgent:
                 c_threat = any(
                     _torus_dist(cx, cy, ex, ey, width=mw, wraps=wraps) <= 4 for ex, ey in enemy_coords
                 )
-                urgent_def = c_threat and bprice <= own_gold and (
-                    str(b_obj.get("improvement", "")).lower() == "city_walls"
-                    or str(b_obj.get("unit", "")).lower() in _DEFENSIVE_UNITS
+                urgent_def = (
+                    (c_threat or (contract is not None and contract.hold_city_xy == (cx, cy)))
+                    and bprice <= own_gold
+                    and (
+                        str(b_obj.get("improvement", "")).lower() == "city_walls"
+                        or str(b_obj.get("unit", "")).lower() in _DEFENSIVE_UNITS
+                    )
                 )
                 building_wonder = any("wonder" in (c2.get("building") or {}) for c2 in cities_list)
+                pacifist_saving_for_wonder = (
+                    contract is not None
+                    and contract.max_military == 0
+                    and cur_s_obs.wonder_score == 0
+                    and building_wonder
+                    and "wonder" not in b_obj
+                )
                 urgent_expand = (
-                    (contract is not None and (contract.target_cities is not None or contract.max_military == 0))
+                    not pacifist_saving_for_wonder
+                    and (contract is not None and (contract.target_cities is not None or contract.max_military == 0))
                     and (
                         "wonder" in b_obj
                         or (
@@ -1671,13 +1791,18 @@ class HegemonCognitiveAgent:
                         )
                     )
                     and c_sh > 0
-                    and own_gold >= bprice + 10
+                    and own_gold >= bprice + (0 if "wonder" in b_obj else 10)
                 )
                 econ_rel_b = _rel_role(role_scores, "economy")
                 exp_rel_b = _rel_role(role_scores, "expand")
                 rush_reserve = int(max(12, min(140, round(95.0 / max(0.45, 0.55 * econ_rel_b + 0.45 * exp_rel_b)))))
                 rush_min_sh = 1 if (econ_rel_b + exp_rel_b) >= 2.5 else (8 if (econ_rel_b + exp_rel_b) < 1.3 else 4)
-                if urgent_space or urgent_def or urgent_expand or (c_sh >= rush_min_sh and own_gold >= bprice + rush_reserve):
+                allow_general_rush = (
+                    not pacifist_saving_for_wonder
+                    and c_sh >= rush_min_sh
+                    and own_gold >= bprice + rush_reserve
+                )
+                if urgent_space or urgent_def or urgent_expand or allow_general_rush:
                     buy_a = next(
                         (a for a in legal if a.get("type") == "buy" and int(a.get("city", -1)) == cid),
                         None,
@@ -1710,6 +1835,7 @@ class HegemonCognitiveAgent:
                     contract.max_cities is not None
                     or contract.max_military is not None
                     or contract.survive_turns is not None
+                    or contract.hold_city_xy is not None
                 )
                 if (
                     prefer_mcts

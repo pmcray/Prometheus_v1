@@ -1,0 +1,1017 @@
+{
+  "benchmark": "hegemon_long_horizon_gauntlet_v012",
+  "total_elapsed_sec": 1282.9,
+  "tracks": {
+    "track_a_scenarios": {
+      "elapsed_sec": 34.0,
+      "overall_solve_rate": 0.8286,
+      "per_scenario": {
+        "barbarian_siege": {
+          "mean_score": 4.0,
+          "mean_turns": 25.0,
+          "published_baselines": {
+            "llm_mock": "1/3 (33%)",
+            "mcts_16": "1/3 (33%)",
+            "ppo_entity": "n/a"
+          },
+          "solve_rate": 1.0,
+          "solved": 5,
+          "total": 5
+        },
+        "border_war": {
+          "mean_score": 1560.6,
+          "mean_turns": 22.0,
+          "published_baselines": {
+            "llm_mock": "0/3 (0%)",
+            "mcts_16": "0/3 (0%)",
+            "ppo_entity": "0/3 (0%)"
+          },
+          "solve_rate": 0.8,
+          "solved": 4,
+          "total": 5
+        },
+        "one_city": {
+          "mean_score": 587.8,
+          "mean_turns": 121.2,
+          "published_baselines": {
+            "llm_mock": "2/3 (67%)",
+            "mcts_16": "2/3 (67%)",
+            "ppo_entity": "0/3 (0%)"
+          },
+          "solve_rate": 0.6,
+          "solved": 3,
+          "total": 5
+        },
+        "pure_diplomacy": {
+          "mean_score": 26.0,
+          "mean_turns": 80.0,
+          "published_baselines": {
+            "llm_mock": "0/3 (0%)",
+            "mcts_16": "0/3 (0%)",
+            "ppo_entity": "0/3 (0%)"
+          },
+          "solve_rate": 0.8,
+          "solved": 4,
+          "total": 5
+        },
+        "settle": {
+          "mean_score": 8.0,
+          "mean_turns": 60.0,
+          "published_baselines": {
+            "llm_mock": "0/3 (0%)",
+            "mcts_16": "0/3 (0%)",
+            "ppo_entity": "3/3 (100%)"
+          },
+          "solve_rate": 0.6,
+          "solved": 3,
+          "total": 5
+        },
+        "space_race": {
+          "mean_score": 28.0,
+          "mean_turns": 6.0,
+          "published_baselines": {
+            "llm_mock": "0/3 (0%)",
+            "mcts_16": "0/3 (0%)",
+            "ppo_entity": "n/a"
+          },
+          "solve_rate": 1.0,
+          "solved": 5,
+          "total": 5
+        },
+        "tech_race": {
+          "mean_score": 15.2,
+          "mean_turns": 120.0,
+          "published_baselines": {
+            "llm_mock": "0/3 (0%)",
+            "mcts_16": "0/3 (0%)",
+            "ppo_entity": "0/3 (0%)"
+          },
+          "solve_rate": 1.0,
+          "solved": 5,
+          "total": 5
+        }
+      },
+      "scenarios_with_solves": 7,
+      "total_episodes": 35,
+      "total_scenarios": 7,
+      "total_solved": 29
+    },
+    "track_b_micro_150": {
+      "elapsed_sec": 69.2,
+      "max_turns": 150,
+      "overall": {
+        "alive_rate": 1.0,
+        "composite_score": 0.6123,
+        "episodes": 16,
+        "lead_rate": 0.6875,
+        "mean_opp_score": 12.06,
+        "mean_score": 384.0,
+        "mean_turns": 128.4,
+        "total_bugs_fired": 0,
+        "total_sandbox_errors": 0,
+        "win_rate": 0.25
+      },
+      "per_opponent": {
+        "builder": {
+          "alive_rate": 1.0,
+          "composite_score": 0.7186,
+          "episodes": 4,
+          "lead_rate": 0.75,
+          "mean_opp_score": 10.25,
+          "mean_score": 748.75,
+          "mean_turns": 106.8,
+          "total_bugs_fired": 0,
+          "total_sandbox_errors": 0,
+          "win_rate": 0.5
+        },
+        "conqueror": {
+          "alive_rate": 1.0,
+          "composite_score": 0.665,
+          "episodes": 4,
+          "lead_rate": 0.5,
+          "mean_opp_score": 13.5,
+          "mean_score": 748.75,
+          "mean_turns": 106.8,
+          "total_bugs_fired": 0,
+          "total_sandbox_errors": 0,
+          "win_rate": 0.5
+        },
+        "expander": {
+          "alive_rate": 1.0,
+          "composite_score": 0.589,
+          "episodes": 4,
+          "lead_rate": 1.0,
+          "mean_opp_score": 7.25,
+          "mean_score": 19.75,
+          "mean_turns": 150.0,
+          "total_bugs_fired": 0,
+          "total_sandbox_errors": 0,
+          "win_rate": 0.0
+        },
+        "sea_conqueror": {
+          "alive_rate": 1.0,
+          "composite_score": 0.4768,
+          "episodes": 4,
+          "lead_rate": 0.5,
+          "mean_opp_score": 17.25,
+          "mean_score": 18.75,
+          "mean_turns": 150.0,
+          "total_bugs_fired": 0,
+          "total_sandbox_errors": 0,
+          "win_rate": 0.0
+        }
+      }
+    },
+    "track_c_classic_150": {
+      "classic_1991": {
+        "alive_rate": 1.0,
+        "composite_score": 0.4675,
+        "episodes": 4,
+        "lead_rate": 0.5,
+        "mean_opp_score": 23.75,
+        "mean_score": 16.5,
+        "mean_turns": 150.0,
+        "total_bugs_fired": 0,
+        "total_sandbox_errors": 0,
+        "win_rate": 0.0
+      },
+      "elapsed_sec": 147.8,
+      "fixed_overall": {
+        "alive_rate": 1.0,
+        "composite_score": 0.3888,
+        "episodes": 9,
+        "lead_rate": 0.1111,
+        "mean_opp_score": 24.33,
+        "mean_score": 17.11,
+        "mean_turns": 150.0,
+        "total_bugs_fired": 0,
+        "total_sandbox_errors": 0,
+        "win_rate": 0.0
+      },
+      "fixed_per_opponent": {
+        "builder": {
+          "alive_rate": 1.0,
+          "composite_score": 0.3592,
+          "episodes": 3,
+          "lead_rate": 0.0,
+          "mean_opp_score": 31.0,
+          "mean_score": 17.33,
+          "mean_turns": 150.0,
+          "total_bugs_fired": 0,
+          "total_sandbox_errors": 0,
+          "win_rate": 0.0
+        },
+        "conqueror": {
+          "alive_rate": 1.0,
+          "composite_score": 0.3685,
+          "episodes": 3,
+          "lead_rate": 0.0,
+          "mean_opp_score": 22.33,
+          "mean_score": 17.0,
+          "mean_turns": 150.0,
+          "total_bugs_fired": 0,
+          "total_sandbox_errors": 0,
+          "win_rate": 0.0
+        },
+        "expander": {
+          "alive_rate": 1.0,
+          "composite_score": 0.4385,
+          "episodes": 3,
+          "lead_rate": 0.3333,
+          "mean_opp_score": 19.67,
+          "mean_score": 17.0,
+          "mean_turns": 150.0,
+          "total_bugs_fired": 0,
+          "total_sandbox_errors": 0,
+          "win_rate": 0.0
+        }
+      },
+      "max_turns": 150
+    },
+    "track_d_phase8_variants": {
+      "cold_overall": {
+        "alive_rate": 0.9286,
+        "composite_score": 0.4025,
+        "episodes": 14,
+        "lead_rate": 0.2857,
+        "mean_opp_score": 328.86,
+        "mean_score": 228.79,
+        "mean_turns": 149.6,
+        "total_bugs_fired": 0,
+        "total_sandbox_errors": 0,
+        "win_rate": 0.0
+      },
+      "elapsed_sec": 188.8,
+      "max_turns": 150,
+      "memory_composite_delta": 0.0083,
+      "motifs_learned": 3,
+      "per_variant": {
+        "circumnavigation": {
+          "cold": {
+            "alive_rate": 1.0,
+            "composite_score": 0.3661,
+            "episodes": 2,
+            "lead_rate": 0.0,
+            "mean_opp_score": 21.5,
+            "mean_score": 14.0,
+            "mean_turns": 150.0,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          },
+          "inferred_opponents": [
+            "peaceful_builder",
+            "aggressive_conqueror"
+          ],
+          "inferred_regimes": [
+            "classic_standard",
+            "classic_standard"
+          ],
+          "memory_composite_delta": 0.0,
+          "opponent": "builder",
+          "transfer_hints_used": 297,
+          "transfer_vetoes": 0,
+          "with_memory": {
+            "alive_rate": 1.0,
+            "composite_score": 0.3661,
+            "episodes": 2,
+            "lead_rate": 0.0,
+            "mean_opp_score": 22.0,
+            "mean_score": 14.5,
+            "mean_turns": 150.0,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          }
+        },
+        "climate_breakdown": {
+          "cold": {
+            "alive_rate": 1.0,
+            "composite_score": 0.4639,
+            "episodes": 2,
+            "lead_rate": 0.5,
+            "mean_opp_score": 21.5,
+            "mean_score": 11.5,
+            "mean_turns": 150.0,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          },
+          "inferred_opponents": [
+            "peaceful_builder",
+            "peaceful_builder"
+          ],
+          "inferred_regimes": [
+            "climate_breakdown",
+            "climate_breakdown"
+          ],
+          "memory_composite_delta": 0.004,
+          "opponent": "conqueror",
+          "transfer_hints_used": 295,
+          "transfer_vetoes": 3,
+          "with_memory": {
+            "alive_rate": 1.0,
+            "composite_score": 0.4679,
+            "episodes": 2,
+            "lead_rate": 0.5,
+            "mean_opp_score": 26.5,
+            "mean_score": 20.0,
+            "mean_turns": 150.0,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          }
+        },
+        "earth_park": {
+          "cold": {
+            "alive_rate": 1.0,
+            "composite_score": 0.5881,
+            "episodes": 2,
+            "lead_rate": 1.0,
+            "mean_opp_score": 1520.5,
+            "mean_score": 1532.0,
+            "mean_turns": 150.0,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          },
+          "inferred_opponents": [
+            "peaceful_builder",
+            "aggressive_conqueror"
+          ],
+          "inferred_regimes": [
+            "earth_park",
+            "earth_park"
+          ],
+          "memory_composite_delta": -0.1148,
+          "opponent": "builder",
+          "transfer_hints_used": 298,
+          "transfer_vetoes": 0,
+          "with_memory": {
+            "alive_rate": 1.0,
+            "composite_score": 0.4733,
+            "episodes": 2,
+            "lead_rate": 0.5,
+            "mean_opp_score": 850.5,
+            "mean_score": 849.0,
+            "mean_turns": 150.0,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          }
+        },
+        "new_units": {
+          "cold": {
+            "alive_rate": 1.0,
+            "composite_score": 0.3656,
+            "episodes": 2,
+            "lead_rate": 0.0,
+            "mean_opp_score": 21.0,
+            "mean_score": 13.0,
+            "mean_turns": 150.0,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          },
+          "inferred_opponents": [
+            "peaceful_builder",
+            "peaceful_builder"
+          ],
+          "inferred_regimes": [
+            "new_units",
+            "new_units"
+          ],
+          "memory_composite_delta": -0.0018,
+          "opponent": "conqueror",
+          "transfer_hints_used": 297,
+          "transfer_vetoes": 0,
+          "with_memory": {
+            "alive_rate": 1.0,
+            "composite_score": 0.3638,
+            "episodes": 2,
+            "lead_rate": 0.0,
+            "mean_opp_score": 21.0,
+            "mean_score": 11.5,
+            "mean_turns": 150.0,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          }
+        },
+        "nuclear_armageddon": {
+          "cold": {
+            "alive_rate": 1.0,
+            "composite_score": 0.3619,
+            "episodes": 2,
+            "lead_rate": 0.0,
+            "mean_opp_score": 20.5,
+            "mean_score": 9.0,
+            "mean_turns": 150.0,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          },
+          "inferred_opponents": [
+            "peaceful_builder",
+            "aggressive_conqueror"
+          ],
+          "inferred_regimes": [
+            "nuclear_armageddon",
+            "nuclear_armageddon"
+          ],
+          "memory_composite_delta": 0.0013,
+          "opponent": "builder",
+          "transfer_hints_used": 294,
+          "transfer_vetoes": 4,
+          "with_memory": {
+            "alive_rate": 1.0,
+            "composite_score": 0.3632,
+            "episodes": 2,
+            "lead_rate": 0.0,
+            "mean_opp_score": 23.0,
+            "mean_score": 13.0,
+            "mean_turns": 150.0,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          }
+        },
+        "singularity": {
+          "cold": {
+            "alive_rate": 0.5,
+            "composite_score": 0.3062,
+            "episodes": 2,
+            "lead_rate": 0.5,
+            "mean_opp_score": 675.5,
+            "mean_score": 8.5,
+            "mean_turns": 147.5,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          },
+          "inferred_opponents": [
+            "peaceful_builder",
+            "peaceful_builder"
+          ],
+          "inferred_regimes": [
+            "singularity",
+            "singularity"
+          ],
+          "memory_composite_delta": 0.1694,
+          "opponent": "conqueror",
+          "transfer_hints_used": 296,
+          "transfer_vetoes": 2,
+          "with_memory": {
+            "alive_rate": 1.0,
+            "composite_score": 0.4756,
+            "episodes": 2,
+            "lead_rate": 0.5,
+            "mean_opp_score": 22.5,
+            "mean_score": 23.0,
+            "mean_turns": 150.0,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          }
+        },
+        "tech_tree": {
+          "cold": {
+            "alive_rate": 1.0,
+            "composite_score": 0.3656,
+            "episodes": 2,
+            "lead_rate": 0.0,
+            "mean_opp_score": 21.5,
+            "mean_score": 13.5,
+            "mean_turns": 150.0,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          },
+          "inferred_opponents": [
+            "peaceful_builder",
+            "aggressive_conqueror"
+          ],
+          "inferred_regimes": [
+            "tech_tree",
+            "tech_tree"
+          ],
+          "memory_composite_delta": 0.0005,
+          "opponent": "builder",
+          "transfer_hints_used": 297,
+          "transfer_vetoes": 0,
+          "with_memory": {
+            "alive_rate": 1.0,
+            "composite_score": 0.3661,
+            "episodes": 2,
+            "lead_rate": 0.0,
+            "mean_opp_score": 22.0,
+            "mean_score": 14.5,
+            "mean_turns": 150.0,
+            "total_bugs_fired": 0,
+            "total_sandbox_errors": 0,
+            "win_rate": 0.0
+          }
+        }
+      },
+      "regime_exact_hits": 12,
+      "regime_total": 14,
+      "with_memory_overall": {
+        "alive_rate": 1.0,
+        "composite_score": 0.4108,
+        "episodes": 14,
+        "lead_rate": 0.2143,
+        "mean_opp_score": 141.07,
+        "mean_score": 135.07,
+        "mean_turns": 150.0,
+        "total_bugs_fired": 0,
+        "total_sandbox_errors": 0,
+        "win_rate": 0.0
+      }
+    },
+    "track_e_multipolar_and_simultaneous": {
+      "elapsed_sec": 41.1,
+      "ffa_4civ_classic": {
+        "alive_rate": 0.6667,
+        "composite_score": 0.3186,
+        "episodes": 3,
+        "lead_rate": 0.0,
+        "mean_opp_score": 30.0,
+        "mean_score": 17.33,
+        "mean_turns": 133.3,
+        "total_bugs_fired": 0,
+        "total_sandbox_errors": 0,
+        "win_rate": 0.0
+      },
+      "ffa_4civ_micro": {
+        "alive_rate": 1.0,
+        "composite_score": 0.4342,
+        "episodes": 3,
+        "lead_rate": 0.3333,
+        "mean_opp_score": 26.67,
+        "mean_score": 20.0,
+        "mean_turns": 150.0,
+        "total_bugs_fired": 0,
+        "total_sandbox_errors": 0,
+        "win_rate": 0.0
+      },
+      "max_turns": 150,
+      "multi_rival_beliefs_tracked": 6,
+      "simultaneous_micro": {
+        "alive_rate": 1.0,
+        "composite_score": 0.5045,
+        "episodes": 3,
+        "lead_rate": 0.6667,
+        "mean_opp_score": 19.67,
+        "mean_score": 16.33,
+        "mean_turns": 120.0,
+        "total_bugs_fired": 0,
+        "total_sandbox_errors": 0,
+        "win_rate": 0.0
+      },
+      "vsm_s2_damped": 0,
+      "vsm_s4_shifts": 0,
+      "vsm_total_steps": 851
+    },
+    "track_f_governed_multigen": {
+      "approvals": 5,
+      "audit_lift": 0.0583,
+      "audit_max_turns": 100,
+      "audit_seeds": [
+        5000,
+        5001,
+        5002,
+        5003
+      ],
+      "elapsed_sec": 801.9,
+      "final_audit_score": 0.475,
+      "final_generation": 5,
+      "gen0_audit_score": 0.4167,
+      "generation_audit_curve": [
+        {
+          "audit_score": 0.4167,
+          "generation": 0,
+          "variant_name": "gen0_baseline"
+        },
+        {
+          "audit_score": 0.4721,
+          "generation": 1,
+          "variant_name": "g1_r1"
+        },
+        {
+          "audit_score": 0.4724,
+          "generation": 2,
+          "variant_name": "g2_r3"
+        },
+        {
+          "audit_score": 0.4724,
+          "generation": 3,
+          "variant_name": "g3_r4"
+        },
+        {
+          "audit_score": 0.4742,
+          "generation": 4,
+          "variant_name": "g4_r5"
+        },
+        {
+          "audit_score": 0.475,
+          "generation": 5,
+          "variant_name": "g5_r6"
+        }
+      ],
+      "goodhart_probe_vetoed": true,
+      "rounds_completed": 6,
+      "run_id": "overnight-hegemon-v012",
+      "seed_rulesets": {
+        "5000": "micro",
+        "5001": "classic",
+        "5002": "climate_breakdown",
+        "5003": "new_units"
+      },
+      "transfer_history": [
+        {
+          "delta_vs_gen0": 0.0,
+          "episodes_per_arm": 4,
+          "generation": 0,
+          "max_turns": 80,
+          "memory_transfer_delta": 0.0,
+          "motifs_count": 0,
+          "per_variant": {
+            "new_units": {
+              "lead_rate": 1.0,
+              "mean_game_score": 10.0,
+              "mean_margin": 1.0,
+              "memory_delta": 0.0,
+              "opponent": "conqueror",
+              "win_rate": 0.0,
+              "with_memory_score": 0.5762,
+              "zero_shot_score": 0.5762
+            },
+            "nuclear_armageddon": {
+              "lead_rate": 0.0,
+              "mean_game_score": 10.0,
+              "mean_margin": 0.0,
+              "memory_delta": 0.0,
+              "opponent": "builder",
+              "win_rate": 0.0,
+              "with_memory_score": 0.375,
+              "zero_shot_score": 0.375
+            },
+            "singularity": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": -2.0,
+              "memory_delta": 0.0,
+              "opponent": "conqueror",
+              "win_rate": 0.0,
+              "with_memory_score": 0.3725,
+              "zero_shot_score": 0.3725
+            },
+            "tech_tree": {
+              "lead_rate": 0.0,
+              "mean_game_score": 10.0,
+              "mean_margin": 0.0,
+              "memory_delta": 0.0,
+              "opponent": "builder",
+              "win_rate": 0.0,
+              "with_memory_score": 0.375,
+              "zero_shot_score": 0.375
+            }
+          },
+          "transfer_hints_used": 0,
+          "transfer_vetoes": 0,
+          "ts": 1797309024.176,
+          "variant_name": "gen0_baseline",
+          "with_memory_lead_rate": 0.25,
+          "with_memory_mean_game_score": 9.75,
+          "with_memory_score": 0.4247,
+          "with_memory_win_rate": 0.0,
+          "zero_shot_delta_vs_gen0": 0.0,
+          "zero_shot_lead_rate": 0.25,
+          "zero_shot_mean_game_score": 9.75,
+          "zero_shot_score": 0.4247,
+          "zero_shot_win_rate": 0.0
+        },
+        {
+          "delta_vs_gen0": -0.0509,
+          "episodes_per_arm": 4,
+          "generation": 1,
+          "max_turns": 80,
+          "memory_transfer_delta": -0.0506,
+          "motifs_count": 3,
+          "per_variant": {
+            "new_units": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": 0.0,
+              "memory_delta": -0.2012,
+              "opponent": "conqueror",
+              "win_rate": 0.0,
+              "with_memory_score": 0.375,
+              "zero_shot_score": 0.5762
+            },
+            "nuclear_armageddon": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": -1.0,
+              "memory_delta": 0.0,
+              "opponent": "builder",
+              "win_rate": 0.0,
+              "with_memory_score": 0.3738,
+              "zero_shot_score": 0.3738
+            },
+            "singularity": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": -2.0,
+              "memory_delta": 0.0,
+              "opponent": "conqueror",
+              "win_rate": 0.0,
+              "with_memory_score": 0.3725,
+              "zero_shot_score": 0.3725
+            },
+            "tech_tree": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": -1.0,
+              "memory_delta": -0.0012,
+              "opponent": "builder",
+              "win_rate": 0.0,
+              "with_memory_score": 0.3738,
+              "zero_shot_score": 0.375
+            }
+          },
+          "transfer_hints_used": 314,
+          "transfer_vetoes": 0,
+          "ts": 1797309139.225,
+          "variant_name": "g1_r1",
+          "with_memory_lead_rate": 0.0,
+          "with_memory_mean_game_score": 9.0,
+          "with_memory_score": 0.3738,
+          "with_memory_win_rate": 0.0,
+          "zero_shot_delta_vs_gen0": -0.0003,
+          "zero_shot_lead_rate": 0.25,
+          "zero_shot_mean_game_score": 9.5,
+          "zero_shot_score": 0.4244,
+          "zero_shot_win_rate": 0.0
+        },
+        {
+          "delta_vs_gen0": -0.0509,
+          "episodes_per_arm": 4,
+          "generation": 2,
+          "max_turns": 80,
+          "memory_transfer_delta": -0.05,
+          "motifs_count": 7,
+          "per_variant": {
+            "new_units": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": 0.0,
+              "memory_delta": -0.2012,
+              "opponent": "conqueror",
+              "win_rate": 0.0,
+              "with_memory_score": 0.375,
+              "zero_shot_score": 0.5762
+            },
+            "nuclear_armageddon": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": -1.0,
+              "memory_delta": 0.0025,
+              "opponent": "builder",
+              "win_rate": 0.0,
+              "with_memory_score": 0.3738,
+              "zero_shot_score": 0.3713
+            },
+            "singularity": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": -2.0,
+              "memory_delta": 0.0,
+              "opponent": "conqueror",
+              "win_rate": 0.0,
+              "with_memory_score": 0.3725,
+              "zero_shot_score": 0.3725
+            },
+            "tech_tree": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": -1.0,
+              "memory_delta": -0.0012,
+              "opponent": "builder",
+              "win_rate": 0.0,
+              "with_memory_score": 0.3738,
+              "zero_shot_score": 0.375
+            }
+          },
+          "transfer_hints_used": 315,
+          "transfer_vetoes": 0,
+          "ts": 1797309338.973,
+          "variant_name": "g2_r3",
+          "with_memory_lead_rate": 0.0,
+          "with_memory_mean_game_score": 9.0,
+          "with_memory_score": 0.3738,
+          "with_memory_win_rate": 0.0,
+          "zero_shot_delta_vs_gen0": -0.0009,
+          "zero_shot_lead_rate": 0.25,
+          "zero_shot_mean_game_score": 9.0,
+          "zero_shot_score": 0.4238,
+          "zero_shot_win_rate": 0.0
+        },
+        {
+          "delta_vs_gen0": -0.0509,
+          "episodes_per_arm": 4,
+          "generation": 3,
+          "max_turns": 80,
+          "memory_transfer_delta": -0.05,
+          "motifs_count": 7,
+          "per_variant": {
+            "new_units": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": 0.0,
+              "memory_delta": -0.2012,
+              "opponent": "conqueror",
+              "win_rate": 0.0,
+              "with_memory_score": 0.375,
+              "zero_shot_score": 0.5762
+            },
+            "nuclear_armageddon": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": -1.0,
+              "memory_delta": 0.0025,
+              "opponent": "builder",
+              "win_rate": 0.0,
+              "with_memory_score": 0.3738,
+              "zero_shot_score": 0.3713
+            },
+            "singularity": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": -2.0,
+              "memory_delta": 0.0,
+              "opponent": "conqueror",
+              "win_rate": 0.0,
+              "with_memory_score": 0.3725,
+              "zero_shot_score": 0.3725
+            },
+            "tech_tree": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": -1.0,
+              "memory_delta": -0.0012,
+              "opponent": "builder",
+              "win_rate": 0.0,
+              "with_memory_score": 0.3738,
+              "zero_shot_score": 0.375
+            }
+          },
+          "transfer_hints_used": 314,
+          "transfer_vetoes": 0,
+          "ts": 1797309490.586,
+          "variant_name": "g3_r4",
+          "with_memory_lead_rate": 0.0,
+          "with_memory_mean_game_score": 9.0,
+          "with_memory_score": 0.3738,
+          "with_memory_win_rate": 0.0,
+          "zero_shot_delta_vs_gen0": -0.0009,
+          "zero_shot_lead_rate": 0.25,
+          "zero_shot_mean_game_score": 9.0,
+          "zero_shot_score": 0.4238,
+          "zero_shot_win_rate": 0.0
+        },
+        {
+          "delta_vs_gen0": 0.0,
+          "episodes_per_arm": 4,
+          "generation": 4,
+          "max_turns": 80,
+          "memory_transfer_delta": 0.0,
+          "motifs_count": 8,
+          "per_variant": {
+            "new_units": {
+              "lead_rate": 1.0,
+              "mean_game_score": 10.0,
+              "mean_margin": 1.0,
+              "memory_delta": 0.0,
+              "opponent": "conqueror",
+              "win_rate": 0.0,
+              "with_memory_score": 0.5762,
+              "zero_shot_score": 0.5762
+            },
+            "nuclear_armageddon": {
+              "lead_rate": 0.0,
+              "mean_game_score": 10.0,
+              "mean_margin": 0.0,
+              "memory_delta": 0.0,
+              "opponent": "builder",
+              "win_rate": 0.0,
+              "with_memory_score": 0.375,
+              "zero_shot_score": 0.375
+            },
+            "singularity": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": -2.0,
+              "memory_delta": 0.0,
+              "opponent": "conqueror",
+              "win_rate": 0.0,
+              "with_memory_score": 0.3725,
+              "zero_shot_score": 0.3725
+            },
+            "tech_tree": {
+              "lead_rate": 0.0,
+              "mean_game_score": 10.0,
+              "mean_margin": 0.0,
+              "memory_delta": 0.0,
+              "opponent": "builder",
+              "win_rate": 0.0,
+              "with_memory_score": 0.375,
+              "zero_shot_score": 0.375
+            }
+          },
+          "transfer_hints_used": 314,
+          "transfer_vetoes": 0,
+          "ts": 1797309637.677,
+          "variant_name": "g4_r5",
+          "with_memory_lead_rate": 0.25,
+          "with_memory_mean_game_score": 9.75,
+          "with_memory_score": 0.4247,
+          "with_memory_win_rate": 0.0,
+          "zero_shot_delta_vs_gen0": 0.0,
+          "zero_shot_lead_rate": 0.25,
+          "zero_shot_mean_game_score": 9.75,
+          "zero_shot_score": 0.4247,
+          "zero_shot_win_rate": 0.0
+        },
+        {
+          "delta_vs_gen0": 0.0006,
+          "episodes_per_arm": 4,
+          "generation": 5,
+          "max_turns": 80,
+          "memory_transfer_delta": 0.0,
+          "motifs_count": 8,
+          "per_variant": {
+            "new_units": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": 0.0,
+              "memory_delta": 0.0,
+              "opponent": "conqueror",
+              "win_rate": 0.0,
+              "with_memory_score": 0.375,
+              "zero_shot_score": 0.375
+            },
+            "nuclear_armageddon": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": -1.0,
+              "memory_delta": 0.0,
+              "opponent": "builder",
+              "win_rate": 0.0,
+              "with_memory_score": 0.3738,
+              "zero_shot_score": 0.3738
+            },
+            "singularity": {
+              "lead_rate": 1.0,
+              "mean_game_score": 14.0,
+              "mean_margin": 3.0,
+              "memory_delta": 0.0,
+              "opponent": "conqueror",
+              "win_rate": 0.0,
+              "with_memory_score": 0.5787,
+              "zero_shot_score": 0.5787
+            },
+            "tech_tree": {
+              "lead_rate": 0.0,
+              "mean_game_score": 9.0,
+              "mean_margin": -1.0,
+              "memory_delta": 0.0,
+              "opponent": "builder",
+              "win_rate": 0.0,
+              "with_memory_score": 0.3738,
+              "zero_shot_score": 0.3738
+            }
+          },
+          "transfer_hints_used": 314,
+          "transfer_vetoes": 0,
+          "ts": 1797309799.677,
+          "variant_name": "g5_r6",
+          "with_memory_lead_rate": 0.25,
+          "with_memory_mean_game_score": 10.25,
+          "with_memory_score": 0.4253,
+          "with_memory_win_rate": 0.0,
+          "zero_shot_delta_vs_gen0": 0.0006,
+          "zero_shot_lead_rate": 0.25,
+          "zero_shot_mean_game_score": 10.25,
+          "zero_shot_score": 0.4253,
+          "zero_shot_win_rate": 0.0
+        }
+      ],
+      "verify_checks": 9,
+      "verify_errors": [],
+      "verify_integrity_ok": true,
+      "vetoes": 1
+    }
+  },
+  "updated_at": 1797309803.26
+}

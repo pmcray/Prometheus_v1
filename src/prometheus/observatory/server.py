@@ -79,7 +79,9 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
     vs_tr = snap.get("vs_transformer") or {}
     mundaneum = snap.get("mundaneum") or {}
     hg_gauntlet = snap.get("hegemon_gauntlet") or {}
+    hg_lc = snap.get("hegemon_learning_curve") or {}
     arc_official = snap.get("arc_official") or {}
+    arc_ws_lc = snap.get("arc_wake_sleep_curve") or {}
     arc_governed = snap.get("arc_governed") or {}
     ep_series = snap.get("episode_series") or {}
     cp_series = snap.get("checkpoint_series") or []
@@ -778,6 +780,7 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
         ta = tr.get("track_a_scenarios") or {}
         tb = tr.get("track_b_micro_150") or {}
         tc = tr.get("track_c_classic_150") or {}
+        td = tr.get("track_d_phase8_variants") or tr.get("track_d_all_7_variants_150") or {}
         te = tr.get("track_e_multipolar_and_simultaneous") or {}
         tf = tr.get("track_f_governed_multigen") or {}
         sc_rows = []
@@ -790,35 +793,109 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
                 f"<td>{_esc(srow.get('mean_score', 0))}</td>"
                 "</tr>"
             )
+        hg_lc_svg = ""
+        hg_pts = hg_lc.get("curve") if isinstance(hg_lc, dict) else None
+        if isinstance(hg_pts, list) and len(hg_pts) >= 2:
+            hg_lc_svg = (
+                '<div class="chart-grid" style="margin:10px 0">'
+                + render_svg_line_chart(
+                    [
+                        {
+                            "name": "Held-Out Composite",
+                            "color": "#38bdf8",
+                            "values": [float(p.get("held_out_composite", 0.0)) for p in hg_pts],
+                        },
+                        {
+                            "name": "Held-Out Lead Rate",
+                            "color": "#34d399",
+                            "dashed": True,
+                            "values": [float(p.get("held_out_lead_rate", 0.0)) for p in hg_pts],
+                        },
+                    ],
+                    title="Hegemon Online Experience Curve (Unseen Phase-8 Variants)",
+                    y_min=0.0,
+                    y_max=1.0,
+                )
+                + "</div>"
+            )
+        td_row = ""
+        if td:
+            td_cold = (td.get("cold_overall") or {}).get("composite_score", td.get("cold_mean_composite", 0))
+            td_mem = (td.get("with_memory_overall") or {}).get("composite_score", td.get("memory_mean_composite", 0))
+            td_row = (
+                f'<div class="kv"><span class="muted">Track D 7-Variant Memory / Regime ID</span>'
+                f'<span>{_esc(td_cold)} → {_esc(td_mem)} '
+                f'({_esc(td.get("regime_exact_hits", td.get("regime_id_hits", 0)))}/{_esc(td.get("regime_total", td.get("regime_id_total", 14)))} fog ID)</span></div>'
+            )
         hg_gauntlet_section = (
             '<div class="card">'
-            f'<h2>Hegemon Long-Horizon Gauntlet (v0.10) '
+            f'<h2>Hegemon Long-Horizon Gauntlet (v0.10) &amp; Learning Curve '
             f'<span class="pill ok">{_esc(ta.get("total_solved", 0))}/{_esc(ta.get("total_episodes", 0))} scenarios</span></h2>'
             '<div class="grid" style="margin-bottom:8px"><div>'
             f'<div class="kv"><span class="muted">Micro 150t lead / alive</span><span>{_fmt_pct((tb.get("overall") or {}).get("lead_rate"))} / {_fmt_pct((tb.get("overall") or {}).get("alive_rate"))}</span></div>'
             f'<div class="kv"><span class="muted">Classic 1991 bugs_fired</span><span>{_esc((tc.get("classic_1991") or {}).get("total_bugs_fired", 0))}</span></div>'
+            f'{td_row}'
             '</div><div>'
             f'<div class="kv"><span class="muted">4-Civ FFA / Sim alive</span><span>{_fmt_pct((te.get("ffa_4civ_micro") or {}).get("alive_rate"))} / {_fmt_pct((te.get("simultaneous_micro") or {}).get("alive_rate"))}</span></div>'
-            f'<div class="kv"><span class="muted">Governed Multi-Gen</span><span>Gen 0 → {_esc(tf.get("final_generation", 0))} ({"VERIFIED" if tf.get("verify_integrity_ok") else "PENDING"})</span></div>'
+            f'<div class="kv"><span class="muted">Governed Multi-Gen</span><span>Gen 0 → {_esc(tf.get("final_generation", 0))} ({_esc(tf.get("gen0_audit_score", "—"))} → {_esc(tf.get("final_audit_score", "—"))}, {"VERIFIED" if tf.get("verify_integrity_ok") else "PENDING"})</span></div>'
             '</div></div>'
+            f'{hg_lc_svg}'
             '<table><thead><tr><th>Scenario</th><th>Solved</th><th>Mean Turns</th><th>Mean Score</th></tr></thead>'
             f'<tbody>{"".join(sc_rows)}</tbody></table>'
             '</div>'
         )
 
-    # Optional Official ARC-AGI-1 & Governed Evolution card (v0.10)
+    # Optional Official ARC-AGI-1 & Governed Evolution card (v0.12)
     arc_v010_section = ""
-    if arc_official or arc_governed:
+    if arc_official or arc_governed or arc_ws_lc:
         atr = arc_official.get("training") or {}
         aev = arc_official.get("evaluation_blind") or {}
         tr_llm = atr.get("llm_telemetry") or {}
         ev_llm = aev.get("llm_telemetry") or {}
+        sleep_c = atr.get("sleep_compression") or {}
         llm_row = ""
         if tr_llm.get("total_attempts") or ev_llm.get("total_attempts"):
+            cold_p2 = int(aev.get("prometheus_cold_pass2", 0) or 0)
+            tr_p2 = int(aev.get("prometheus_transfer_pass2", 0) or 0)
+            gpu_lift = tr_p2 - cold_p2
             llm_row = (
-                f'<div class="kv"><span class="muted">GPU LLM synth (train / eval)</span>'
-                f'<span>{_esc(tr_llm.get("exact_solves_pass1", 0))} exact ({_esc(tr_llm.get("valid_programs", 0))}/{_esc(tr_llm.get("total_attempts", 0))} valid) / '
-                f'{_esc(ev_llm.get("exact_solves_pass1", 0))} exact ({_esc(ev_llm.get("valid_programs", 0))}/{_esc(ev_llm.get("total_attempts", 0))} valid)</span></div>'
+                f'<div class="kv"><span class="muted">GPU LLM synth (eval tasks / valid / repaired)</span>'
+                f'<span>{_esc(ev_llm.get("tasks_attempted", 0))} tasks &middot; '
+                f'{_esc(ev_llm.get("valid_programs", 0))}/{_esc(ev_llm.get("total_attempts", 0))} valid &middot; '
+                f'<strong>{_esc(ev_llm.get("exact_solves_pass1", 0))} p@1 / {_esc(ev_llm.get("exact_solves_pass2", 0))} p@2</strong> '
+                f'(repaired={_esc(ev_llm.get("repaired_solves", 0))}, lift={gpu_lift:+d}, '
+                f'err={_esc(ev_llm.get("client_errors", 0))}c/{_esc(ev_llm.get("sandbox_errors", 0))}s)</span></div>'
+            )
+        sleep_row = ""
+        if sleep_c:
+            sleep_row = (
+                f'<div class="kv"><span class="muted">Wake-Sleep Macros / MDL Saved</span>'
+                f'<span>{_esc(sleep_c.get("learned_macros", 0))} macros &middot; {_esc(sleep_c.get("mdl_bits_saved", 0.0))} bits</span></div>'
+            )
+        arc_ws_svg = ""
+        ws_pts = arc_ws_lc.get("curve") if isinstance(arc_ws_lc, dict) else None
+        if isinstance(ws_pts, list) and len(ws_pts) >= 2:
+            arc_ws_svg = (
+                '<div class="chart-grid" style="margin-top:10px">'
+                + render_svg_line_chart(
+                    [
+                        {
+                            "name": "Held-Out pass@2 (%)",
+                            "color": "#10b981",
+                            "values": [round(100.0 * float(p.get("held_out_pass2_rate", 0.0)), 2) for p in ws_pts],
+                        },
+                        {
+                            "name": "Analogy Hits",
+                            "color": "#22d3ee",
+                            "dashed": True,
+                            "values": [float(p.get("analogy_hits", 0)) for p in ws_pts],
+                        },
+                    ],
+                    title="ARC-AGI-1 Wake-Sleep Learning Curve (100 Held-Out Tasks)",
+                    y_min=0.0,
+                    y_max=None,
+                )
+                + "</div>"
             )
         arc_v010_section = (
             '<div class="card">'
@@ -830,8 +907,10 @@ def render_dashboard_html(snap: dict[str, Any], *, refresh_s: int | None = 30) -
             f'{llm_row}'
             '</div><div>'
             f'<div class="kv"><span class="muted">Wake-Sleep speedup / hits</span><span>{_esc(aev.get("transfer_search_speedup_x", 1.0))}× / {_esc(aev.get("transfer_analogy_hits", 0))}</span></div>'
+            f'{sleep_row}'
             f'<div class="kv"><span class="muted">Governed ARC Gen / Audit</span><span>Gen 0 → {_esc(arc_governed.get("final_generation", 0))} ({_fmt_pct(arc_governed.get("gen0_audit_score"))} → {_fmt_pct(arc_governed.get("final_audit_score"))})</span></div>'
             '</div></div>'
+            f'{arc_ws_svg}'
             '</div>'
         )
 
