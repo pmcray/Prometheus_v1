@@ -1,0 +1,2476 @@
+{
+  "ruleset": "micro",
+  "fixed": false,
+  "max_turns": 150,
+  "seeds": [
+    100000,
+    100001,
+    100002,
+    100003,
+    100004
+  ],
+  "standings": [
+    {
+      "agent": "micro_entity_final.zip",
+      "elo": 1871.0,
+      "games": 50,
+      "wins": 37.5,
+      "win_rate": 0.75,
+      "mean_score": 25.1
+    },
+    {
+      "agent": "conqueror",
+      "elo": 1839.8,
+      "games": 50,
+      "wins": 35.5,
+      "win_rate": 0.71,
+      "mean_score": 303.0
+    },
+    {
+      "agent": "builder",
+      "elo": 1752.1,
+      "games": 50,
+      "wins": 29.5,
+      "win_rate": 0.59,
+      "mean_score": 114.5
+    },
+    {
+      "agent": "sea_conqueror",
+      "elo": 1695.6,
+      "games": 50,
+      "wins": 25.5,
+      "win_rate": 0.51,
+      "mean_score": 46.7
+    },
+    {
+      "agent": "prometheus_v012",
+      "elo": 1555.3,
+      "games": 50,
+      "wins": 16.0,
+      "win_rate": 0.32,
+      "mean_score": 99.6
+    },
+    {
+      "agent": "expander",
+      "elo": 1368.4,
+      "games": 50,
+      "wins": 6.0,
+      "win_rate": 0.12,
+      "mean_score": 8.6
+    }
+  ],
+  "games": [
+    {
+      "seat0": "expander",
+      "seat1": "builder",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        19,
+        15
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.141,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "expander",
+      "seed": 100000,
+      "turns": 37,
+      "scores": [
+        1532,
+        0
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.034,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "expander",
+      "seat1": "builder",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        10,
+        17
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.135,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "expander",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        16,
+        14
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.128,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "builder",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        4,
+        47
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.202,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "expander",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        7
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.113,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "builder",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        17,
+        21
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.169,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "expander",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        22,
+        9
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.126,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "builder",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        10,
+        45
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.127,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "expander",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        36,
+        1
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.149,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "conqueror",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        11,
+        19
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.189,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "expander",
+      "seed": 100000,
+      "turns": 37,
+      "scores": [
+        1532,
+        0
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.038,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "expander",
+      "seat1": "conqueror",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        10,
+        21
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.146,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "expander",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        56,
+        14
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.138,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "conqueror",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        4,
+        16
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.178,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "expander",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        7
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.138,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "conqueror",
+      "seed": 100003,
+      "turns": 147,
+      "scores": [
+        0,
+        1331
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.18,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "expander",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        20,
+        6
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.121,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "conqueror",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        10,
+        46
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.109,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "expander",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        32,
+        1
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.195,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "sea_conqueror",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        22,
+        13
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.124,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "expander",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        23,
+        4
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.237,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "sea_conqueror",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        10,
+        20
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.111,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "expander",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        20,
+        14
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.147,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "sea_conqueror",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        4,
+        11
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.087,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "expander",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        7
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.102,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "sea_conqueror",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        11,
+        20
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.179,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "expander",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        19,
+        8
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.133,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "sea_conqueror",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        10,
+        45
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.121,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "expander",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        28,
+        1
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.142,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        20,
+        38
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 7.047,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "expander",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        42,
+        16
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 4.451,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        10,
+        24
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 6.39,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "expander",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        30,
+        14
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 8.756,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        4,
+        26
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 7.526,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "expander",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        20,
+        7
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 7.171,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        13,
+        24
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 5.804,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "expander",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        28,
+        5
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 8.383,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        10,
+        20
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 6.189,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "expander",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        53,
+        1
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 6.125,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "prometheus_v012",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        15,
+        18
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 6.291,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "expander",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        21,
+        14
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 6.936,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "prometheus_v012",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        10,
+        22
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 9.378,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "expander",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        15,
+        14
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 4.975,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "prometheus_v012",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        4,
+        14
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 8.245,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "expander",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        6,
+        9
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 2.763,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "prometheus_v012",
+      "seed": 100003,
+      "turns": 73,
+      "scores": [
+        0,
+        1468
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 1.616,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "expander",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        13,
+        8
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 4.964,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "expander",
+      "seat1": "prometheus_v012",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        10,
+        7
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 1.986,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "expander",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        19,
+        1
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 13.102,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "conqueror",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        27,
+        15
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.204,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "builder",
+      "seed": 100000,
+      "turns": 80,
+      "scores": [
+        1457,
+        0
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.055,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "builder",
+      "seat1": "conqueror",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        16,
+        21
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.183,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "builder",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        56,
+        17
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.158,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "conqueror",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        16
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.159,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "builder",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        48
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.244,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "conqueror",
+      "seed": 100003,
+      "turns": 132,
+      "scores": [
+        0,
+        1359
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.127,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "builder",
+      "seed": 100003,
+      "turns": 130,
+      "scores": [
+        1363,
+        0
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.125,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "builder",
+      "seat1": "conqueror",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        34,
+        46
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.157,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "builder",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        32,
+        45
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.189,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "sea_conqueror",
+      "seed": 100000,
+      "turns": 42,
+      "scores": [
+        1522,
+        0
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.032,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "builder",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        27,
+        5
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.178,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "sea_conqueror",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        16,
+        20
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.155,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "builder",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        20,
+        17
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.167,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "sea_conqueror",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        11
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.112,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "builder",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        47
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.201,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "sea_conqueror",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        26,
+        20
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.168,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "builder",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        19,
+        21
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.131,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "sea_conqueror",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        32,
+        45
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.14,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "builder",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        28,
+        45
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.15,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100000,
+      "turns": 37,
+      "scores": [
+        1531,
+        0
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.724,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "builder",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        37,
+        21
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 3.898,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        16,
+        24
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.545,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "builder",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        30,
+        17
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.67,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        26
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.238,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "builder",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        20,
+        47
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.282,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        17,
+        24
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 3.498,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "builder",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        35,
+        17
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 3.531,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        36,
+        20
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.205,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "builder",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        30,
+        45
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 4.001,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "prometheus_v012",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        50,
+        16
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 5.552,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "builder",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        16,
+        13
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 6.098,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "prometheus_v012",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        14,
+        22
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 13.968,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "builder",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        15,
+        17
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 7.875,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "prometheus_v012",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        14
+      ],
+      "winners": [
+        0,
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 11.116,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "builder",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        6,
+        13
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 2.797,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "prometheus_v012",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        26,
+        11
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 9.478,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "builder",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        13,
+        23
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 5.558,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "builder",
+      "seat1": "prometheus_v012",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        36,
+        7
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 2.161,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "builder",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        19,
+        45
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 12.68,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "sea_conqueror",
+      "seed": 100000,
+      "turns": 118,
+      "scores": [
+        1398,
+        0
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.211,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "conqueror",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        16,
+        16
+      ],
+      "winners": [
+        0,
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.161,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "sea_conqueror",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        36,
+        20
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.164,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "conqueror",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        20,
+        20
+      ],
+      "winners": [
+        0,
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.236,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "sea_conqueror",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        11
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.128,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "conqueror",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        16
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.159,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "sea_conqueror",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        22,
+        7
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.163,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "conqueror",
+      "seed": 100003,
+      "turns": 144,
+      "scores": [
+        0,
+        1335
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.195,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "sea_conqueror",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        32,
+        45
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.173,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "conqueror",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        28,
+        46
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 0.151,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100000,
+      "turns": 37,
+      "scores": [
+        1531,
+        0
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 0.812,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "conqueror",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        7,
+        20
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 3.801,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        56,
+        24
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.166,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "conqueror",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        30,
+        21
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.449,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        29
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.865,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "conqueror",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        20,
+        16
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 4.19,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        18,
+        23
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 3.325,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "conqueror",
+      "seed": 100003,
+      "turns": 115,
+      "scores": [
+        0,
+        1393
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 2.464,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        32,
+        20
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.32,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "conqueror",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        30,
+        46
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.335,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "prometheus_v012",
+      "seed": 100000,
+      "turns": 138,
+      "scores": [
+        1361,
+        0
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 2.826,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "conqueror",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        5,
+        17
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 4.997,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "prometheus_v012",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        56,
+        22
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 8.992,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "conqueror",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        15,
+        20
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 5.314,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "prometheus_v012",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        14
+      ],
+      "winners": [
+        0,
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 8.619,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "conqueror",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        6,
+        13
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 2.711,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "prometheus_v012",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        20,
+        9
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 14.395,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "conqueror",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        0,
+        23
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 4.71,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "conqueror",
+      "seat1": "prometheus_v012",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        32,
+        7
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.248,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "conqueror",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        19,
+        46
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 16.854,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        21,
+        16
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 3.614,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "sea_conqueror",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        36,
+        13
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 4.445,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        20,
+        24
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.237,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "sea_conqueror",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        32,
+        20
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.827,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        26
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.76,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "sea_conqueror",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        20,
+        11
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.942,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        18,
+        25
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 4.922,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "sea_conqueror",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        37,
+        16
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 4.743,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        28,
+        20
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.289,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "sea_conqueror",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        53,
+        45
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 3.563,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "prometheus_v012",
+      "seed": 100000,
+      "turns": 127,
+      "scores": [
+        1368,
+        0
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 4.741,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "sea_conqueror",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        15,
+        17
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 4.429,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "prometheus_v012",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        20,
+        22
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 8.477,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "sea_conqueror",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        15,
+        20
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 5.343,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "prometheus_v012",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        14,
+        14
+      ],
+      "winners": [
+        0,
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 8.689,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "sea_conqueror",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        6,
+        11
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 2.604,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "prometheus_v012",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        11,
+        12
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 7.137,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "sea_conqueror",
+      "seed": 100003,
+      "turns": 150,
+      "scores": [
+        10,
+        16
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 5.02,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "sea_conqueror",
+      "seat1": "prometheus_v012",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        28,
+        7
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 2.053,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "sea_conqueror",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        19,
+        45
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 12.353,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "prometheus_v012",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        18,
+        28
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 23.177,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100000,
+      "turns": 150,
+      "scores": [
+        12,
+        37
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 18.349,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "prometheus_v012",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        30,
+        22
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 16.318,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100001,
+      "turns": 150,
+      "scores": [
+        15,
+        24
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 11.65,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "prometheus_v012",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        19,
+        14
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 15.357,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100002,
+      "turns": 150,
+      "scores": [
+        6,
+        33
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 7.201,
+      "outcome_for_0": 0.0
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "prometheus_v012",
+      "seed": 100003,
+      "turns": 113,
+      "scores": [
+        0,
+        1403
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": true,
+      "elapsed_s": 14.335,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100003,
+      "turns": 59,
+      "scores": [
+        1493,
+        0
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": true,
+      "elapsed_s": 2.953,
+      "outcome_for_0": 0.5
+    },
+    {
+      "seat0": "micro_entity_final.zip",
+      "seat1": "prometheus_v012",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        53,
+        7
+      ],
+      "winners": [
+        0
+      ],
+      "shared_land": false,
+      "elapsed_s": 6.819,
+      "outcome_for_0": 1.0
+    },
+    {
+      "seat0": "prometheus_v012",
+      "seat1": "micro_entity_final.zip",
+      "seed": 100004,
+      "turns": 150,
+      "scores": [
+        19,
+        20
+      ],
+      "winners": [
+        1
+      ],
+      "shared_land": false,
+      "elapsed_s": 18.095,
+      "outcome_for_0": 0.0
+    }
+  ],
+  "anchors": {
+    "micro_entity_final.zip": 1838.0,
+    "conqueror": 1751.0,
+    "builder": 1740.1,
+    "sea_conqueror": 1723.8,
+    "expander": 1474.0
+  }
+}

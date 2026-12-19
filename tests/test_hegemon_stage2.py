@@ -272,3 +272,49 @@ def test_hegemon_cross_variant_shift_benchmark():
     # Earth Park starts awarding peace points immediately; cognitive agent should detect it!
     ep_earth = rep["target_episodes"][0]
     assert ep_earth["map_regime"] == "earth_park"
+
+
+def test_hegemon_tournament_player_turn_by_turn_and_parity():
+    import hegemon
+    from prometheus.hegemon_adapter import HegemonTournamentPlayer
+
+    har = LoadedHegemonHarness(hegemon_params=HegemonParams(use_mcts=False))
+
+    # 1. Exact state-hash parity between play_view (run_hegemon_episode) and HegemonTournamentPlayer
+    ep = run_hegemon_episode(
+        HegemonCognitiveAgent(harness=har, rng_seed=11),
+        seed=11,
+        ruleset="micro",
+        opponent="builder",
+        max_turns=6,
+        fixed=True,
+        record_actions=True,
+    )
+    rdir = hegemon.rules_path("micro")
+    tmp = hegemon.RawEnv(rdir, ["agent", "idle"], seed=0, max_turns=1)
+    fixes = list(tmp.all_fix_flags())
+    raw = hegemon.RawEnv(rdir, ["agent", "builder"], seed=11, max_turns=6, fixes=fixes)
+    tp = HegemonTournamentPlayer(harness=har, seed=11, max_turns=6)
+    while not raw.done():
+        active = raw.agent()
+        if active is None:
+            break
+        tp.play_turn(raw, player=active)
+    assert int(raw.score(0)) == ep.score
+    assert tp.summary()["turns_observed"] == int(ep.essential_metrics.budget_spent)
+
+    # 2. Head-to-head multi-agent turn alternation (seat 0 vs seat 1 Prometheus)
+    raw2 = hegemon.RawEnv(rdir, ["agent", "agent"], seed=17, max_turns=6, fixes=fixes)
+    p0 = HegemonTournamentPlayer(harness=har, seed=17 * 2 + 1, max_turns=6)
+    p1 = HegemonTournamentPlayer(harness=har, seed=17 * 2 + 2, max_turns=6)
+    players = [p0, p1]
+    guard = 0
+    while not raw2.done() and guard < 60:
+        active = raw2.agent()
+        if active is None:
+            break
+        players[active].play_turn(raw2, player=active)
+        guard += 1
+    assert raw2.done()
+    assert p0.summary()["turns_observed"] >= 5
+    assert p1.summary()["turns_observed"] >= 5

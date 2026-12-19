@@ -25,6 +25,8 @@ from .blanket import (
 from .cognitive_agent import (
     HegemonCognitiveAgent,
     HegemonEpisodeResult,
+    HegemonTournamentPlayer,
+    HegemonTurnSession,
     load_scenario_contract,
     resolve_scenario_path,
     run_hegemon_episode,
@@ -89,6 +91,8 @@ __all__ = [
     "HegemonMultiGenConfig",
     "HegemonMultiGenRunner",
     "HegemonParams",
+    "HegemonTournamentPlayer",
+    "HegemonTurnSession",
     "LoadedHegemonHarness",
     "MotifRecallResult",
     "OPPONENT_ARCHETYPES",

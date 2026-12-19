@@ -1351,6 +1351,21 @@ class HegemonCognitiveAgent:
             )
         return plan
 
+    def start_session(
+        self,
+        *,
+        episode_seed: int = 0,
+        max_actions_per_turn: int = 48,
+        contract: StrategicContract | None = None,
+    ) -> "HegemonTurnSession":
+        """Create a stateful turn-by-turn session for multi-agent / tournament loops."""
+        return HegemonTurnSession(
+            self,
+            episode_seed=episode_seed,
+            max_actions_per_turn=max_actions_per_turn,
+            contract=contract,
+        )
+
     def play_view(
         self,
         view: StrategicWorldView,
@@ -1365,92 +1380,142 @@ class HegemonCognitiveAgent:
         Analogy Transfer, Ashby Sandboxed Strategy Tools, and Stafford Beer's
         Viable System Model (S1–S5) without touching any host-only ground truth.
         """
-        hp = self.harness.hegemon_params
-        rng = random.Random(self.rng_seed * 1000003 + int(episode_seed))
-        self.inference.reset()
-        vsm = ViableSystemOrchestrator(bounds=EssentialBounds())
-
-        history: list[StrategicObservation] = []
-        role_usage: dict[str, float] = {r: 0.0 for r in STRATEGIC_ROLES}
-
-        last_obs_turn = -1
-        prev_obs: StrategicObservation | None = None
-        cur_raw_obs: dict[str, Any] = {}
-        cur_s_obs: StrategicObservation | None = None
-        cur_bel: StrategicBelief = self.inference.belief()
-        actions_taken = 0
-        turns_observed = 0
-        transfer_hints_used = 0
-        transfer_vetoes = 0
-        sandbox_errors = 0
-        llm_calls = 0
-
-        role_scores: dict[str, float] = {r: 1.0 for r in STRATEGIC_ROLES}
-        role_prior_accum: dict[str, float] = {r: 0.0 for r in STRATEGIC_ROLES}
-        prefer_mcts = bool(hp.use_mcts)
-        s3_budget_scale = 1.0
-        cached_tool_overrides: dict[str, float] | None = None
-        cached_tool_mcts: bool | None = None
-        last_tool_turn = -999
-        last_tool_regime = ""
-        last_tool_threat = -1
-
-        # Per-turn anti-spin guards (never loop on non-consuming empire/city config actions!)
-        turn_action_count = 0
-        turn_mcts_count = 0
-        configured_rates = False
-        configured_research = False
-        configured_revolution = False
-        configured_cities: set[int] = set()
-        bought_cities: set[int] = set()
-        unit_step_counts: dict[int, int] = {}
-
+        session = self.start_session(
+            episode_seed=episode_seed,
+            max_actions_per_turn=max_actions_per_turn,
+            contract=contract,
+        )
         is_sim = bool(getattr(view, "is_simultaneous", False))
-
         while not view.done:
             if not is_sim and view.active_agent != view.player:
                 break
+            session.step_turn(view)
+        return session.finalize(view)
 
+
+class HegemonTurnSession:
+    """Stateful per-episode turn runner for :class:`HegemonCognitiveAgent`.
+
+    Preserves Friston beliefs, Beer VSM state, Hofstadter transfer telemetry,
+    sandboxed tool caches, and RNG across individual ``step_turn`` calls so
+    Prometheus can play head-to-head against non-scripted opponents (PPO, MCTS,
+    LLM, human, or another Prometheus agent) in external tournament loops.
+    """
+
+    def __init__(
+        self,
+        agent: HegemonCognitiveAgent,
+        *,
+        episode_seed: int = 0,
+        max_actions_per_turn: int = 48,
+        contract: StrategicContract | None = None,
+    ) -> None:
+        self.agent = agent
+        self.max_actions_per_turn = int(max_actions_per_turn)
+        self.contract = contract
+
+        hp = agent.harness.hegemon_params
+        self.rng = random.Random(agent.rng_seed * 1000003 + int(episode_seed))
+        agent.inference.reset()
+        self.vsm = ViableSystemOrchestrator(bounds=EssentialBounds())
+
+        self.history: list[StrategicObservation] = []
+        self.role_usage: dict[str, float] = {r: 0.0 for r in STRATEGIC_ROLES}
+
+        self.last_obs_turn = -1
+        self.prev_obs: StrategicObservation | None = None
+        self.cur_raw_obs: dict[str, Any] = {}
+        self.cur_s_obs: StrategicObservation | None = None
+        self.cur_bel: StrategicBelief = agent.inference.belief()
+        self.actions_taken = 0
+        self.turns_observed = 0
+        self.transfer_hints_used = 0
+        self.transfer_vetoes = 0
+        self.sandbox_errors = 0
+        self.llm_calls = 0
+
+        self.role_scores: dict[str, float] = {r: 1.0 for r in STRATEGIC_ROLES}
+        self.role_prior_accum: dict[str, float] = {r: 0.0 for r in STRATEGIC_ROLES}
+        self.prefer_mcts = bool(hp.use_mcts)
+        self.s3_budget_scale = 1.0
+        self.cached_tool_overrides: dict[str, float] | None = None
+        self.cached_tool_mcts: bool | None = None
+        self.last_tool_turn = -999
+        self.last_tool_regime = ""
+        self.last_tool_threat = -1
+
+        # Per-turn anti-spin guards (never loop on non-consuming empire/city config actions!)
+        self.turn_action_count = 0
+        self.turn_mcts_count = 0
+        self.configured_rates = False
+        self.configured_research = False
+        self.configured_revolution = False
+        self.configured_cities: set[int] = set()
+        self.bought_cities: set[int] = set()
+        self.unit_step_counts: dict[int, int] = {}
+
+    def step_turn(self, view: StrategicWorldView) -> int:
+        """Execute a single turn (or simultaneous command plan) on *view*."""
+        agent = self.agent
+        hp = agent.harness.hegemon_params
+        contract = self.contract
+        is_sim = bool(getattr(view, "is_simultaneous", False))
+        start_actions = self.actions_taken
+
+        if view.done:
+            return 0
+        if not is_sim and view.active_agent != view.player:
+            return 0
+
+        start_turn = view.turn
+        while not view.done:
+            if not is_sim and view.active_agent != view.player:
+                break
             cur_turn = view.turn
-            if cur_turn != last_obs_turn:
-                last_obs_turn = cur_turn
-                turn_action_count = 0
-                turn_mcts_count = 0
-                configured_rates = False
-                configured_research = False
-                configured_revolution = False
-                configured_cities = set()
-                bought_cities = set()
-                unit_step_counts = {}
+            if cur_turn != start_turn and self.actions_taken > start_actions:
+                break
 
-                cur_raw_obs = view.observation()
-                s_obs = extract_strategic_observation(cur_raw_obs, view.player, prev=prev_obs)
-                prev_obs = s_obs
-                cur_s_obs = s_obs
-                history.append(s_obs)
-                turns_observed += 1
+            if cur_turn != self.last_obs_turn:
+                self.last_obs_turn = cur_turn
+                self.turn_action_count = 0
+                self.turn_mcts_count = 0
+                self.configured_rates = False
+                self.configured_research = False
+                self.configured_revolution = False
+                self.configured_cities = set()
+                self.bought_cities = set()
+                self.unit_step_counts = {}
+
+                self.cur_raw_obs = view.observation()
+                s_obs = extract_strategic_observation(
+                    self.cur_raw_obs, view.player, prev=self.prev_obs
+                )
+                self.prev_obs = s_obs
+                self.cur_s_obs = s_obs
+                self.history.append(s_obs)
+                self.turns_observed += 1
 
                 # 1. Friston Bayesian belief update + surprise
-                self.inference.observe(s_obs)
-                bel = self.inference.belief()
-                cur_bel = bel
-                mean_s, max_s = self.inference.surprise_stats()
+                agent.inference.observe(s_obs)
+                bel = agent.inference.belief()
+                self.cur_bel = bel
+                mean_s, max_s = agent.inference.surprise_stats()
 
                 # 2. Hofstadter structural transfer (with anti-dogmatism surprise veto)
                 boosts: dict[str, float] = {}
-                hint = self.transfer.propose_transfer(
+                hint = agent.transfer.propose_transfer(
                     belief=bel,
-                    history=history,
-                    memory=self.memory,
+                    history=self.history,
+                    memory=agent.memory,
                     mean_surprise=mean_s,
                     max_surprise=max_s,
                 )
                 if hint is not None:
                     if hint.vetoed_by_surprise:
-                        transfer_vetoes += 1
+                        self.transfer_vetoes += 1
                     else:
-                        transfer_hints_used += 1
-                        self.inference.blend_prior(
+                        self.transfer_hints_used += 1
+                        agent.inference.blend_prior(
                             prior_regime_probs=hint.prior_regime_probs,
                             prior_opponent_probs=hint.prior_opponent_probs,
                             weight=min(hp.prior_blend, 0.25 * hint.confidence),
@@ -1460,217 +1525,241 @@ class HegemonCognitiveAgent:
                             boosts[pr] = boosts.get(pr, 0.0) + 0.35
 
                 # 3. Friston EFE role scoring
-                efe_scores = self.inference.score_roles(s_obs, role_boosts=boosts)
-                role_scores = {s.role: s.priority for s in efe_scores}
-                for _rk, _rv in role_scores.items():
-                    if _rk in role_prior_accum:
-                        role_prior_accum[_rk] += max(0.0, float(_rv))
-                prefer_mcts = bool(hp.use_mcts)
+                efe_scores = agent.inference.score_roles(s_obs, role_boosts=boosts)
+                self.role_scores = {s.role: s.priority for s in efe_scores}
+                for _rk, _rv in self.role_scores.items():
+                    if _rk in self.role_prior_accum:
+                        self.role_prior_accum[_rk] += max(0.0, float(_rv))
+                self.prefer_mcts = bool(hp.use_mcts)
 
                 # 4. Beer VSM S1–S5 tick (anti-oscillation S2, budget scaling S3, shift S4, ethos S5)
-                top_role = max(role_scores, key=lambda r: role_scores[r])
+                top_role = max(self.role_scores, key=lambda r: self.role_scores[r])
                 # Normalized progress proxy in [0, 1] strictly from fog-safe own_score
-                prog_score = min(1.0, max(0.0, 0.5 + 0.02 * s_obs.score_delta + 0.002 * s_obs.own_score))
-                vsm_dec = vsm.step(
+                prog_score = min(
+                    1.0, max(0.0, 0.5 + 0.02 * s_obs.score_delta + 0.002 * s_obs.own_score)
+                )
+                vsm_dec = self.vsm.step(
                     UnitTelemetry(
                         unit_id="hegemon_s1",
-                        step_idx=turns_observed,
+                        step_idx=self.turns_observed,
                         strategy_mode=top_role,
                         verified_score=prog_score,
                         mean_surprise=mean_s,
                         mean_confidence=bel.mean_confidence,
-                        budget_fraction=min(1.0, turns_observed / max(1, view.max_turns)),
-                        sandbox_errors=sandbox_errors,
+                        budget_fraction=min(1.0, self.turns_observed / max(1, view.max_turns)),
+                        sandbox_errors=self.sandbox_errors,
                         domain="hegemon",
                     )
                 )
-                if vsm_dec.damped_oscillation and vsm_dec.approved_mode in role_scores:
-                    role_scores[vsm_dec.approved_mode] = max(role_scores.values()) + 0.25
-                s3_budget_scale = float(vsm_dec.allocated_budget_scale)
+                if vsm_dec.damped_oscillation and vsm_dec.approved_mode in self.role_scores:
+                    self.role_scores[vsm_dec.approved_mode] = max(self.role_scores.values()) + 0.25
+                self.s3_budget_scale = float(vsm_dec.allocated_budget_scale)
                 if vsm_dec.s4_directives:
                     # Horizon shock detected: elevate defence & epistemic exploration
-                    role_scores["defend"] = role_scores.get("defend", 1.0) + 0.6
-                    role_scores["explore"] = role_scores.get("explore", 1.0) + 0.4
+                    self.role_scores["defend"] = self.role_scores.get("defend", 1.0) + 0.6
+                    self.role_scores["explore"] = self.role_scores.get("explore", 1.0) + 0.4
 
                 # 5. Optional local vLLM strategic advisor on high entropy
                 if (
                     hp.use_llm_advisor
-                    and self.client is not None
-                    and llm_calls < hp.max_llm_calls_per_episode
+                    and agent.client is not None
+                    and self.llm_calls < hp.max_llm_calls_per_episode
                     and bel.entropy_bits >= hp.llm_entropy_trigger_bits
                 ):
-                    llm_calls += 1
-                    adv_role = self._consult_llm_advisor(view, bel)
+                    self.llm_calls += 1
+                    adv_role = agent._consult_llm_advisor(view, bel)
                     if adv_role is not None:
-                        role_scores[adv_role] = role_scores.get(adv_role, 1.0) + 1.5
+                        self.role_scores[adv_role] = self.role_scores.get(adv_role, 1.0) + 1.5
 
                 # 6. Optional sandboxed Python strategy hook (harness/tools/strategy.py)
                 # Refresh on turn 1, every 5 turns, or immediately on regime/threat change.
-                if hp.use_tool_hook and self.harness.tool_source:
+                if hp.use_tool_hook and agent.harness.tool_source:
                     need_tool_refresh = (
-                        cached_tool_overrides is None
-                        or (turns_observed - last_tool_turn) >= 5
-                        or bel.map_regime != last_tool_regime
-                        or int(s_obs.threatened_cities) != last_tool_threat
+                        self.cached_tool_overrides is None
+                        or (self.turns_observed - self.last_tool_turn) >= 5
+                        or bel.map_regime != self.last_tool_regime
+                        or int(s_obs.threatened_cities) != self.last_tool_threat
                     )
                     if need_tool_refresh:
-                        last_tool_turn = turns_observed
-                        last_tool_regime = bel.map_regime
-                        last_tool_threat = int(s_obs.threatened_cities)
+                        self.last_tool_turn = self.turns_observed
+                        self.last_tool_regime = bel.map_regime
+                        self.last_tool_threat = int(s_obs.threatened_cities)
                         t_in = {
                             "observation": s_obs.to_summary_dict(),
                             "belief": bel.to_summary_dict(),
-                            "role_scores": dict(role_scores),
+                            "role_scores": dict(self.role_scores),
                         }
-                        tres = run_harness_tool(self.harness.tool_source, t_in)
+                        tres = run_harness_tool(agent.harness.tool_source, t_in)
                         if tres.error:
-                            sandbox_errors += 1
-                            cached_tool_overrides = {}
-                            cached_tool_mcts = None
+                            self.sandbox_errors += 1
+                            self.cached_tool_overrides = {}
+                            self.cached_tool_mcts = None
                         elif isinstance(tres.return_value, dict):
                             parsed_rs: dict[str, float] = {}
                             new_rs = tres.return_value.get("role_scores")
                             if isinstance(new_rs, dict):
                                 for k, v in new_rs.items():
-                                    if k in STRATEGIC_ROLES and isinstance(v, (int, float)) and not isinstance(v, bool):
+                                    if (
+                                        k in STRATEGIC_ROLES
+                                        and isinstance(v, (int, float))
+                                        and not isinstance(v, bool)
+                                    ):
                                         parsed_rs[k] = max(0.05, min(25.0, float(v)))
-                            cached_tool_overrides = parsed_rs
-                            cached_tool_mcts = (
+                            self.cached_tool_overrides = parsed_rs
+                            self.cached_tool_mcts = (
                                 bool(tres.return_value["prefer_mcts"])
                                 if isinstance(tres.return_value.get("prefer_mcts"), bool)
                                 else None
                             )
-                    if cached_tool_overrides:
-                        for k, v in cached_tool_overrides.items():
-                            role_scores[k] = v
-                    if cached_tool_mcts is not None:
-                        prefer_mcts = cached_tool_mcts and bool(hp.use_mcts)
+                    if self.cached_tool_overrides:
+                        for k, v in self.cached_tool_overrides.items():
+                            self.role_scores[k] = v
+                    if self.cached_tool_mcts is not None:
+                        self.prefer_mcts = self.cached_tool_mcts and bool(hp.use_mcts)
 
                 # Simultaneous-turn mode: submit complete player command plan in one call
                 if is_sim:
-                    plan = self._plan_simultaneous_turn(
-                        cur_raw_obs,
+                    plan = agent._plan_simultaneous_turn(
+                        self.cur_raw_obs,
                         s_obs=s_obs,
                         belief=bel,
-                        role_scores=role_scores,
+                        role_scores=self.role_scores,
                         contract=contract,
-                        rng=rng,
+                        rng=self.rng,
                         player=view.player,
                     )
                     for act in plan:
                         r = classify_action_role(act)
-                        if r in role_usage:
-                            role_usage[r] += 1.0
-                    actions_taken += max(1, len(plan))
+                        if r in self.role_usage:
+                            self.role_usage[r] += 1.0
+                    self.actions_taken += max(1, len(plan))
                     view.step_simultaneous(plan)  # type: ignore[attr-defined]
-                    continue
+                    break
 
             # Sequential turn execution (4-stage non-looping controller)
-            assert cur_s_obs is not None
-            turn_action_count += 1
-            if turn_action_count > max_actions_per_turn:
+            assert self.cur_s_obs is not None
+            self.turn_action_count += 1
+            if self.turn_action_count > self.max_actions_per_turn:
                 view.step_action({"type": "end_turn"})
-                actions_taken += 1
-                continue
+                self.actions_taken += 1
+                break
 
             legal = view.legal_actions()
             if not legal:
                 view.step_action({"type": "end_turn"})
-                actions_taken += 1
-                continue
+                self.actions_taken += 1
+                break
 
             # Refresh obs after state-changing actions so own_cities/units stay exact
-            if turn_action_count > 1:
-                cur_raw_obs = view.observation()
-                cur_s_obs = extract_strategic_observation(cur_raw_obs, view.player, prev=prev_obs)
+            if self.turn_action_count > 1:
+                self.cur_raw_obs = view.observation()
+                self.cur_s_obs = extract_strategic_observation(
+                    self.cur_raw_obs, view.player, prev=self.prev_obs
+                )
 
             # Stage 1: Mandatory interrupts & spaceship placement/launch
-            intr = self._select_interrupt(
+            intr = agent._select_interrupt(
                 legal,
-                raw_obs=cur_raw_obs,
+                raw_obs=self.cur_raw_obs,
                 player=view.player,
-                s_obs=cur_s_obs,
-                belief=cur_bel,
+                s_obs=self.cur_s_obs,
+                belief=self.cur_bel,
                 contract=contract,
             )
             if intr is not None:
                 role = classify_action_role(intr)
-                if role in role_usage:
-                    role_usage[role] += 1.0
+                if role in self.role_usage:
+                    self.role_usage[role] += 1.0
                 view.step_action(intr)
-                actions_taken += 1
+                self.actions_taken += 1
                 continue
 
             # Stage 2a: Research selection (once per turn when unset)
-            if not configured_research:
+            if not self.configured_research:
                 res_acts = [a for a in legal if a.get("type") == "set_research"]
-                if res_acts and cur_s_obs.researching is None:
-                    configured_research = True
-                    chosen_r = self._choose_research_action(res_acts, belief=cur_bel, contract=contract)
-                    role_usage["science"] += 1.0
+                if res_acts and self.cur_s_obs.researching is None:
+                    self.configured_research = True
+                    chosen_r = agent._choose_research_action(
+                        res_acts, belief=self.cur_bel, contract=contract
+                    )
+                    self.role_usage["science"] += 1.0
                     view.step_action(chosen_r)
-                    actions_taken += 1
+                    self.actions_taken += 1
                     continue
-                configured_research = True
+                self.configured_research = True
 
             # Stage 2b: Empire tax/lux/science rates (at most once per turn)
-            if not configured_rates:
-                configured_rates = True
-                rate_act = self._choose_rates_action(
+            if not self.configured_rates:
+                self.configured_rates = True
+                rate_act = agent._choose_rates_action(
                     legal,
-                    raw_obs=cur_raw_obs,
-                    s_obs=cur_s_obs,
-                    belief=cur_bel,
-                    role_scores=role_scores,
+                    raw_obs=self.cur_raw_obs,
+                    s_obs=self.cur_s_obs,
+                    belief=self.cur_bel,
+                    role_scores=self.role_scores,
                     contract=contract,
                     player=view.player,
                 )
                 if rate_act is not None:
-                    role_usage["economy"] += 1.0
+                    self.role_usage["economy"] += 1.0
                     view.step_action(rate_act)
-                    actions_taken += 1
+                    self.actions_taken += 1
                     continue
 
             # Stage 2c: Government revolution when upgraded government unlocked
             # Avoid revolution into Monarchy while a pacifist scenario has excess settlers
             # (Monarchy doubles settler food upkeep to 2/turn, starving tiny cities).
-            if not configured_revolution:
-                configured_revolution = True
+            if not self.configured_revolution:
+                self.configured_revolution = True
                 pacifist_hold_rev = (
                     contract is not None
                     and contract.max_military == 0
-                    and (s_obs.own_settlers >= 2 or s_obs.own_cities < 3)
+                    and (self.cur_s_obs.own_settlers >= 2 or self.cur_s_obs.own_cities < 3)
                 )
                 if (
-                    cur_s_obs.government == "despotism"
-                    and cur_s_obs.own_cities >= 1
-                    and cur_s_obs.threatened_cities == 0
+                    self.cur_s_obs.government == "despotism"
+                    and self.cur_s_obs.own_cities >= 1
+                    and self.cur_s_obs.threatened_cities == 0
                     and not pacifist_hold_rev
                 ):
                     own_civ = next(
-                        (c for c in (cur_raw_obs.get("civs") or []) if int(c.get("index", -1)) == view.player),
+                        (
+                            c
+                            for c in (self.cur_raw_obs.get("civs") or [])
+                            if int(c.get("index", -1)) == view.player
+                        ),
                         {},
                     )
                     known_t = {str(t).lower() for t in (own_civ.get("known") or [])}
                     if "monarchy" in known_t or "the_republic" in known_t:
                         rev_act = next((a for a in legal if a.get("type") == "revolution"), None)
                         if rev_act is not None:
-                            role_usage["economy"] += 1.0
+                            self.role_usage["economy"] += 1.0
                             view.step_action(rev_act)
-                            actions_taken += 1
+                            self.actions_taken += 1
                             continue
 
             # Stage 2d: Per-city production & rush-buy (at most once per city per turn!)
-            cities_list = [c for c in (cur_raw_obs.get("cities") or []) if int(c.get("owner", -1)) == view.player]
-            units_list = cur_raw_obs.get("units") or []
-            enemy_coords = [
-                (int(u["x"]), int(u["y"])) for u in units_list if int(u.get("owner", -1)) != view.player
+            cities_list = [
+                c
+                for c in (self.cur_raw_obs.get("cities") or [])
+                if int(c.get("owner", -1)) == view.player
             ]
-            m_obj = cur_raw_obs.get("map") or {}
+            units_list = self.cur_raw_obs.get("units") or []
+            enemy_coords = [
+                (int(u["x"]), int(u["y"]))
+                for u in units_list
+                if int(u.get("owner", -1)) != view.player
+            ]
+            m_obj = self.cur_raw_obs.get("map") or {}
             mw = int(m_obj.get("width", 1))
             wraps = bool(m_obj.get("wraps_east_west", False))
             own_civ = next(
-                (c for c in (cur_raw_obs.get("civs") or []) if int(c.get("index", -1)) == view.player),
+                (
+                    c
+                    for c in (self.cur_raw_obs.get("civs") or [])
+                    if int(c.get("index", -1)) == view.player
+                ),
                 {},
             )
             ship_obj = own_civ.get("spaceship") or {}
@@ -1684,12 +1773,14 @@ class HegemonCognitiveAgent:
             city_acted = False
             for city in cities_list:
                 cid = int(city["id"])
-                if cid in configured_cities:
+                if cid in self.configured_cities:
                     continue
-                configured_cities.add(cid)
+                self.configured_cities.add(cid)
                 cx, cy = int(city["x"]), int(city["y"])
                 c_prods = [
-                    a for a in legal if a.get("type") == "set_production" and int(a.get("city", -1)) == cid
+                    a
+                    for a in legal
+                    if a.get("type") == "set_production" and int(a.get("city", -1)) == cid
                 ]
                 other_ship_counts = dict(ship_counts)
                 other_wonders: set[str] = set()
@@ -1711,27 +1802,28 @@ class HegemonCognitiveAgent:
                     and "settler" not in str(u.get("kind", "")).lower()
                 )
                 c_threat = any(
-                    _torus_dist(cx, cy, ex, ey, width=mw, wraps=wraps) <= 4 for ex, ey in enemy_coords
+                    _torus_dist(cx, cy, ex, ey, width=mw, wraps=wraps) <= 4
+                    for ex, ey in enemy_coords
                 )
-                chosen_p = self._choose_city_production(
+                chosen_p = agent._choose_city_production(
                     city,
                     c_prods,
-                    s_obs=cur_s_obs,
-                    belief=cur_bel,
-                    role_scores=role_scores,
+                    s_obs=self.cur_s_obs,
+                    belief=self.cur_bel,
+                    role_scores=self.role_scores,
                     contract=contract,
                     defenders_in_city=defs_here,
                     city_threatened=c_threat,
-                    city_is_coastal=(cur_s_obs.own_coastal_cities > 0),
+                    city_is_coastal=(self.cur_s_obs.own_coastal_cities > 0),
                     ship_counts=other_ship_counts,
                     in_flight_wonders=other_wonders,
                 )
                 if chosen_p is not None:
                     r = classify_action_role(chosen_p)
-                    if r in role_usage:
-                        role_usage[r] += 1.0
+                    if r in self.role_usage:
+                        self.role_usage[r] += 1.0
                     view.step_action(chosen_p)
-                    actions_taken += 1
+                    self.actions_taken += 1
                     city_acted = True
                     break
             if city_acted:
@@ -1744,7 +1836,7 @@ class HegemonCognitiveAgent:
             own_gold = int(own_civ.get("gold", 0))
             for city in cities_list:
                 cid = int(city["id"])
-                if cid in bought_cities or city.get("bought", False):
+                if cid in self.bought_cities or city.get("bought", False):
                     continue
                 bprice = int(city.get("buy_price", 0) or 0)
                 if bprice <= 0 or own_gold < bprice:
@@ -1759,7 +1851,8 @@ class HegemonCognitiveAgent:
                 )
                 cx, cy = int(city["x"]), int(city["y"])
                 c_threat = any(
-                    _torus_dist(cx, cy, ex, ey, width=mw, wraps=wraps) <= 4 for ex, ey in enemy_coords
+                    _torus_dist(cx, cy, ex, ey, width=mw, wraps=wraps) <= 4
+                    for ex, ey in enemy_coords
                 )
                 urgent_def = (
                     (c_threat or (contract is not None and contract.hold_city_xy == (cx, cy)))
@@ -1773,13 +1866,16 @@ class HegemonCognitiveAgent:
                 pacifist_saving_for_wonder = (
                     contract is not None
                     and contract.max_military == 0
-                    and cur_s_obs.wonder_score == 0
+                    and self.cur_s_obs.wonder_score == 0
                     and building_wonder
                     and "wonder" not in b_obj
                 )
                 urgent_expand = (
                     not pacifist_saving_for_wonder
-                    and (contract is not None and (contract.target_cities is not None or contract.max_military == 0))
+                    and (
+                        contract is not None
+                        and (contract.target_cities is not None or contract.max_military == 0)
+                    )
                     and (
                         "wonder" in b_obj
                         or (
@@ -1793,10 +1889,22 @@ class HegemonCognitiveAgent:
                     and c_sh > 0
                     and own_gold >= bprice + (0 if "wonder" in b_obj else 10)
                 )
-                econ_rel_b = _rel_role(role_scores, "economy")
-                exp_rel_b = _rel_role(role_scores, "expand")
-                rush_reserve = int(max(12, min(140, round(95.0 / max(0.45, 0.55 * econ_rel_b + 0.45 * exp_rel_b)))))
-                rush_min_sh = 1 if (econ_rel_b + exp_rel_b) >= 2.5 else (8 if (econ_rel_b + exp_rel_b) < 1.3 else 4)
+                econ_rel_b = _rel_role(self.role_scores, "economy")
+                exp_rel_b = _rel_role(self.role_scores, "expand")
+                rush_reserve = int(
+                    max(
+                        12,
+                        min(
+                            140,
+                            round(95.0 / max(0.45, 0.55 * econ_rel_b + 0.45 * exp_rel_b)),
+                        ),
+                    )
+                )
+                rush_min_sh = (
+                    1
+                    if (econ_rel_b + exp_rel_b) >= 2.5
+                    else (8 if (econ_rel_b + exp_rel_b) < 1.3 else 4)
+                )
                 allow_general_rush = (
                     not pacifist_saving_for_wonder
                     and c_sh >= rush_min_sh
@@ -1804,14 +1912,18 @@ class HegemonCognitiveAgent:
                 )
                 if urgent_space or urgent_def or urgent_expand or allow_general_rush:
                     buy_a = next(
-                        (a for a in legal if a.get("type") == "buy" and int(a.get("city", -1)) == cid),
+                        (
+                            a
+                            for a in legal
+                            if a.get("type") == "buy" and int(a.get("city", -1)) == cid
+                        ),
                         None,
                     )
                     if buy_a is not None:
-                        bought_cities.add(cid)
-                        role_usage["economy"] += 1.0
+                        self.bought_cities.add(cid)
+                        self.role_usage["economy"] += 1.0
                         view.step_action(buy_a)
-                        actions_taken += 1
+                        self.actions_taken += 1
                         buy_acted = True
                         break
             if buy_acted:
@@ -1823,13 +1935,13 @@ class HegemonCognitiveAgent:
                 for u in units_list
                 if int(u.get("owner", -1)) == view.player
                 and int(u.get("moves_thirds", 0)) > 0
-                and unit_step_counts.get(int(u["id"]), 0) < 6
+                and self.unit_step_counts.get(int(u["id"]), 0) < 6
             ]
             unit_acted = False
             if movable_units:
                 # Check if Beer S3-gated MCTS should steer a contested combat unit
-                eff_mcts_cap = max(1, int(round(hp.mcts_actor_cap * s3_budget_scale)))
-                eff_sims = max(4, int(round(hp.simulations * s3_budget_scale)))
+                eff_mcts_cap = max(1, int(round(hp.mcts_actor_cap * self.s3_budget_scale)))
+                eff_sims = max(4, int(round(hp.simulations * self.s3_budget_scale)))
                 actor = view.actor()
                 s5_strict = contract is not None and (
                     contract.max_cities is not None
@@ -1838,11 +1950,11 @@ class HegemonCognitiveAgent:
                     or contract.hold_city_xy is not None
                 )
                 if (
-                    prefer_mcts
+                    self.prefer_mcts
                     and not s5_strict
                     and actor is not None
                     and actor[0] == "unit"
-                    and turn_mcts_count < eff_mcts_cap
+                    and self.turn_mcts_count < eff_mcts_cap
                 ):
                     au = next((u for u in movable_units if int(u["id"]) == actor[1]), None)
                     if au is not None and "settler" not in str(au.get("kind", "")).lower():
@@ -1852,9 +1964,11 @@ class HegemonCognitiveAgent:
                             for ex, ey in enemy_coords
                         )
                         if in_contact:
-                            turn_mcts_count += 1
-                            unit_step_counts[actor[1]] = unit_step_counts.get(actor[1], 0) + 1
-                            mcts_seed = rng.randrange(0, 2**31)
+                            self.turn_mcts_count += 1
+                            self.unit_step_counts[actor[1]] = (
+                                self.unit_step_counts.get(actor[1], 0) + 1
+                            )
+                            mcts_seed = self.rng.randrange(0, 2**31)
                             verb, _ = view.mcts_choose_verb(
                                 simulations=eff_sims,
                                 determinisations=hp.determinisations,
@@ -1865,34 +1979,34 @@ class HegemonCognitiveAgent:
                                 seed=mcts_seed,
                             )
                             view.step_verb(verb)
-                            top_role = max(role_scores, key=lambda r: role_scores[r])
-                            role_usage[top_role] += 1.0
-                            actions_taken += 1
+                            top_role = max(self.role_scores, key=lambda r: self.role_scores[r])
+                            self.role_usage[top_role] += 1.0
+                            self.actions_taken += 1
                             continue
 
                 for u in movable_units:
                     uid = int(u["id"])
                     u_acts = [a for a in legal if a.get("unit") == uid]
                     if not u_acts:
-                        unit_step_counts[uid] = 6
+                        self.unit_step_counts[uid] = 6
                         continue
-                    unit_step_counts[uid] = unit_step_counts.get(uid, 0) + 1
-                    chosen_u = self._choose_unit_action(
+                    self.unit_step_counts[uid] = self.unit_step_counts.get(uid, 0) + 1
+                    chosen_u = agent._choose_unit_action(
                         u,
                         u_acts,
-                        raw_obs=cur_raw_obs,
-                        s_obs=cur_s_obs,
-                        belief=cur_bel,
-                        role_scores=role_scores,
+                        raw_obs=self.cur_raw_obs,
+                        s_obs=self.cur_s_obs,
+                        belief=self.cur_bel,
+                        role_scores=self.role_scores,
                         contract=contract,
-                        rng=rng,
+                        rng=self.rng,
                         player=view.player,
                     )
                     r = classify_action_role(chosen_u)
-                    if r in role_usage:
-                        role_usage[r] += 1.0
+                    if r in self.role_usage:
+                        self.role_usage[r] += 1.0
                     view.step_action(chosen_u)
-                    actions_taken += 1
+                    self.actions_taken += 1
                     unit_acted = True
                     break
             if unit_acted:
@@ -1900,39 +2014,99 @@ class HegemonCognitiveAgent:
 
             # Stage 4: All empire/city/unit decisions done for this turn -> clean end_turn
             view.step_action({"type": "end_turn"})
-            actions_taken += 1
+            self.actions_taken += 1
+            break
 
-        final_belief = self.inference.belief()
-        mean_surp, max_surp = self.inference.surprise_stats()
+        return self.actions_taken - start_actions
+
+    def finalize(self, view: StrategicWorldView) -> dict[str, Any]:
+        """Emit final belief, essential metrics, and telemetry for the completed episode."""
+        final_belief = self.agent.inference.belief()
+        mean_surp, max_surp = self.agent.inference.surprise_stats()
         max_t = max(1, view.max_turns)
-        budget_frac = min(1.0, turns_observed / max_t)
+        budget_frac = min(1.0, self.turns_observed / max_t)
         metrics = EssentialMetrics(
             mean_confidence=final_belief.mean_confidence,
             final_entropy_bits=final_belief.entropy_bits,
-            budget_spent=float(turns_observed),
+            budget_spent=float(self.turns_observed),
             budget_fraction=budget_frac,
-            observations_used=max(1, turns_observed),
+            observations_used=max(1, self.turns_observed),
             mean_surprise=mean_surp,
             max_surprise=max_surp,
             mdl_compression_bits=0.0,
-            llm_calls=llm_calls,
-            sandbox_errors=sandbox_errors,
+            llm_calls=self.llm_calls,
+            sandbox_errors=self.sandbox_errors,
         )
         return {
             "final_belief": final_belief,
             "essential_metrics": metrics,
-            "history": history,
-            "role_usage": role_usage,
-            "active_role_prior": role_prior_accum,
-            "actions_taken": actions_taken,
-            "turns_observed": turns_observed,
-            "transfer_hints_used": transfer_hints_used,
-            "transfer_vetoes": transfer_vetoes,
-            "changepoints_detected": self.inference.changepoints_detected,
-            "sandbox_errors": sandbox_errors,
-            "llm_calls": llm_calls,
-            "vsm_summary": vsm.summary(),
+            "history": self.history,
+            "role_usage": self.role_usage,
+            "active_role_prior": self.role_prior_accum,
+            "actions_taken": self.actions_taken,
+            "turns_observed": self.turns_observed,
+            "transfer_hints_used": self.transfer_hints_used,
+            "transfer_vetoes": self.transfer_vetoes,
+            "changepoints_detected": self.agent.inference.changepoints_detected,
+            "sandbox_errors": self.sandbox_errors,
+            "llm_calls": self.llm_calls,
+            "vsm_summary": self.vsm.summary(),
         }
+
+
+class HegemonTournamentPlayer:
+    """Turn-by-turn adapter exposing :class:`HegemonCognitiveAgent` to Hegemon's
+    ``tools/tournament.py`` (matching ``MCTSAgent.play_turn(raw, player=active)``).
+
+    Enforces :class:`RestrictedHegemonWorld` (strict fog-of-war Markov blanket)
+    on every turn without exposing any god-view or ruleset-hash ground truth.
+    """
+
+    def __init__(
+        self,
+        *,
+        harness: LoadedHegemonHarness | None = None,
+        memory: StrategicAssemblyMemory | None = None,
+        client: ModelClient | None = None,
+        seed: int = 0,
+        max_turns: int = 150,
+        max_actions_per_turn: int = 48,
+        contract: StrategicContract | None = None,
+    ) -> None:
+        self.agent = HegemonCognitiveAgent(
+            harness=harness,
+            memory=memory,
+            client=client,
+            rng_seed=int(seed),
+        )
+        self.seed = int(seed)
+        self.max_turns = int(max_turns)
+        self.max_actions_per_turn = int(max_actions_per_turn)
+        self.contract = contract
+        self._session: HegemonTurnSession | None = None
+        self._view: RestrictedHegemonWorld | None = None
+        self._env_id: int | None = None
+
+    def play_turn(self, raw_env: Any, player: int = 0) -> int:
+        """Play one complete turn for *player* strictly behind ``RestrictedHegemonWorld``."""
+        env_key = id(raw_env)
+        if self._session is None or self._view is None or self._env_id != env_key:
+            self._env_id = env_key
+            self._view = RestrictedHegemonWorld(
+                raw_env, player=int(player), max_turns=self.max_turns
+            )
+            self._session = self.agent.start_session(
+                episode_seed=self.seed,
+                max_actions_per_turn=self.max_actions_per_turn,
+                contract=self.contract,
+            )
+        return self._session.step_turn(self._view)
+
+    def summary(self) -> dict[str, Any]:
+        """Return finalised telemetry for the current game session (if started)."""
+        if self._session is None or self._view is None:
+            return {}
+        return self._session.finalize(self._view)
 
 
 def run_hegemon_episode(
