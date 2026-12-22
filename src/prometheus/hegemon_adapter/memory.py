@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -28,7 +28,7 @@ from .inference import OPPONENT_ARCHETYPES, STRATEGIC_ROLES, VARIANT_REGIMES, St
 def _kl_div(p: Sequence[float], q: Sequence[float]) -> float:
     eps = 1e-9
     total = 0.0
-    for pi, qi in zip(p, q):
+    for pi, qi in zip(p, q, strict=False):
         pi_c = max(eps, float(pi))
         qi_c = max(eps, float(qi))
         total += pi_c * math.log2(pi_c / qi_c)
@@ -40,7 +40,7 @@ def _cosine_sim(a: Sequence[float], b: Sequence[float]) -> float:
     nb = math.sqrt(sum(x * x for x in b))
     if na <= 1e-12 or nb <= 1e-12:
         return 0.0
-    return sum(x * y for x, y in zip(a, b)) / (na * nb)
+    return sum(x * y for x, y in zip(a, b, strict=False)) / (na * nb)
 
 
 def extract_structural_signature(history: Sequence[StrategicObservation]) -> tuple[float, ...]:
@@ -244,7 +244,7 @@ class StrategicAssemblyMemory:
             m = self.motifs[best_idx]
             n_prev = m.episodes_absorbed
             alpha = 1.0 / (n_prev + 1)
-            m.signature = tuple((1.0 - alpha) * a + alpha * b for a, b in zip(m.signature, sig))
+            m.signature = tuple((1.0 - alpha) * a + alpha * b for a, b in zip(m.signature, sig, strict=False))
             m.regime_probs = {
                 r: (1.0 - alpha) * m.regime_probs.get(r, 0.0) + alpha * belief.regime_probs[r]
                 for r in VARIANT_REGIMES
@@ -361,7 +361,7 @@ class StrategicAssemblyMemory:
         r_prior = {r: 0.0 for r in VARIANT_REGIMES}
         o_prior = {o: 0.0 for o in OPPONENT_ARCHETYPES}
         role_w = {r: 0.0 for r in STRATEGIC_ROLES}
-        for w, (_logit, _sim, _esim, m) in zip(norm_w, scored):
+        for w, (_logit, _sim, _esim, m) in zip(norm_w, scored, strict=False):
             for r in VARIANT_REGIMES:
                 r_prior[r] += w * m.regime_probs.get(r, 1.0 / len(VARIANT_REGIMES))
             for o in OPPONENT_ARCHETYPES:

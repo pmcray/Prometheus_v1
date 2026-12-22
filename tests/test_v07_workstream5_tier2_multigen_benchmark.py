@@ -28,7 +28,6 @@ from prometheus.core import (
     TOOL_TEMPLATES,
     build_pinned_baseline_bundle,
     load_harness,
-    run_offline_scorecard,
     validate_code_artifact,
 )
 from prometheus.core.benchmark import main as benchmark_main

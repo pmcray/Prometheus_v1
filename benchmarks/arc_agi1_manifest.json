@@ -13,7 +13,7 @@
     ]
   },
   "id_overlap_count": 0,
-  "source": "/home/pmc/Prometheus_v0_PoC/data/arc",
+  "source": "ARC-AGI-1 (configure via PROMETHEUS_ARC_DATA_DIR)",
   "splits": {
     "evaluation": {
       "count": 400,

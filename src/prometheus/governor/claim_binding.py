@@ -35,13 +35,12 @@ Defense-in-depth layers:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..common.canonical import hash_obj, sha256_hex
+from ..common.canonical import hash_obj
 from ..common.variant import Bundle
 from .audit_backend import AuditResult
 from .policy import Policy

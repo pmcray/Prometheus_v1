@@ -14,7 +14,6 @@ import re
 from pathlib import Path
 
 import prometheus
-from prometheus.bakeoff import MODEL_REGISTRY, ProverBakeoffConfig, ProverBakeoffRunner
 from prometheus.common.eventlog import EventLog, verify_log
 from prometheus.core import (
     AshbyProposer,
@@ -23,9 +22,8 @@ from prometheus.core import (
     Formalizer,
     LoadedHarness,
     StressDiagnosis,
-    run_law_shift_benchmark,
 )
-from prometheus.lab import HiddenLawWorld, prover_lean_project_dir, world_lean_source
+from prometheus.lab import HiddenLawWorld, prover_lean_project_dir
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 NOTEBOOK_PATH = REPO_ROOT / "colab" / "prometheus_runtime.ipynb"

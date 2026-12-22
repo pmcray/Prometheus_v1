@@ -34,12 +34,10 @@ from .cognitive_agent import (
 from .harness import HegemonParams, LoadedHegemonHarness
 from .memory import StrategicAssemblyMemory
 from .runner import (
-    HegemonAshbyProposer,
     HegemonMultiGenConfig,
     HegemonMultiGenRunner,
     _composite_episode_score,
     build_hegemon_baseline_bundle,
-    evaluate_hegemon_transfer_suite,
 )
 
 # Published Hegemon Phase 7/8 reference baselines from ../hegemon/docs/benchmark-release.md
@@ -758,7 +756,6 @@ def run_hegemon_experience_learning_curve(
     """
     t_start = time.time()
     cps = sorted({max(0, int(c)) for c in checkpoints})
-    max_eps = max(cps) if cps else 0
 
     # Source curriculum pool (strictly disjoint from held-out Phase-8 eval variants & seeds)
     source_spec: list[tuple[str, str]] = [

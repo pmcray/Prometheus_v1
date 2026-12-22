@@ -69,7 +69,7 @@ def render_hegemon_chart(
     )
     l1 = ax1.plot(xs, ys_comp, marker="o", linewidth=2.6, markersize=7, color="#38bdf8", label="Held-Out Composite")
     ax1.fill_between(xs, min(ys_comp) - 0.02, ys_comp, color="#38bdf8", alpha=0.14)
-    for idx, (x, y, m) in enumerate(zip(xs, ys_comp, ys_motifs)):
+    for idx, (x, y, m) in enumerate(zip(xs, ys_comp, ys_motifs, strict=False)):
         if idx == 0:
             dy = 10
         else:
@@ -114,7 +114,7 @@ def render_hegemon_chart(
     )
     ax2.plot(gxs, gys, marker="D", linewidth=2.6, markersize=7, color="#f59e0b", label="Verified Rust Audit Score")
     ax2.fill_between(gxs, min(gys) - 0.02, gys, color="#f59e0b", alpha=0.14)
-    for x, y in zip(gxs, gys):
+    for x, y in zip(gxs, gys, strict=False):
         ax2.annotate(
             f"{y:.4f}",
             (x, y),
@@ -180,7 +180,7 @@ def render_arc_chart(
     ax1.fill_between(xs, 0, ys_hits, color="#22d3ee", alpha=0.14)
     # Non-overlapping staggered annotations (fixes v0.11 150/200 collision cleanly)
     n_pts = len(xs)
-    for i, (x, h, p2, m) in enumerate(zip(xs, ys_hits, ys_p2, ys_mac)):
+    for i, (x, h, p2, m) in enumerate(zip(xs, ys_hits, ys_p2, ys_mac, strict=False)):
         if i == 0:
             off = (26, 8)
         elif i == n_pts - 1:
@@ -232,7 +232,7 @@ def render_arc_chart(
         "Blind Evaluation Exact Match pass@2 (%)",
     )
     bars = ax2.bar(bars_x, bars_y, color=bar_colors, width=0.56, edgecolor="#e2e8f0", linewidth=0.7)
-    for b, val in zip(bars, bars_y):
+    for b, val in zip(bars, bars_y, strict=False):
         ax2.text(
             b.get_x() + b.get_width() / 2.0,
             val + 0.35,
@@ -360,7 +360,7 @@ def main() -> None:
         f"- **Governed ARC Multi-Gen Evolution (`200` memory / `100` dev / `99` held-out Governor audit):** "
         f"Gen 0 **`{100*arc_gov['gen0_audit_score']:.2f}%`** → Gen {arc_gov['final_generation']} **`{100*arc_gov['final_audit_score']:.2f}%`** "
         f"(Goodhart probe vetoed: `{arc_gov['goodhart_probe_vetoed']}`, cryptographic verification: `{'VERIFIED' if arc_gov['verify_integrity_ok'] else 'FAILED'}`).",
-        f"- **Official ARC-AGI-1 Final Scores (CPU Wake-Sleep + Friston LOPO + Macro Composition):**",
+        "- **Official ARC-AGI-1 Final Scores (CPU Wake-Sleep + Friston LOPO + Macro Composition):**",
         f"  - **Training (400):** `pass@1 = {atr['prometheus_pass1']}/{atr['n_tasks']} ({100*atr['prometheus_pass1_rate']:.2f}%)`, "
         f"`pass@2 = {atr['prometheus_pass2']}/{atr['n_tasks']} ({100*atr['prometheus_pass2_rate']:.2f}%)`",
         f"  - **Strictly Blind Evaluation (400):** `pass@1 = {aev['prometheus_transfer_pass1']}/{aev['n_tasks']} ({100*aev['prometheus_transfer_pass1_rate']:.2f}%)`, "

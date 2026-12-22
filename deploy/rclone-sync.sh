@@ -41,6 +41,8 @@ rclone copy "${REMOTE}" "${LOCAL}" --max-depth 1 \
     --include "hegemon_gauntlet.json" \
     --include "hegemon_learning_curve.json" \
     --include "vs_transformer_scorecard.json" \
+    --include "g1_live_llm_scorecard_*.json" \
+    --include "g1_live_llm_scorecard_*.md" \
     --include "arc_benchmark.json" \
     --include "arc_official_eval.json" \
     --include "arc_wake_sleep_curve.json" \

@@ -844,8 +844,8 @@ class FactoredBayesianBackend:
             return
         top_idxs = [k for k, c in enumerate(prev_counts) if c >= best_val - 1e-9]
         matched_mode = y_idx in top_idxs
-        p_stay_q, p_q_to_b = 0.92, 0.08
-        p_b_to_q, p_stay_b = 0.28, 0.72
+        p_q_to_b = 0.08
+        p_stay_b = 0.72
         bp = self._burst_prob
         pred_b = (1.0 - bp) * p_q_to_b + bp * p_stay_b
         pred_q = 1.0 - pred_b
@@ -865,7 +865,7 @@ class FactoredBayesianBackend:
             self._noise_log_post[gi] += math.log(lk)
         z = _logsumexp(self._noise_log_post)
         self._noise_log_post = [v - z for v in self._noise_log_post]
-        grid_mean = sum(g * math.exp(lp) for g, lp in zip(self._noise_grid, self._noise_log_post))
+        grid_mean = sum(g * math.exp(lp) for g, lp in zip(self._noise_grid, self._noise_log_post, strict=False))
         burst_eff = (1.0 - self._burst_prob) * self._noise + self._burst_prob * eps_b
         self._effective_noise = max(
             self._noise,
@@ -1378,7 +1378,7 @@ class FactoredBayesianBackend:
 
         def _dot(u: Sequence[float], v: Sequence[float]) -> float:
             s = 0.0
-            for a, b in zip(u, v):
+            for a, b in zip(u, v, strict=False):
                 s += a * b
             return s
 
@@ -1634,7 +1634,7 @@ class FactoredBayesianBackend:
 
         def _dot(u: Sequence[float], v: Sequence[float]) -> float:
             s = 0.0
-            for a, b in zip(u, v):
+            for a, b in zip(u, v, strict=False):
                 s += a * b
             return s
 

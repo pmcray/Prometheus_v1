@@ -10,11 +10,9 @@ from pathlib import Path
 from prometheus.core import (
     AssemblyMemory,
     CognitiveAgent,
-    EFEParams,
     ExperimentAction,
     FactoredBayesianBackend,
     Formalizer,
-    LoadedHarness,
     Observation,
     RestrictedWorld,
     StructuralAnalogyTransfer,
@@ -23,8 +21,6 @@ from prometheus.core import (
     verify_certificate,
 )
 from prometheus.core.formalizer import (
-    extract_counterexample_witnesses,
-    reconstruct_model,
     suggest_witness_confirmation_probes,
 )
 from prometheus.harness.prover import (
@@ -34,11 +30,9 @@ from prometheus.harness.prover import (
 from prometheus.lab import (
     TIER3_EXTRA_LAW_NAMES,
     TIER3_LAW_NAMES,
-    HiddenLawWorld,
     Tier3World,
     prover_lean_project_dir,
 )
-from prometheus.lab.laws import LAW_NAMES
 
 
 def test_assembly_memory_tier3_consolidate_recall_and_roundtrip(tmp_path: Path):

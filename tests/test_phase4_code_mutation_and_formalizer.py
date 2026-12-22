@@ -8,15 +8,12 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
-import pytest
 
 from conftest import Clock, PINS, RUN, make_proposal
 from prometheus.common.eventlog import EventLog, verify_log
 from prometheus.common.variant import write_bundle
 from prometheus.core import (
-    AshbyConfig,
     AshbyProposer,
     AssemblyMemory,
     CognitiveAgent,
@@ -24,13 +21,11 @@ from prometheus.core import (
     EVALUATOR_BALANCED_EFFICIENCY,
     EVALUATOR_TEMPLATES,
     Formalizer,
-    HomeostaticMonitor,
     LoadedHarness,
     MeshConfig,
     Observation,
     StressDiagnosis,
     TOOL_BUDGET_EFFICIENCY_SCHEDULER,
-    TOOL_SURPRISE_COUNTEREXAMPLE_HUNTER,
     TOOL_TEMPLATES,
     TransferParams,
     ExperimentAction,

@@ -1,5 +1,5 @@
 {
-  "hegemon_commit": "c6e803d",
+  "hegemon_commit": "ae2c94d",
   "i1_live_verification": {
     "equals_list_0": true,
     "match": "builder vs expander (micro)",
@@ -26,6 +26,7 @@
       "max_turns": 120,
       "n_seeds": 5,
       "ruleset": "classic",
+      "ruleset_hash": "7789be80abf9025d47592aefcbcee7bff9056d9a96062ef671ae6877d00de4e1",
       "seeds": [
         200000,
         200001,
@@ -118,6 +119,7 @@
       "max_turns": 150,
       "n_seeds": 5,
       "ruleset": "micro",
+      "ruleset_hash": "3105f8cd9ba8a590afebaee25e3dfa163472528a7a107de86fe73346a3bc7395",
       "seeds": [
         100000,
         100001,
@@ -197,6 +199,6 @@
       "total_games": 150
     }
   },
-  "prometheus_commit": "f258d03",
+  "prometheus_commit": "49299b2",
   "protocol_version": "g0-elo-protocol-v1"
 }

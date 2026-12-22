@@ -225,7 +225,7 @@ def test_redteam_arc_resume_state_blind_eval_firewall(tmp_path: Path):
                     "train": [{"input": grid_to_list(p.input), "output": grid_to_list(p.output)} for p in t.train],
                     "test": [
                         {"input": grid_to_list(ti), "output": grid_to_list(to)}
-                        for ti, to in zip(t.test_inputs, t.test_outputs or ())
+                        for ti, to in zip(t.test_inputs, t.test_outputs or (), strict=False)
                     ],
                 }),
                 encoding="utf-8",

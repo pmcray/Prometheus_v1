@@ -21,7 +21,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
-from .blanket import ARC3_ACTIONS, Arc3Frame, Grid
+from .blanket import ARC3_ACTIONS, Arc3Frame
 
 ARC3_FAMILIES: tuple[str, ...] = (
     "switch_door",

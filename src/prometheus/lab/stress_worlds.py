@@ -83,8 +83,6 @@ def quasigroup_nonassoc(n: int, rng: random.Random) -> Table:
             table[0][x] = x
             table[x][0] = x
         # Place 0 on diagonal (i + j == n) so every element has inverse n - i
-        # Fill remaining (n-1)x(n-1) using shifted cyclic on {1..n-1} with a twist
-        order = list(range(1, n))
         # Rotate rows with non-uniform step so it's a valid Latin square with identity 0
         # Start from Z_n (which is already Latin with identity 0 & inverses), then
         # apply a non-associative perturbation only if n is even (intercalate exists in Z_8!)

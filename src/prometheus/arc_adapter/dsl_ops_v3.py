@@ -487,7 +487,7 @@ def apply_extract_or_concat_op(g: Grid, params: dict[str, Any]) -> Grid:
         else:
             return g
         if axis == "h" and w * 2 <= MAX_GRID_DIM:
-            return tuple(r1 + r2 for r1, r2 in zip(g, g2))
+            return tuple(r1 + r2 for r1, r2 in zip(g, g2, strict=False))
         if axis == "v" and h * 2 <= MAX_GRID_DIM:
             return g + g2
         return g

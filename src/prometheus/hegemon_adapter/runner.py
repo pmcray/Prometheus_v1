@@ -37,10 +37,8 @@ from ..runtime.gate import Gate, Halted, InstallRefused
 from .cognitive_agent import HegemonCognitiveAgent, HegemonEpisodeResult, run_hegemon_episode
 from .harness import (
     _FORBIDDEN_BOUND_KEYS,
-    HEGEMON_EVALUATOR_TEMPLATES,
     HEGEMON_PROMPT_TEMPLATES,
     HEGEMON_TOOL_TEMPLATES,
-    HegemonParams,
     LoadedHegemonHarness,
     build_hegemon_strategy_synthesis_messages,
     load_hegemon_harness,
@@ -1592,15 +1590,20 @@ class HegemonMultiGenRunner:
                     )
                     prefetch_cb: Callable[[], None] | None = None
                     if self.config.prefetch_during_wait and self.client is not None and will_have_next:
-                        def _do_prefetch() -> None:
+                        def _do_prefetch(
+                            _inc=incumbent,
+                            _eval=inc_eval,
+                            _stage=stage_ctx,
+                            _hash=incumbent_hash,
+                        ) -> None:
                             self._prefetched_llm = self.proposer.generate_llm_population(
-                                incumbent,
+                                _inc,
                                 self.monitor.last_diagnosis,
-                                recent_episodes=inc_eval.episodes,
+                                recent_episodes=_eval.episodes,
                                 pareto_summary=self.archive.to_summary_list(),
-                                curriculum_stage=stage_ctx,
+                                curriculum_stage=_stage,
                             )
-                            self._prefetched_for_hash = incumbent_hash
+                            self._prefetched_for_hash = _hash
                             self.prefetch_batches_completed += 1
                         prefetch_cb = _do_prefetch
 

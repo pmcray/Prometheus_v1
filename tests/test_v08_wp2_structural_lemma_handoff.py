@@ -28,14 +28,12 @@ from prometheus.core import (
     extract_hints_from_observations,
 )
 from prometheus.harness.prover import (
-    StructuralProofHints,
     _strip_lean_fences,
     build_prover_messages,
     extract_structural_hints_from_tables,
     extract_structural_hints_from_world,
     render_structural_hint,
     run_prover_episode,
-    validate_prover_source,
 )
 from prometheus.lab import HiddenLawWorld, prover_lean_project_dir
 from prometheus.lab.stress_worlds import Tier2StressWorld
@@ -116,7 +114,7 @@ def test_blanket_only_observation_hints_never_fabricate_unobserved_cells():
     """Partial observations behind RestrictedWorld yield ONLY observed witnesses."""
     w = HiddenLawWorld(seed=1, noise=0.0, budget=500.0)  # symmetric3 (non-commutative, n=6)
     ag = CognitiveAgent(rng_seed=1)
-    res = ag.run_episode(RestrictedWorld(w), learn=False)
+    ag.run_episode(RestrictedWorld(w), learn=False)
     hints = extract_hints_from_observations(ag.last_symbols, ag.last_observations)
     assert hints.source_kind == "blanket_observations"
     assert hints.n == len(w.symbols)

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from prometheus.common.eventlog import EventLog, read_log, verify_log
+from prometheus.common.eventlog import EventLog, verify_log
 
 
 def test_append_and_verify(tmp_path):

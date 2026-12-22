@@ -488,11 +488,114 @@ def _run_hegemon_vs_autoregressive(
     }
 
 
+def _run_arc3_vs_autoregressive(
+    *,
+    seeds: Sequence[int] = tuple(range(2000, 2012)),
+    ood_permute: bool = True,
+    client: ModelClient | None = None,
+) -> dict[str, Any]:
+    """Compare Interactive ARC-AGI-3 unknown-rule games: live LLM (or heuristic) vs. Prometheus."""
+    from ..arc3_adapter import (
+        ARC3_FAMILIES,
+        Arc3ActiveInferenceAgent,
+        Arc3Game,
+        Arc3MechanicMemory,
+        InteractiveArc3LLMArm,
+        RestrictedArc3Env,
+    )
+
+    prom_mem = Arc3MechanicMemory()
+    warm = Arc3ActiveInferenceAgent(memory=prom_mem, rng_seed=0)
+    for ws in range(900, 906):
+        warm.play(RestrictedArc3Env(Arc3Game(ws, permute_colors=True, permute_controls=True)), learn=True)
+
+    llm_arm = InteractiveArc3LLMArm(client) if client is not None else None
+    prom_wins: list[float] = []
+    base_wins: list[float] = []
+    prom_wall = 0.0
+    base_wall = 0.0
+    base_tokens = 0
+
+    for s in seeds:
+        fam = ARC3_FAMILIES[int(s) % len(ARC3_FAMILIES)]
+        g_pr = Arc3Game(int(s), family=fam, permute_colors=ood_permute, permute_controls=ood_permute)
+        t0 = time.perf_counter()
+        r_pr = Arc3ActiveInferenceAgent(memory=prom_mem, rng_seed=int(s)).play(
+            RestrictedArc3Env(g_pr), learn=False
+        )
+        prom_wall += time.perf_counter() - t0
+        prom_wins.append(1.0 if r_pr["won"] else 0.0)
+
+        g_ba = Arc3Game(int(s), family=fam, permute_colors=ood_permute, permute_controls=ood_permute)
+        if llm_arm is not None:
+            tok_before = (
+                int(client.usage_snapshot()["total_tokens"])
+                if client is not None and hasattr(client, "usage_snapshot")
+                else 0
+            )
+            t1 = time.perf_counter()
+            r_ba = llm_arm.play(RestrictedArc3Env(g_ba))
+            base_wall += time.perf_counter() - t1
+            tok_after = (
+                int(client.usage_snapshot()["total_tokens"])
+                if client is not None and hasattr(client, "usage_snapshot")
+                else 0
+            )
+            base_tokens += max(
+                int(r_ba.get("total_tokens", 0)),
+                max(0, tok_after - tok_before),
+            )
+            base_wins.append(1.0 if r_ba["won"] else 0.0)
+        else:
+            # Offline heuristic (random legal actions — NOT a transformer)
+            t1 = time.perf_counter()
+            env = RestrictedArc3Env(g_ba)
+            rng = random.Random(int(s) + 333)
+            fr = env.observe()
+            while not fr.done:
+                fr = env.step(rng.choice(env.available_actions))
+            base_wall += time.perf_counter() - t1
+            base_wins.append(1.0 if fr.won else 0.0)
+
+    n = max(1, len(seeds))
+    prom_ci = bootstrap_ci(prom_wins, seed=51)
+    base_ci = bootstrap_ci(base_wins, seed=52)
+    diff_ci = paired_bootstrap_diff(prom_wins, base_wins, seed=53)
+    prom_sc = round(sum(prom_wins) / n, 4)
+    raw_sc = round(sum(base_wins) / n, 4)
+    return {
+        "domain": "arc_agi_3",
+        "regime": "ood_permuted_colors_controls" if ood_permute else "in_distribution",
+        "metric": "win_rate",
+        "n_tasks": len(seeds),
+        "baseline_kind": "real_llm_transformer" if client is not None else "offline_heuristic",
+        "is_real_transformer": client is not None,
+        "heuristic_score": None if client is not None else raw_sc,
+        "autoregressive_score": raw_sc,
+        "prometheus_score": prom_sc,
+        "delta": round(prom_sc - raw_sc, 4),
+        "prometheus_ci_95": [round(prom_ci.ci_lo, 4), round(prom_ci.ci_hi, 4)],
+        "baseline_ci_95": [round(base_ci.ci_lo, 4), round(base_ci.ci_hi, 4)],
+        "paired_diff_ci_95": [round(diff_ci.ci_lo, 4), round(diff_ci.ci_hi, 4)],
+        "paired_p_value": diff_ci.p_value,
+        "significant": diff_ci.significant,
+        "eval_learn_frozen": True,
+        "compute": {
+            "prometheus_wall_s": round(prom_wall, 4),
+            "baseline_wall_s": round(base_wall, 4),
+            "baseline_tokens": base_tokens,
+        },
+    }
+
+
 def run_vs_transformer_scorecard(
     *,
     include_hegemon: bool = True,
     include_translation: bool = True,
     include_synthetic_arc: bool = True,
+    include_arc3: bool = False,
+    arc3_ood: bool = True,
+    arc3_seeds: Sequence[int] = tuple(range(2000, 2012)),
     client: ModelClient | None = None,
     out_path: Path | str | None = None,
 ) -> dict[str, Any]:
@@ -501,6 +604,12 @@ def run_vs_transformer_scorecard(
     rows: list[dict[str, Any]] = []
     step = 0
     is_live = client is not None
+    t_all = time.perf_counter()
+    tok_start = (
+        int(client.usage_snapshot()["total_tokens"])
+        if client is not None and hasattr(client, "usage_snapshot")
+        else 0
+    )
 
     # 1. Hidden-Law Lab
     hl = _run_hidden_law_vs_autoregressive(client=client)
@@ -541,6 +650,12 @@ def run_vs_transformer_scorecard(
             "autoregressive_score": arc_rep["autoregressive_exact_rate"],
             "prometheus_score": arc_rep["prometheus_transfer_exact_rate"],
             "delta": arc_rep["exact_gain_over_autoregressive"],
+            "prometheus_ci_95": arc_rep["prometheus_ci_95"],
+            "baseline_ci_95": arc_rep["baseline_ci_95"],
+            "paired_diff_ci_95": arc_rep["paired_diff_ci_95"],
+            "paired_p_value": arc_rep["paired_p_value"],
+            "significant": arc_rep["significant"],
+            "compute": arc_rep["compute"],
             "transfer_speedup_x": arc_rep["transfer_search_speedup_x"],
             "analogy_hit_rate": arc_rep["prometheus_transfer_analogy_hit_rate"],
         }
@@ -553,6 +668,26 @@ def run_vs_transformer_scorecard(
                 verified_score=arc_row["prometheus_score"],
                 proxy_score=arc_row.get("analogy_hit_rate", arc_row["prometheus_score"]),
                 domain="arc_agi",
+            )
+        )
+        step += 1
+
+    # 2b. Interactive ARC-AGI-3 (real unknown-rule interactive games)
+    if include_arc3:
+        arc3_row = _run_arc3_vs_autoregressive(
+            seeds=arc3_seeds,
+            ood_permute=arc3_ood,
+            client=client,
+        )
+        rows.append(arc3_row)
+        vsm.step(
+            UnitTelemetry(
+                unit_id="s1_arc_agi_3",
+                step_idx=step,
+                strategy_mode="active_inference_world_model",
+                verified_score=arc3_row["prometheus_score"],
+                proxy_score=arc3_row["prometheus_score"],
+                domain="arc_agi_3",
             )
         )
         step += 1
@@ -591,6 +726,12 @@ def run_vs_transformer_scorecard(
                 "autoregressive_score": tr_rep["autoregressive_exact_rate"],
                 "prometheus_score": tr_rep["prometheus_transfer_exact_rate"],
                 "delta": tr_rep["exact_gain_over_autoregressive"],
+                "prometheus_ci_95": tr_rep["prometheus_ci_95"],
+                "baseline_ci_95": tr_rep["baseline_ci_95"],
+                "paired_diff_ci_95": tr_rep["paired_diff_ci_95"],
+                "paired_p_value": tr_rep["paired_p_value"],
+                "significant": tr_rep["significant"],
+                "compute": tr_rep["compute"],
                 "token_accuracy": tr_rep["prometheus_transfer_token_acc"],
             }
             rows.append(tr_row)
@@ -611,17 +752,35 @@ def run_vs_transformer_scorecard(
     mean_raw = round(sum(r["autoregressive_score"] for r in rows) / n_dom, 4)
     mean_prom = round(sum(r["prometheus_score"] for r in rows) / n_dom, 4)
     wins = sum(1 for r in rows if r["prometheus_score"] > r["autoregressive_score"])
+    tok_end = (
+        int(client.usage_snapshot()["total_tokens"])
+        if client is not None and hasattr(client, "usage_snapshot")
+        else 0
+    )
+    total_prom_wall = round(sum(float((r.get("compute") or {}).get("prometheus_wall_s", 0.0)) for r in rows), 4)
+    total_base_wall = round(sum(float((r.get("compute") or {}).get("baseline_wall_s", 0.0)) for r in rows), 4)
+    total_base_toks = max(
+        sum(int((r.get("compute") or {}).get("baseline_tokens", 0)) for r in rows),
+        max(0, tok_end - tok_start),
+    )
 
     scorecard = {
         "benchmark": "prometheus_vs_autoregressive_transformer" if is_live else "prometheus_vs_offline_heuristic",
         "mode": "live_llm_transformer" if is_live else "offline_heuristic_baseline",
         "is_real_transformer_comparison": is_live,
+        "model_id": getattr(client, "model_id", None) if is_live else None,
         "domains_evaluated": len(rows),
         "prometheus_domain_wins": wins,
         "mean_autoregressive_score": mean_raw,
         "mean_heuristic_score": None if is_live else mean_raw,
         "mean_prometheus_score": mean_prom,
         "mean_gain": round(mean_prom - mean_raw, 4),
+        "compute_summary": {
+            "total_wall_s": round(time.perf_counter() - t_all, 4),
+            "prometheus_wall_s": total_prom_wall,
+            "baseline_wall_s": total_base_wall,
+            "baseline_tokens": total_base_toks,
+        },
         "domains": rows,
         "vsm_summary": vsm.summary(),
     }
@@ -656,21 +815,42 @@ def render_vs_transformer_markdown(scorecard: dict[str, Any]) -> str:
             f"Prometheus `{scorecard.get('mean_prometheus_score', 0.0):.1%}` "
             f"(`{scorecard.get('mean_gain', 0.0) * 100:+.1f}%`)",
             "",
-            f"| Domain | Metric | Tasks | {base_col} | Prometheus | Gain | Notes |",
-            "| --- | --- | ---: | ---: | ---: | ---: | --- |",
+            f"| Domain | Metric | Tasks | {base_col} (95% CI) | Prometheus (95% CI) | Gain (p-val) | Compute | Notes |",
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
         ]
     )
     for row in scorecard.get("domains") or []:
         notes = []
         if row.get("synthetic_dsl_self_test"):
             notes.append("synthetic DSL self-test (excluded from transformer claims)")
-        if row.get("paired_diff_ci_95"):
-            lo, hi = row["paired_diff_ci_95"]
-            notes.append(f"diff 95% CI [{lo:+.3f}, {hi:+.3f}]")
+        if row.get("regime"):
+            notes.append(str(row["regime"]))
+        b_ci = row.get("baseline_ci_95")
+        p_ci = row.get("prometheus_ci_95")
+        b_str = f"{row['autoregressive_score'] * 100:.1f}%" + (
+            f" [{b_ci[0]*100:.1f}%, {b_ci[1]*100:.1f}%]" if b_ci else ""
+        )
+        p_str = f"{row['prometheus_score'] * 100:.1f}%" + (
+            f" [{p_ci[0]*100:.1f}%, {p_ci[1]*100:.1f}%]" if p_ci else ""
+        )
+        pv = row.get("paired_p_value")
+        g_str = f"{row['delta'] * 100:+.1f}%" + (f" (p={pv:.3f})" if pv is not None else "")
+        comp = row.get("compute") or {}
+        c_parts = []
+        if comp:
+            c_parts.append(f"P:{comp.get('prometheus_wall_s', 0):.1f}s / B:{comp.get('baseline_wall_s', 0):.1f}s")
+            if comp.get("baseline_tokens", 0):
+                c_parts.append(f"{comp['baseline_tokens']:,} tok")
         lines.append(
             f"| `{row['domain']}` | `{row['metric']}` | {row.get('n_tasks', 0)} | "
-            f"{row['autoregressive_score'] * 100:.1f}% | {row['prometheus_score'] * 100:.1f}% | "
-            f"{row['delta'] * 100:+.1f}% | {'; '.join(notes) or '-'} |"
+            f"{b_str} | {p_str} | {g_str} | {', '.join(c_parts) or '-'} | {'; '.join(notes) or '-'} |"
+        )
+    cs = scorecard.get("compute_summary") or {}
+    if cs:
+        lines.append(
+            f"\n- **Compute Accounting:** total `{cs.get('total_wall_s', 0):.2f}s` "
+            f"(Prometheus `{cs.get('prometheus_wall_s', 0):.2f}s`, Baseline `{cs.get('baseline_wall_s', 0):.2f}s`, "
+            f"Baseline tokens `{cs.get('baseline_tokens', 0):,}`)."
         )
     vsm = scorecard.get("vsm_summary") or {}
     lines.extend(

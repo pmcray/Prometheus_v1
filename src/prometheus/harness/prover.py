@@ -666,7 +666,7 @@ def render_proved_lemma_context(
     lines = [
         f"Already-verified algebraic facts for this exact world (useful context for `{theorem_name}` — keep this file self-contained):"
     ]
-    for dep, sig in matched:
+    for _dep, sig in matched:
         lines.append(f"- `{sig}` (already proved in this world)")
     if theorem_name == "has_inverses" and "has_identity" in proved_sigs and hints is not None and hints.identity_elem is not None:
         lines.append(f"- Reuse verified identity `e = {_fin_lit(hints.identity_elem)}` when instantiating `∃ e`.")

@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Sequence
+from typing import Any
 
 
 def tokenize(text: str) -> list[str]:
@@ -154,11 +153,6 @@ def generate_translation_suite() -> list[TranslationTask]:
 
     # 1. Compositional SOV -> SVO (novel subject-verb-object combinations at test time!)
     # Source (SOV): "<subj> <obj> <verb>"  -> Target (SVO): "<subj_en> <verb_en> <obj_en>"
-    sov_lex = {
-        "kora": "scholar", "vren": "navigator", "talu": "artisan", "sela": "astronomer",
-        "daru": "map", "nemi": "engine", "pilo": "treatise", "zaro": "compass",
-        "mekt": "studies", "lurn": "builds", "vost": "repairs", "tarn": "reads",
-    }
     sov_train = (
         ParallelExample("kora daru mekt", "scholar studies map"),
         ParallelExample("vren nemi lurn", "navigator builds engine"),
@@ -251,25 +245,6 @@ def generate_translation_suite() -> list[TranslationTask]:
     )
 
     # 4. Agglutinative morphology: plural "-im" -> "-s", past prefix "ka-" -> "-ed" on UNSEEN inflected stems!
-    morph_train = (
-        ParallelExample("kora mekt daru", "scholar study map"),
-        ParallelExample("koraim kamekt daruim", "scholars studyed maps"),
-        ParallelExample("vren lurn nemi", "navigator build engine"),
-        ParallelExample("vrenim kalurn nemiim", "navigators builded engines"),
-        ParallelExample("talu vost pilo", "artisan repair treatise"),
-        ParallelExample("sela tarn zaro", "astronomer chart compass"),
-    )
-    # Test inflected forms of stems (talu, sela, vost, tarn, pilo, zaro) NEVER seen with affixes in train!
-    morph_test_in = (
-        "taluim kavost piloim",
-        "selaim katarn zaroim",
-        "koraim kalurn zaroim",
-    )
-    morph_test_out = (
-        "artisans repaired treatises",
-        "astronomers charted compasss",
-        "scholars builded compasss",
-    )
     # Keep regular productive suffix "-s" / "-ed" cleanly consistent across all stems:
     morph_train_clean = (
         ParallelExample("kora mark daru", "scholar mark map"),

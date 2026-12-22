@@ -8,16 +8,13 @@ import math
 
 from prometheus.core import (
     TOOL_LARGE_CARRIER_HUNTER,
-    CognitiveAgent,
     ExperimentAction,
     FactoredBayesianBackend,
-    RestrictedWorld,
     validate_code_artifact,
 )
-from prometheus.core.factored_inference import _CompiledFactorGraph, _active_factors, run_algebraic_bp
+from prometheus.core.factored_inference import _CompiledFactorGraph, _active_factors
 from prometheus.core.harness_loader import run_harness_tool
-from prometheus.lab import TIER3_LAW_NAMES, Tier3World
-from prometheus.lab.laws import LAW_NAMES
+from prometheus.lab import TIER3_LAW_NAMES
 
 
 def test_compiled_bp_matches_brute_force_on_all_14_tier3_laws():

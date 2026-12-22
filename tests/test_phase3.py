@@ -6,11 +6,10 @@ and red-team security checks.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
-from conftest import Clock, make_proposal
+from conftest import Clock
 from prometheus.bakeoff import (
     PROVER_BAKEOFF_MODELS,
     ProverBakeoffConfig,
@@ -28,7 +27,6 @@ from prometheus.core import (
     LoadedHarness,
     MultiGenConfig,
     MultiGenRunner,
-    TransferParams,
     build_pinned_baseline_bundle,
     load_harness,
     run_law_shift_benchmark,

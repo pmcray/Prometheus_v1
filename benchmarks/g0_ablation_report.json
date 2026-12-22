@@ -1,4 +1,111 @@
 {
+  "arc_sealed_dev": {
+    "eval_learn_frozen": true,
+    "eval_wall_s": 72.42,
+    "manifest": "benchmarks/arc_agi1_sealed_dev_manifest.json",
+    "n_dev_train": 299,
+    "n_dev_val": 100,
+    "rows": [
+      {
+        "arm": "full_wake_sleep_macros",
+        "mean_candidates": 240.7,
+        "pass1_ci_95": [
+          0.2,
+          0.38
+        ],
+        "pass1_rate": 0.29,
+        "pass2_ci_95": [
+          0.21,
+          0.38
+        ],
+        "pass2_rate": 0.29
+      },
+      {
+        "arm": "no_memory_cold",
+        "delta_pass1_ci_95": [
+          0.0,
+          0.0
+        ],
+        "delta_pass1_vs_full": 0.0,
+        "delta_pass2_ci_95": [
+          0.0,
+          0.0
+        ],
+        "delta_pass2_vs_full": 0.0,
+        "mean_candidates": 246.0,
+        "p_value_pass1": 1.0,
+        "p_value_pass2": 1.0,
+        "pass1_ci_95": [
+          0.21,
+          0.38
+        ],
+        "pass1_rate": 0.29,
+        "pass2_ci_95": [
+          0.2,
+          0.38
+        ],
+        "pass2_rate": 0.29,
+        "significant_pass1": false,
+        "significant_pass2": false
+      }
+    ],
+    "skipped": false,
+    "sleep_compression": {
+      "learned_macros": 12,
+      "mdl_bits_saved": 112.12,
+      "merged_in_sleep": 11,
+      "motifs_after": 54,
+      "motifs_before": 65,
+      "reused_macro_instances": 27
+    },
+    "train_wall_s": 126.93
+  },
+  "ashby_law_shift": {
+    "budget": 120.0,
+    "n_worlds": 12,
+    "noise": 0.05,
+    "rows": [
+      {
+        "arm": "full_ashby_forgetting_adapt",
+        "ci_95": [
+          0.875,
+          1.0
+        ],
+        "mean_post_accuracy": 0.9479
+      },
+      {
+        "arm": "no_ashby_static_gen0",
+        "ci_95": [
+          0.4792,
+          0.7396
+        ],
+        "delta_ci_95": [
+          -0.4896,
+          -0.1771
+        ],
+        "delta_vs_full": -0.3333,
+        "mean_post_accuracy": 0.6146,
+        "p_value": 0.007992,
+        "significant": true
+      }
+    ],
+    "seeds": [
+      600,
+      601,
+      602,
+      603,
+      604,
+      605,
+      606,
+      607,
+      608,
+      609,
+      610,
+      611
+    ],
+    "shift_seed": 777,
+    "wall_s": 104.04
+  },
   "hegemon": {
     "eval_learn_frozen": true,
     "eval_suite": [
@@ -53,7 +160,7 @@
         ],
         "mean_composite": 0.5264,
         "n_episodes": 8,
-        "wall_s": 15.52
+        "wall_s": 13.9
       },
       {
         "arm": "no_hand_rules",
@@ -70,7 +177,7 @@
         "n_episodes": 8,
         "p_value": 0.541459,
         "significant": false,
-        "wall_s": 69.94
+        "wall_s": 53.56
       },
       {
         "arm": "no_epistemic",
@@ -87,7 +194,7 @@
         "n_episodes": 8,
         "p_value": 1.0,
         "significant": false,
-        "wall_s": 15.86
+        "wall_s": 13.05
       },
       {
         "arm": "no_vsm",
@@ -104,7 +211,7 @@
         "n_episodes": 8,
         "p_value": 1.0,
         "significant": false,
-        "wall_s": 15.99
+        "wall_s": 12.91
       },
       {
         "arm": "no_memory",
@@ -121,7 +228,7 @@
         "n_episodes": 8,
         "p_value": 1.0,
         "significant": false,
-        "wall_s": 18.49
+        "wall_s": 12.55
       },
       {
         "arm": "no_transfer",
@@ -138,7 +245,7 @@
         "n_episodes": 8,
         "p_value": 1.0,
         "significant": false,
-        "wall_s": 19.51
+        "wall_s": 12.42
       },
       {
         "arm": "no_mcts",
@@ -155,11 +262,11 @@
         "n_episodes": 8,
         "p_value": 1.0,
         "significant": false,
-        "wall_s": 21.66
+        "wall_s": 12.44
       }
     ]
   },
-  "hegemon_commit": "c6e803d",
+  "hegemon_commit": "ae2c94d",
   "hidden_law": {
     "tier1_budget20_20worlds": [
       {
@@ -268,6 +375,6 @@
       }
     ]
   },
-  "prometheus_commit": "f258d03",
+  "prometheus_commit": "49299b2",
   "protocol_version": "g0-elo-protocol-v1"
 }

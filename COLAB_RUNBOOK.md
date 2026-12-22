@@ -29,7 +29,7 @@ sudo /home/pmc/Prometheus_v1/.venv/bin/prometheus-governor verify \
 
 Upload these two files to `gdrive:prometheus/` (MyDrive → `prometheus/`):
 1. `dist/prometheus_v1-0.12.0-py3-none-any.whl`
-2. Open `colab/prometheus_runtime.ipynb` in Google Colab (44 cells; Cell 2 uses semantic version sorting so `0.12.0` is automatically selected over earlier wheels).
+2. Open `colab/prometheus_runtime.ipynb` in Google Colab (46 cells; Cell 2 uses semantic version sorting so the latest wheel is automatically selected over earlier wheels).
 
 ### Generate a Unified or Comparative Markdown/HTML Report Locally
 ```bash
@@ -116,6 +116,7 @@ prometheus-report \
 - **Cell 4m**: 4-domain Prometheus (5-Pillar + Beer VSM S1–S5) vs. pure autoregressive scorecard (`vs_transformer_scorecard.json`).
 - **Cell 4n**: Clean-Corpus Mundaneum knowledge engine (`1914` Harris vs. `2027` Wikimedia paradigm-shift detection, `mundaneum_report.json`).
 - **Cell 4o**: `v0.12.0` Hegemon 6-track long-horizon gauntlet (`hegemon_gauntlet.json`, auto-installing Hegemon wheel) + Resumable Official ARC-AGI-1 Friston-Gated Macro Wake-Sleep / DSL v3 & strictly-additive parallel vLLM GPU Python synthesizer (`arc_official_eval.json` + atomic `arc_official_eval.resume_state.json` every 10 tasks, `ARC_LLM_ON_TRAIN=False` building identical DSL motifs + macros on CPU in ~1 min so 100% of GPU time targets the 400 blind eval tasks, `ARC_LLM_PARALLEL=True` for ~3× faster concurrent candidate batching, curated sandbox grid helpers, `ARC_LLM_MAX_TOKENS=3072`, and `ARC_LLM_ENABLE_THINKING=True` auto-gated on `max_model_len >= 6144`). Start vLLM via **Cell 4b-setup** first to attach the live `ModelClient`.
+- **Cell 4p (Gate G1 Live Open-Weight LLM Scorecard)**: Evaluates the live local vLLM model (`Qwen3-8B` and a `27B–32B` model, zero web APIs) against Prometheus (`learn=False`) across all 4 real domains (`Hidden-Law Lab` equal-budget interactive probes, `ARC-AGI-3` OOD unknown-rule games, `Hegemon` via full `hegemon.llm.LLMAgent`, and `Structural Translation`), excluding the synthetic DSL ARC self-test (`include_synthetic_arc=False`), with 95% bootstrap CIs, paired p-values, and full token + GPU-second compute accounting (`g1_live_llm_scorecard_<model>.{json,md}`).
 
 ---
 

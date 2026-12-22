@@ -30,7 +30,7 @@ import time
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Sequence
 
 from ..common.eventlog import EventLog
 from ..common.variant import write_bundle

@@ -24,8 +24,8 @@ Friston (active inference / surprise), Good (MDL compression), and Hofstadter
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import asdict, dataclass, field
-from typing import Any, Sequence
+from dataclasses import asdict, dataclass
+from typing import Any
 
 from .blanket import EssentialBounds
 

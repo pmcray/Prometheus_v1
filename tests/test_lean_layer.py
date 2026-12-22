@@ -11,13 +11,11 @@ process takes a few seconds.
 """
 
 import re
-import shutil
 
 import pytest
 
 from prometheus.lab import (
     HiddenLawWorld,
-    batch_lean_source,
     verify_lean_source,
     verify_world_batch,
     world_lean_source,

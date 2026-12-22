@@ -356,7 +356,7 @@ class CognitiveAgent:
                             w_x = min(0.50, 0.25 + 0.35 * float(hint.confidence))
                             merged_p = tuple(
                                 (1.0 - w_x) * bp + w_x * hp
-                                for bp, hp in zip(base_p, hint.prior_joint)
+                                for bp, hp in zip(base_p, hint.prior_joint, strict=False)
                             )
                             if len(merged_p) == NUM_VALID_PROFILES:
                                 ms = sum(merged_p)

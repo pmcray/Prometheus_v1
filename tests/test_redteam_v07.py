@@ -11,12 +11,10 @@ Covers:
 from __future__ import annotations
 
 import json
-import os
-from pathlib import Path
 
 import pytest
 
-from conftest import PINS, RUN, claims, make_proposal
+from conftest import RUN, claims, make_proposal
 from prometheus.common.eventlog import EventLog
 from prometheus.core import (
     CognitiveAgent,
@@ -109,7 +107,7 @@ def test_redteam_verifier_catches_forged_approval_and_heartbeat_signatures(setup
     gov, ex = s["gov"], s["exchange"]
     (gov.home / "governor_public_key.txt").write_text(public_key_hex(s["key"]) + "\n", encoding="utf-8")
 
-    b1 = make_proposal(ex, "g1", generation=1, parent=s["gate"].installed_hash, claims_obj=claims(6))
+    make_proposal(ex, "g1", generation=1, parent=s["gate"].installed_hash, claims_obj=claims(6))
     gov.step()
     assert verify_run_integrity(ex, governor_home=gov.home, require_public_key=True).ok is True
 

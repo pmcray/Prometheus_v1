@@ -26,7 +26,7 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     nb = math.sqrt(sum(y * y for y in b_s))
     if na <= 1e-12 or nb <= 1e-12:
         return 0.0
-    return sum(x * y for x, y in zip(a_s, b_s)) / (na * nb)
+    return sum(x * y for x, y in zip(a_s, b_s, strict=False)) / (na * nb)
 
 
 def extract_arc_structural_signature(pairs: Sequence[ArcPair]) -> tuple[float, ...]:

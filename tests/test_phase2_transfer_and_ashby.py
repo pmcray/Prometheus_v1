@@ -5,8 +5,6 @@ bounded self-improvement under the Governor, law-shift adaptation, and red-team 
 from __future__ import annotations
 
 import json
-import math
-from pathlib import Path
 
 import pytest
 
@@ -26,7 +24,6 @@ from prometheus.core import (
     HarnessValidationError,
     HomeostaticMonitor,
     LoadedHarness,
-    MeshConfig,
     Observation,
     StressDiagnosis,
     StructuralAnalogyTransfer,
@@ -38,7 +35,6 @@ from prometheus.core import (
 from prometheus.governor.keys import generate_private_key, public_key_hex
 from prometheus.governor.policy import Policy
 from prometheus.governor.service import GENESIS_PARENT, Governor
-from prometheus.lab.audit import score_claims
 from prometheus.lab.laws import LAW_NAMES
 from prometheus.lab.world import HiddenLawWorld
 from prometheus.observatory import collect_snapshot, render_dashboard_html
@@ -56,7 +52,7 @@ def test_structural_descriptor_is_symbol_name_invariant():
     be_b = ExactBayesianBackend()
     syms_a = list(w.symbols)
     syms_b = [f"alt_{i}" for i in range(len(syms_a))]
-    remap = dict(zip(syms_a, syms_b))
+    remap = dict(zip(syms_a, syms_b, strict=False))
 
     be_a.reset(syms_a, noise=0.0)
     be_b.reset(syms_b, noise=0.0)

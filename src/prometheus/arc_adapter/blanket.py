@@ -282,11 +282,11 @@ def generate_arc_task(seed: int, *, family: str | None = None) -> ArcTask:
     if fam == "color_remap":
         c_in = palette[:3]
         c_out = [palette[3], palette[4], palette[0]]
-        cmap = dict(zip(c_in, c_out))
+        cmap = dict(zip(c_in, c_out, strict=False))
     elif fam == "gravity_then_remap":
         c_in = palette[:2]
         c_out = [palette[2], palette[3]]
-        cmap = dict(zip(c_in, c_out))
+        cmap = dict(zip(c_in, c_out, strict=False))
     else:
         cmap = {}
 

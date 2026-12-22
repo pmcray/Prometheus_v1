@@ -23,7 +23,7 @@ from prometheus.bakeoff.models import (
     ModelSpec,
     vllm_flags_for_gpu,
 )
-from prometheus.bakeoff.runner import BakeoffConfig, BakeoffSummary, _summarise
+from prometheus.bakeoff.runner import BakeoffConfig, _summarise
 from prometheus.harness.client import ModelClient, ModelClientError
 from prometheus.harness.episode import EpisodeResult, _sample_observations, run_episode
 from prometheus.harness.prompt import (

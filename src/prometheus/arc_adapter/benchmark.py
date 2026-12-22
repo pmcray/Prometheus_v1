@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from ..core.stats import bootstrap_ci, paired_bootstrap_diff
 from ..harness.client import ModelClient
 from .blanket import ArcTask, Grid, generate_arc_task, load_arc_directory
 from .dsl import connected_components, grid_pixel_accuracy
@@ -20,8 +21,8 @@ def _grade_predictions(task: ArcTask, preds: Sequence[Any]) -> tuple[bool, float
     assert task.test_outputs is not None
     if len(preds) != len(task.test_outputs):
         return (False, 0.0)
-    exacts = [p == t for p, t in zip(preds, task.test_outputs)]
-    pix = [grid_pixel_accuracy(p, t) for p, t in zip(preds, task.test_outputs)]
+    exacts = [p == t for p, t in zip(preds, task.test_outputs, strict=False)]
+    pix = [grid_pixel_accuracy(p, t) for p, t in zip(preds, task.test_outputs, strict=False)]
     return (all(exacts), sum(pix) / max(1, len(pix)))
 
 
@@ -33,7 +34,7 @@ def _grade_pass_at_2(task: ArcTask, res: ArcSolveResult) -> bool:
         return ok1
     return all(
         any(cand == truth for cand in attempts[:2])
-        for attempts, truth in zip(res.predictions_top2, task.test_outputs)
+        for attempts, truth in zip(res.predictions_top2, task.test_outputs, strict=False)
     )
 
 
@@ -131,22 +132,41 @@ def run_arc_benchmark(
     prom_transfer = ArcCognitiveSolver(memory=mem, client=client)
 
     raw_exact = 0
+    raw_exact_vec: list[float] = []
     raw_pix: list[float] = []
     cold_exact = 0
     cold_pix: list[float] = []
     cold_cands: list[int] = []
     tr_exact = 0
+    tr_exact_vec: list[float] = []
     tr_pix: list[float] = []
     tr_cands: list[int] = []
     tr_hits = 0
     tr_mdl: list[float] = []
     per_family: dict[str, dict[str, Any]] = {}
+    raw_wall = 0.0
+    prom_wall = 0.0
+    base_tokens = 0
 
     for t in eval_tasks:
         blanket = t.to_blanket()
+        tok_before = (
+            int(client.usage_snapshot()["total_tokens"])
+            if client is not None and hasattr(client, "usage_snapshot")
+            else 0
+        )
+        t_r0 = time.perf_counter()
         r_preds = raw_baseline.solve(blanket)
+        raw_wall += time.perf_counter() - t_r0
+        tok_after = (
+            int(client.usage_snapshot()["total_tokens"])
+            if client is not None and hasattr(client, "usage_snapshot")
+            else 0
+        )
+        base_tokens += max(0, tok_after - tok_before)
         r_ok, r_pa = _grade_predictions(t, r_preds)
         raw_exact += int(r_ok)
+        raw_exact_vec.append(1.0 if r_ok else 0.0)
         raw_pix.append(r_pa)
 
         c_res = prom_cold.solve(blanket, learn=False)
@@ -155,9 +175,12 @@ def run_arc_benchmark(
         cold_pix.append(c_pa)
         cold_cands.append(c_res.candidates_evaluated)
 
+        t_p0 = time.perf_counter()
         t_res = prom_transfer.solve(blanket, learn=False)
+        prom_wall += time.perf_counter() - t_p0
         t_ok, t_pa = _grade_predictions(t, t_res.predictions)
         tr_exact += int(t_ok)
+        tr_exact_vec.append(1.0 if t_ok else 0.0)
         tr_pix.append(t_pa)
         tr_cands.append(t_res.candidates_evaluated)
         tr_hits += int(t_res.used_analogy_hit)
@@ -176,6 +199,9 @@ def run_arc_benchmark(
     cold_mean_c = sum(cold_cands) / n
     tr_mean_c = sum(tr_cands) / n
     speedup = round(cold_mean_c / max(1e-6, tr_mean_c), 2)
+    prom_ci = bootstrap_ci(tr_exact_vec, seed=31)
+    base_ci = bootstrap_ci(raw_exact_vec, seed=32)
+    diff_ci = paired_bootstrap_diff(tr_exact_vec, raw_exact_vec, seed=33)
 
     return {
         "benchmark": "arc_agi_vs_autoregressive",
@@ -194,6 +220,16 @@ def run_arc_benchmark(
         "prometheus_transfer_analogy_hit_rate": round(tr_hits / n, 4),
         "transfer_search_speedup_x": speedup,
         "exact_gain_over_autoregressive": round((tr_exact - raw_exact) / n, 4),
+        "prometheus_ci_95": [round(prom_ci.ci_lo, 4), round(prom_ci.ci_hi, 4)],
+        "baseline_ci_95": [round(base_ci.ci_lo, 4), round(base_ci.ci_hi, 4)],
+        "paired_diff_ci_95": [round(diff_ci.ci_lo, 4), round(diff_ci.ci_hi, 4)],
+        "paired_p_value": diff_ci.p_value,
+        "significant": diff_ci.significant,
+        "compute": {
+            "prometheus_wall_s": round(prom_wall, 4),
+            "baseline_wall_s": round(raw_wall, 4),
+            "baseline_tokens": base_tokens,
+        },
         "mean_mdl_bits": round(sum(tr_mdl) / n, 3),
         "per_family": per_family,
     }

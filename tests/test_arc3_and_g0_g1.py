@@ -186,12 +186,69 @@ def test_g1_equal_budget_interactive_llm_harnesses_with_mock_client():
     assert a3_res["steps"] <= 6
     assert a3_res["total_tokens"] > 0
 
-    # 3. G0 honest baseline labelling in offline scorecard
-    sc = run_vs_transformer_scorecard(include_hegemon=False, include_translation=True)
+    # 3. G0 honest baseline labelling, CIs & compute accounting across all domains
+    sc = run_vs_transformer_scorecard(
+        include_hegemon=False,
+        include_translation=True,
+        include_arc3=True,
+        arc3_seeds=(2000, 2001, 2002, 2003, 2004, 2005),
+    )
     assert sc["is_real_transformer_comparison"] is False
     assert sc["mode"] == "offline_heuristic_baseline"
+    assert "compute_summary" in sc
+    for row in sc["domains"]:
+        assert "prometheus_ci_95" in row, f"missing CI on {row['domain']}"
+        assert "baseline_ci_95" in row, f"missing baseline CI on {row['domain']}"
+        assert "paired_diff_ci_95" in row, f"missing paired diff CI on {row['domain']}"
+        assert "compute" in row, f"missing compute on {row['domain']}"
     arc_row = next(r for r in sc["domains"] if r["domain"] == "arc_agi")
     assert arc_row["synthetic_dsl_self_test"] is True
     assert arc_row["exclude_from_transformer_claims"] is True
+    arc3_row = next(r for r in sc["domains"] if r["domain"] == "arc_agi_3")
+    assert arc3_row["prometheus_score"] == 1.0
     md = render_vs_transformer_markdown(sc)
     assert "offline_heuristic_baseline" in md
+    assert "Compute Accounting" in md
+
+
+def test_g0_sealed_arc_manifest_and_colab_cell_4p():
+    import json
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parent.parent
+    mpath = repo / "benchmarks" / "arc_agi1_sealed_dev_manifest.json"
+    assert mpath.is_file()
+    m = json.loads(mpath.read_text(encoding="utf-8"))
+    dt = set(m["splits"]["dev_train"]["task_ids"])
+    dv = set(m["splits"]["dev_val"]["task_ids"])
+    assert len(dt) == 299 and len(dv) == 100
+    assert not (dt & dv)
+    assert "40853293" not in dt and "40853293" not in dv
+
+    nb = json.loads((repo / "colab" / "prometheus_runtime.ipynb").read_text(encoding="utf-8"))
+    nb_text = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    assert "Cell 4p" in nb_text
+    assert "include_arc3=True" in nb_text
+    assert "include_synthetic_arc=False" in nb_text
+
+
+def test_model_client_usage_snapshot_tracks_tokens_and_calls():
+    from types import SimpleNamespace
+    from prometheus.harness.client import ModelClient
+
+    client = ModelClient(base_url="http://localhost:8000/v1", model_id="test-model")
+    fake_resp = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'))],
+        usage=SimpleNamespace(prompt_tokens=120, completion_tokens=30),
+    )
+    client._cached_client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **_: fake_resp))
+    )
+    parsed = client.chat_json([{"role": "user", "content": "hi"}])
+    assert parsed == {"ok": True}
+    snap = client.usage_snapshot()
+    assert snap["calls"] == 1
+    assert snap["prompt_tokens"] == 120
+    assert snap["completion_tokens"] == 30
+    assert snap["total_tokens"] == 150
+    assert client.last_usage == {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}

@@ -472,7 +472,7 @@ class ArcAuditBackend:
                 except ValueError as exc:
                     raise AuditError(f"seed {seed} grid {gi}: invalid grid ({exc})") from exc
 
-            matched = all(p == t for p, t in zip(norm_preds, task.test_outputs))
+            matched = all(p == t for p, t in zip(norm_preds, task.test_outputs, strict=False))
             if matched:
                 exact_total += 1
             per_seed.append(

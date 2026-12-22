@@ -2057,7 +2057,7 @@ class ExactBayesianBackend:
         total = sum(weights)
         r = rng.random() * total
         acc = 0.0
-        for s, w in zip(scores, weights):
+        for s, w in zip(scores, weights, strict=False):
             acc += w
             if r <= acc:
                 return s.action

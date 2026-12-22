@@ -1298,7 +1298,7 @@ class HegemonCognitiveAgent:
         own_civ = next((c for c in (raw_obs.get("civs") or []) if int(c.get("index", -1)) == player), {})
         ship_counts = dict((own_civ.get("spaceship") or {}).get("parts") or {})
         m = raw_obs.get("map") or {}
-        mw, mh = int(m.get("width", 1)), int(m.get("height", 1))
+        mw, _mh = int(m.get("width", 1)), int(m.get("height", 1))
         wraps = bool(m.get("wraps_east_west", False))
         enemy_coords = [(int(u["x"]), int(u["y"])) for u in units if int(u.get("owner", -1)) != player]
 

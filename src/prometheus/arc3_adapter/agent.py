@@ -37,7 +37,7 @@ from collections import Counter, deque
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from .blanket import ARC3_ACTIONS, Arc3EnvView, Arc3Frame, Grid
+from .blanket import ARC3_ACTIONS, Arc3EnvView, Grid
 
 
 @dataclass
@@ -470,7 +470,7 @@ class Arc3ActiveInferenceAgent:
                                         rem_dir = next(iter(all_dirs - used_dirs))
                                         controls[rem_act] = rem_dir
                                 # Detect pushable box: another singleton color also shifted by step_vec!
-                                for r, c, ov, nv in diffs:
+                                for r, c, _ov, nv in diffs:
                                     if nv != 0 and nv != avatar_color and nv != wall_color:
                                         # Did color nv vanish from new_av and appear at new_av + step_vec?
                                         target_box_pos = (new_av[0] + step_vec[0], new_av[1] + step_vec[1])
@@ -541,7 +541,7 @@ class Arc3ActiveInferenceAgent:
 
             elif chosen_action == "ACTION5" and diffs:
                 # Interact caused a world change (e.g. unlocked door!)
-                for r, c, ov, nv in diffs:
+                for _r, _c, ov, nv in diffs:
                     if ov != 0 and nv == 0:
                         blocked_colors.discard(ov)
                         tried_blocked_edges.clear()

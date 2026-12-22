@@ -9,14 +9,12 @@ from pathlib import Path
 
 from prometheus.common.eventlog import EventLog, read_log, verify_log
 from prometheus.core import (
-    AssemblyMemory,
     CognitiveAgent,
     ExperimentAction,
     Formalizer,
     LoadedHarness,
     Observation,
     RestrictedWorld,
-    StructuralAnalogyTransfer,
     TOOL_BUDGET_EFFICIENCY_SCHEDULER,
     suggest_witness_confirmation_probes,
     validate_code_artifact,

@@ -292,7 +292,7 @@ def test_arc_governed_campaign_small_disjoint_splits_and_goodhart_veto(tmp_path:
                 "train": [{"input": grid_to_list(p.input), "output": grid_to_list(p.output)} for p in t.train],
                 "test": [
                     {"input": grid_to_list(ti), "output": grid_to_list(to)}
-                    for ti, to in zip(t.test_inputs, t.test_outputs or ())
+                    for ti, to in zip(t.test_inputs, t.test_outputs or (), strict=False)
                 ],
             }
         (tdir / f"t{i:03d}.json").write_text(json.dumps(payload), encoding="utf-8")
@@ -479,7 +479,7 @@ def test_arc_official_benchmark_resume_and_llm_on_train_false(tmp_path: Path):
                 "train": [{"input": grid_to_list(p.input), "output": grid_to_list(p.output)} for p in t.train],
                 "test": [
                     {"input": grid_to_list(ti), "output": grid_to_list(to)}
-                    for ti, to in zip(t.test_inputs, t.test_outputs or ())
+                    for ti, to in zip(t.test_inputs, t.test_outputs or (), strict=False)
                 ],
             }),
             encoding="utf-8",
@@ -503,7 +503,7 @@ def test_arc_official_benchmark_resume_and_llm_on_train_false(tmp_path: Path):
             "train": [{"input": grid_to_list(p.input), "output": grid_to_list(p.output)} for p in te0.train],
             "test": [
                 {"input": grid_to_list(x), "output": grid_to_list(y)}
-                for x, y in zip(te0.test_inputs, te0.test_outputs or ())
+                for x, y in zip(te0.test_inputs, te0.test_outputs or (), strict=False)
             ],
         }),
         encoding="utf-8",
@@ -593,7 +593,7 @@ def test_arc_official_benchmark_resume_and_llm_on_train_false(tmp_path: Path):
             resume_key="model=test|k=1",
             on_progress=_abort_mid_train,
         )
-        assert False, "expected simulated disconnect mid-train"
+        raise AssertionError("expected simulated disconnect mid-train")
     except _SimulatedDisconnect:
         pass
     assert sidecar.is_file()
@@ -615,7 +615,7 @@ def test_arc_official_benchmark_resume_and_llm_on_train_false(tmp_path: Path):
             resume_key="model=test|k=1",
             on_progress=_abort_mid_eval,
         )
-        assert False, "expected simulated disconnect mid-eval"
+        raise AssertionError("expected simulated disconnect mid-eval")
     except _SimulatedDisconnect:
         pass
     assert sidecar.is_file()
@@ -927,7 +927,7 @@ def test_arc_wake_sleep_macro_compression_and_learning_curve(tmp_path: Path):
                 "train": [{"input": grid_to_list(p.input), "output": grid_to_list(p.output)} for p in t.train],
                 "test": [
                     {"input": grid_to_list(ti), "output": grid_to_list(to)}
-                    for ti, to in zip(t.test_inputs, t.test_outputs or ())
+                    for ti, to in zip(t.test_inputs, t.test_outputs or (), strict=False)
                 ],
             }),
             encoding="utf-8",

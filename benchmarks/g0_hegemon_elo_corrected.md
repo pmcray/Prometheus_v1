@@ -1,10 +1,10 @@
 # G0 Corrected Hegemon Elo Report (Post I-1 Fix + 95% Bootstrap CIs)
 
 - **Protocol:** `g0-elo-protocol-v1` (`docs/elo_protocol.md`)
-- **Commits:** Prometheus `f258d03`, Hegemon `c6e803d`
+- **Commits:** Prometheus `49299b2`, Hegemon `ae2c94d`
 - **Live I-1 Verification:** `builder vs expander (micro)` seed `100000` ended turn `37` with `winners() = [0]` (`type=list`, `winners == [0]` is `True`)
 
-## micro_150t (`micro`, `max_turns=150`, `5` seeds × 2 = `10` games/pairing)
+## micro_150t (`micro`, hash `3105f8cd9ba8`, `max_turns=150`, `5` seeds × 2 = `10` games/pairing)
 
 - **Games misscored pre-I-1:** `17/150`
 - **Diagnostic only (`<200` games/pairing):** `True`
@@ -18,7 +18,7 @@
 | 5 | `prometheus_v012` | **1565.7** | [1460.9, 1667.8] | 1555.3 | +10.4 | 16.5 | 50 | 33.0% |
 | 6 | `expander` | **1344.0** | [1251.3, 1434.2] | 1368.4 | -24.4 | 4.0 | 50 | 8.0% |
 
-## classic_fixed_120t_opening (`classic`, `max_turns=120`, `5` seeds × 2 = `10` games/pairing)
+## classic_fixed_120t_opening (`classic`, hash `7789be80abf9`, `max_turns=120`, `5` seeds × 2 = `10` games/pairing)
 
 - **Games misscored pre-I-1:** `0/150`
 - **Diagnostic only (`<200` games/pairing):** `True`

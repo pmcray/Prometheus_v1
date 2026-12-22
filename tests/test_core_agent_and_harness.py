@@ -4,15 +4,13 @@ from __future__ import annotations
 
 import json
 import random
-from pathlib import Path
 
 import pytest
 
-from conftest import Clock, PINS, RUN, claims as make_claims, make_proposal
+from conftest import Clock, PINS, RUN, make_proposal
 from prometheus.common.eventlog import EventLog, verify_log
 from prometheus.common.variant import write_bundle
 from prometheus.core import (
-    AssemblyMemory,
     CognitiveAgent,
     EFEParams,
     EssentialBounds,

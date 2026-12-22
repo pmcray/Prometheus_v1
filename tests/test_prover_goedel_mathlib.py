@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -27,9 +26,7 @@ from prometheus.harness.prover import (
 from prometheus.lab import (
     PROVER_LEAN_TOOLCHAIN,
     HiddenLawWorld,
-    assemble_world_proof_file,
     clear_lake_env_cache,
-    extract_theorem_blocks,
     lake_lean_path,
     mathlib_available,
     prover_lean_project_dir,

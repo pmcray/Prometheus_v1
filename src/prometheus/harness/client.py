@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from typing import Any
 
 # openai is a runtime dependency installed on Colab; import lazily so tests
@@ -79,7 +80,24 @@ class ModelClient:
         self._api_key = api_key
         self._cached_client: Any = None
         self._client_lock = threading.Lock()
+        self._usage_lock = threading.Lock()
         self.last_health_error: str | None = None
+        self.last_usage: dict[str, int] | None = None
+        self.total_prompt_tokens: int = 0
+        self.total_completion_tokens: int = 0
+        self.total_calls: int = 0
+        self.total_wall_s: float = 0.0
+
+    def usage_snapshot(self) -> dict[str, Any]:
+        """Return a thread-safe cumulative snapshot of token & latency usage."""
+        with self._usage_lock:
+            return {
+                "calls": self.total_calls,
+                "prompt_tokens": self.total_prompt_tokens,
+                "completion_tokens": self.total_completion_tokens,
+                "total_tokens": self.total_prompt_tokens + self.total_completion_tokens,
+                "wall_s": round(self.total_wall_s, 4),
+            }
 
     def _client(self):
         if self._cached_client is None:
@@ -113,6 +131,7 @@ class ModelClient:
         max_tokens = kwargs.get("max_tokens", self.max_tokens)
         extra_body = {**self.extra_body, **kwargs.get("extra_body", {})}
 
+        t0 = time.perf_counter()
         try:
             resp = self._client().chat.completions.create(
                 model=self.model_id,
@@ -123,6 +142,21 @@ class ModelClient:
             )
         except Exception as exc:
             raise ModelClientError(f"vLLM API call failed: {exc}") from exc
+        elapsed = time.perf_counter() - t0
+
+        usage_obj = getattr(resp, "usage", None)
+        p_tok = int(getattr(usage_obj, "prompt_tokens", 0) or 0) if usage_obj is not None else 0
+        c_tok = int(getattr(usage_obj, "completion_tokens", 0) or 0) if usage_obj is not None else 0
+        with self._usage_lock:
+            self.last_usage = {
+                "prompt_tokens": p_tok,
+                "completion_tokens": c_tok,
+                "total_tokens": p_tok + c_tok,
+            }
+            self.total_prompt_tokens += p_tok
+            self.total_completion_tokens += c_tok
+            self.total_calls += 1
+            self.total_wall_s += elapsed
 
         try:
             content = resp.choices[0].message.content
@@ -150,7 +184,7 @@ class ModelClient:
             text = "\n".join(inner).strip()
         try:
             return json.loads(text)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as err:
             # Fallback: extract first top-level JSON object if surrounded by prose
             start, end = text.find("{"), text.rfind("}")
             if start != -1 and end > start:
@@ -160,7 +194,7 @@ class ModelClient:
                     pass
             raise ModelClientError(
                 f"Model reply is not valid JSON\n--- raw reply ---\n{raw[:500]}"
-            )
+            ) from err
 
     def health_check(self) -> bool:
         """Return True if the server is reachable and serving ``self.model_id``.

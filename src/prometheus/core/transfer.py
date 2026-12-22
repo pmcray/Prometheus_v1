@@ -180,7 +180,7 @@ def extract_descriptor(
 
 def _cross_entropy_bits(q: tuple[float, ...], p: tuple[float, ...]) -> float:
     total = 0.0
-    for qi, pi in zip(q, p):
+    for qi, pi in zip(q, p, strict=False):
         if qi > 1e-15:
             total -= qi * math.log(max(pi, 1e-15))
     return total / _LN2
@@ -188,7 +188,7 @@ def _cross_entropy_bits(q: tuple[float, ...], p: tuple[float, ...]) -> float:
 
 def _bernoulli_ce_bits(q: Sequence[float], p: Sequence[float]) -> float:
     total = 0.0
-    for qi, pi in zip(q, p):
+    for qi, pi in zip(q, p, strict=False):
         qc = min(max(float(qi), 1e-12), 1.0 - 1e-12)
         pc = min(max(float(pi), 1e-12), 1.0 - 1e-12)
         total -= qc * math.log(pc) + (1.0 - qc) * math.log(1.0 - pc)
@@ -354,7 +354,7 @@ class StructuralAnalogyTransfer:
         for _prio, law in uncertain_laws[:3]:
             if law == "f_involution":
                 # Test f(f(a)) where f(a) is already observed
-                for a, fa in sorted(f_map.items()):
+                for _a, fa in sorted(f_map.items()):
                     if fa not in f_map:
                         _add("transform", (fa,), t_cost)
                         break
@@ -598,7 +598,7 @@ class StructuralAnalogyTransfer:
         evidence_weight = min(1.0, max(0.25, inv_evidence / inv_denom))
         any_seen_n = any(a.size_counts.get(str(desc.n_symbols), 0.0) > 0.0 for a in valid_asms)
         weighted_seen_n = sum(
-            w for a, w in zip(valid_asms, weights) if a.size_counts.get(str(desc.n_symbols), 0.0) > 0.0
+            w for a, w in zip(valid_asms, weights, strict=False) if a.size_counts.get(str(desc.n_symbols), 0.0) > 0.0
         )
         ood = min(max(float(self.params.ood_size_temper), 0.0), 1.0)
         size_fam = (0.75 + 0.25 * weighted_seen_n) if any_seen_n else 0.0
@@ -613,7 +613,7 @@ class StructuralAnalogyTransfer:
             # annealed as direct observations accumulate so a single sharp assembly
             # cannot inject an extreme prior-odds spike over noisy early evidence.
             mix = [0.0] * NUM_VALID_PROFILES
-            for a, w in zip(valid_asms, weights):
+            for a, w in zip(valid_asms, weights, strict=False):
                 if w < 1e-4:
                     continue
                 ap = a.regenerated_joint_prior()
@@ -633,7 +633,7 @@ class StructuralAnalogyTransfer:
             n_laws = len(target_laws)
             mix_m = [0.0] * n_laws
             w_tot = [0.0] * n_laws
-            for a, w in zip(valid_asms, weights):
+            for a, w in zip(valid_asms, weights, strict=False):
                 if w < 1e-4:
                     continue
                 a_laws = tuple(getattr(a, "law_names", LAW_NAMES))

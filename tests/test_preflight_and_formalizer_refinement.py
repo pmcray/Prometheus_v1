@@ -5,7 +5,6 @@ and the prometheus-preflight CLI + Observatory multi-run cockpit verification.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from prometheus.common.eventlog import EventLog
 from prometheus.core import (
@@ -18,10 +17,9 @@ from prometheus.core import (
     TOOL_BUDGET_EFFICIENCY_SCHEDULER,
     build_strategy_synthesis_messages,
 )
-from prometheus.lab import HiddenLawWorld, prover_lean_project_dir
 from prometheus.lab.laws import LAW_NAMES
 from prometheus.observatory import collect_snapshot, render_dashboard_html
-from prometheus.preflight import main as preflight_main, run_preflight
+from prometheus.preflight import main as preflight_main
 
 
 def test_formalizer_refines_confirmed_contradicted_claims_and_ignores_single_noise_hits():

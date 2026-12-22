@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import random
 
-import pytest
 
 from prometheus.core.blanket import ExperimentAction
 from prometheus.core.inference import (
@@ -178,7 +177,7 @@ def test_incremental_delta_matches_full_recompute_machine_precision():
             be._f_q[i], be._f_totals[i] = nq, nt
             full = be._build_cache()["lbfs"]
             be._f_q[i], be._f_totals[i] = q_old, tot_old
-        for x, y in zip(inc, full):
+        for x, y in zip(inc, full, strict=False):
             max_diff = max(max_diff, abs(x - y))
     assert max_diff < 1e-10
 

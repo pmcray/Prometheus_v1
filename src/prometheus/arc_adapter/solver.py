@@ -1080,7 +1080,7 @@ class ArcCognitiveSolver:
                         cur_p = [ArcPair(input=bfn(p.input), output=p.output) for p in cur_p]
                 except Exception:
                     continue
-                if all(mp.input == p.input for mp, p in zip(cur_p, pairs)):
+                if all(mp.input == p.input for mp, p in zip(cur_p, pairs, strict=False)):
                     continue
                 macro_bits = max(2.0, base_bits * 0.8)
                 cur_same = all(
@@ -1163,7 +1163,7 @@ class ArcCognitiveSolver:
                             pre_pairs = [ArcPair(input=fn_pre(p.input), output=p.output) for p in pairs]
                         except Exception:
                             continue
-                        if all(mp.input == p.input for mp, p in zip(pre_pairs, pairs)):
+                        if all(mp.input == p.input for mp, p in zip(pre_pairs, pairs, strict=False)):
                             continue
                         for rec_ops in ind_rec:
                             lname = rec_ops[0]
@@ -1212,7 +1212,7 @@ class ArcCognitiveSolver:
                     except Exception:
                         continue
                     # Skip no-op first step
-                    if all(mp.input == p.input for mp, p in zip(mid_pairs, pairs)):
+                    if all(mp.input == p.input for mp, p in zip(mid_pairs, pairs, strict=False)):
                         continue
                     # Fast inductive finishers on mid_pairs
                     mid_same_shape = all(

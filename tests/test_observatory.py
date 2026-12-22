@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import urllib.request
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 from conftest import claims, make_proposal
 from prometheus.common.eventlog import EventLog

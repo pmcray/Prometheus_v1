@@ -21,8 +21,8 @@ from dataclasses import dataclass
 from typing import Any, Sequence
 
 from ..harness.client import ModelClient
-from .blanket import ARC3_ACTIONS, Arc3EnvView, Arc3Frame, RestrictedArc3Env
-from .games import ARC3_FAMILIES, Arc3Game
+from .blanket import ARC3_ACTIONS, Arc3EnvView, Arc3Frame
+from .games import Arc3Game
 
 
 def _optimal_action_trajectory(game: Arc3Game) -> list[tuple[Arc3Frame, str]]:

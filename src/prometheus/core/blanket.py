@@ -9,7 +9,7 @@ Markov blanket by hiding ground truth, family metadata, and internal tables).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, Protocol, Sequence, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 from ..lab.laws import LAW_NAMES
 from ..lab.world import HiddenLawWorld

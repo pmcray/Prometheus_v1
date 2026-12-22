@@ -53,8 +53,8 @@ class EventLog:
                 f"record {result.first_bad_seq}: {result.reason}"
             )
         last = None
-        for last in read_log(self.path):
-            pass
+        for rec in read_log(self.path):
+            last = rec
         if last is None:
             return 0, GENESIS_HASH
         return last["seq"] + 1, last["hash"]

@@ -16,7 +16,6 @@ from conftest import claims, make_proposal
 from prometheus.common.eventlog import EventLog
 from prometheus.governor.keys import public_key_hex
 from prometheus.observatory import (
-    collect_proposal_diffs,
     collect_snapshot,
     render_dashboard_html,
     render_generation_chart,

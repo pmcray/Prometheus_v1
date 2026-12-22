@@ -111,7 +111,7 @@ def paired_bootstrap_diff(
     n = len(a)
     if n == 0:
         return PairedDiffCI(0.0, 0.0, 0.0, 1.0, 0, False)
-    diffs = [x - y for x, y in zip(a, b)]
+    diffs = [x - y for x, y in zip(a, b, strict=False)]
     ci = bootstrap_ci(diffs, n_resamples=n_resamples, alpha=alpha, seed=seed)
 
     # Exact-style paired sign-flip permutation p-value (two-sided)

@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import itertools
 import math
 import random
 
-import pytest
 
 from prometheus.core import (
     CognitiveAgent,
@@ -17,7 +15,7 @@ from prometheus.core import (
     RestrictedWorld,
     run_algebraic_bp,
 )
-from prometheus.core.factored_inference import _active_factors, _sigmoid
+from prometheus.core.factored_inference import _active_factors
 from prometheus.core.inference import VALID_LAW_PROFILES
 from prometheus.lab import (
     TIER3_EXTRA_LAW_NAMES,
@@ -144,7 +142,7 @@ def test_algebraic_bp_is_exact_on_tier1_tree_constraints():
     ws = [math.exp(v - m) for v in log_ws]
     z = sum(ws)
     exact_margs = [
-        sum(w for w, prof in zip(ws, VALID_LAW_PROFILES) if prof[k]) / z
+        sum(w for w, prof in zip(ws, VALID_LAW_PROFILES, strict=False) if prof[k]) / z
         for k in range(len(LAW_NAMES))
     ]
     for k, name in enumerate(LAW_NAMES):

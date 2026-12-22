@@ -12,11 +12,11 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
-from ..common.variant import Bundle, write_bundle
+from ..common.variant import write_bundle
 from ..core.harness_loader import (
     ALLOWED_SUBDIRS,
     HarnessValidationError,

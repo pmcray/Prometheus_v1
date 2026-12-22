@@ -51,7 +51,6 @@ from prometheus.core.neural_transformer import HiddenLawAutoregressiveTransforme
 from prometheus.core.stats import bootstrap_ci, paired_bootstrap_diff, sprt_test
 from prometheus.hegemon_adapter import (
     HEGEMON_TOOL_TEMPLATES,
-    HegemonCognitiveAgent,
     HegemonParams,
     HegemonTournamentPlayer,
     LoadedHegemonHarness,
@@ -299,7 +298,7 @@ def run_g1_hegemon_unknown_variant() -> dict[str, Any]:
             out_m = np.zeros((sum(model_heads),), dtype=bool)
             e_off = 0
             m_off = 0
-            for eh, mh in zip(env_heads, model_heads):
+            for eh, mh in zip(env_heads, model_heads, strict=False):
                 n_copy = min(eh, mh)
                 out_m[m_off : m_off + n_copy] = raw_mask_bool[e_off : e_off + n_copy]
                 # Guarantee at least one legal action per head (index 0 = no-op)
@@ -314,7 +313,7 @@ def run_g1_hegemon_unknown_variant() -> dict[str, Any]:
                 return act_vec
             clamped: list[int] = []
             e_off = 0
-            for a, eh in zip(act_vec, env_heads):
+            for a, eh in zip(act_vec, env_heads, strict=False):
                 if 0 <= a < eh and raw_mask_bool[e_off + a]:
                     clamped.append(int(a))
                 else:

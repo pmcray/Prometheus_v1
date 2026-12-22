@@ -10,8 +10,6 @@ Combines:
 from __future__ import annotations
 
 import itertools
-import json
-import math
 from dataclasses import dataclass
 from typing import Any, Sequence
 
@@ -20,7 +18,6 @@ from .grammar import (
     CompositionalGrammar,
     ParallelExample,
     RestrictedTranslationTask,
-    token_accuracy,
     tokenize,
 )
 
@@ -317,7 +314,7 @@ class RawAutoregressiveTranslationBaseline:
         for ex in task.train:
             st = tokenize(ex.source.lower())
             tt = tokenize(ex.target.lower())
-            for s, t in zip(st, tt):
+            for s, t in zip(st, tt, strict=False):
                 b = tok_map.setdefault(s, {})
                 b[t] = b.get(t, 0) + 1
         mono_lex = {s: max(d, key=lambda k: (d[k], k)) for s, d in tok_map.items()}

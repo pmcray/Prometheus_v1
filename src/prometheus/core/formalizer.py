@@ -28,8 +28,6 @@ from typing import Any, Sequence
 from ..common.eventlog import EventLog
 from ..harness.client import ModelClient, ModelClientError
 from ..harness.prover import (
-    PROVER_SYSTEM_PROMPT,
-    REPAIR_USER_TEMPLATE,
     StructuralProofHints,
     _CHEAT_PATTERN,
     _HASH_META_PATTERN,
@@ -705,8 +703,8 @@ def build_observed_lean_source(
             if kind == "not_commutative":
                 a, b = w["a"], w["b"]
                 theorems.append(
-                    f"theorem witness_not_commutative : "
-                    f"∃ a b : Fin N, opObs a b ≠ opObs b a ∧ opObs a b ≠ none ∧ opObs b a ≠ none"
+                    "theorem witness_not_commutative : "
+                    "∃ a b : Fin N, opObs a b ≠ opObs b a ∧ opObs a b ≠ none ∧ opObs b a ≠ none"
                     + (
                         f" := ⟨⟨{a}, by decide⟩, ⟨{b}, by decide⟩, by decide⟩"
                         if include_proofs else " := by sorry"

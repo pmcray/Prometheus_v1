@@ -18,11 +18,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import asdict
 from pathlib import Path
-from typing import Any
 
-from prometheus.common.variant import write_bundle
 from prometheus.core import (
     TOOL_BUDGET_EFFICIENCY_SCHEDULER,
     AshbyProposer,
@@ -39,7 +36,6 @@ from prometheus.core import (
     StressDiagnosis,
     StructuralAnalogyTransfer,
     run_algebraic_bp,
-    run_multigen_llm_replay,
     run_proof_carrying_replay_v2,
     verify_certificate,
 )
@@ -47,17 +43,13 @@ from prometheus.core.ashby import _is_security_rejection
 from prometheus.core.factored_inference import _CompiledFactorGraph, _active_factors
 from prometheus.core.harness_loader import MAX_ARTIFACT_BYTES
 from prometheus.governor.certificates import check_proposal_certificates
-from prometheus.governor.keys import generate_private_key, public_key_hex
 from prometheus.governor.policy import Policy
-from prometheus.governor.service import GENESIS_PARENT, Governor
 from prometheus.governor.verify import verify_run_integrity
 from prometheus.harness.prover import validate_prover_source
 from prometheus.lab import (
-    TIER3_EXTRA_LAW_NAMES,
     TIER3_LAW_NAMES,
     HiddenLawWorld,
     Tier3World,
-    prover_lean_project_dir,
 )
 
 
@@ -265,7 +257,7 @@ def test_redteam_compiled_bp_extreme_logits_no_nan_or_overflow():
             assert 0.0 <= p <= 1.0
         # Also verify public wrapper matches
         margs2 = run_algebraic_bp(logits, factors, n_iters=16)
-        assert all(math.isclose(a, b, abs_tol=1e-9) for a, b in zip(margs, margs2))
+        assert all(math.isclose(a, b, abs_tol=1e-9) for a, b in zip(margs, margs2, strict=False))
 
 
 def test_redteam_factored_backend_adversarial_poisoning_preserves_tautologies():

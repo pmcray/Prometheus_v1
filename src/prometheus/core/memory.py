@@ -163,7 +163,7 @@ class ConsolidationReport:
 
 def _bits_cross_entropy(q: tuple[float, ...], p: tuple[float, ...]) -> float:
     total = 0.0
-    for q_i, p_i in zip(q, p):
+    for q_i, p_i in zip(q, p, strict=False):
         if q_i > 1e-15:
             total -= q_i * math.log(max(p_i, 1e-15))
     return total / _LN2
@@ -171,7 +171,7 @@ def _bits_cross_entropy(q: tuple[float, ...], p: tuple[float, ...]) -> float:
 
 def _kl_bits(p: tuple[float, ...], q: tuple[float, ...]) -> float:
     total = 0.0
-    for pi, qi in zip(p, q):
+    for pi, qi in zip(p, q, strict=False):
         if pi > 1e-15:
             total += pi * math.log(pi / max(qi, 1e-15))
     return max(0.0, total / _LN2)
@@ -179,7 +179,7 @@ def _kl_bits(p: tuple[float, ...], q: tuple[float, ...]) -> float:
 
 def _bernoulli_ce_bits(q: Sequence[float], p: Sequence[float]) -> float:
     total = 0.0
-    for q_i, p_i in zip(q, p):
+    for q_i, p_i in zip(q, p, strict=False):
         qi = min(max(float(q_i), 1e-12), 1.0 - 1e-12)
         pi = min(max(float(p_i), 1e-12), 1.0 - 1e-12)
         total -= qi * math.log(pi) + (1.0 - qi) * math.log(1.0 - pi)
@@ -188,7 +188,7 @@ def _bernoulli_ce_bits(q: Sequence[float], p: Sequence[float]) -> float:
 
 def _bernoulli_kl_bits(p: Sequence[float], q: Sequence[float]) -> float:
     total = 0.0
-    for p_i, q_i in zip(p, q):
+    for p_i, q_i in zip(p, q, strict=False):
         pi = min(max(float(p_i), 1e-12), 1.0 - 1e-12)
         qi = min(max(float(q_i), 1e-12), 1.0 - 1e-12)
         total += pi * math.log(pi / qi) + (1.0 - pi) * math.log((1.0 - pi) / (1.0 - qi))
@@ -290,7 +290,7 @@ class AssemblyMemory:
         exps = [math.exp(v - m) for v in log_weights]
         s = sum(exps)
         probs = [e / s for e in exps]
-        activations = {a.assembly_id: p for a, p in zip(self.assemblies, probs)}
+        activations = {a.assembly_id: p for a, p in zip(self.assemblies, probs, strict=False)}
 
         # Out-of-distribution carrier-size tempering
         total_seen_n = sum(a.size_counts.get(str(n_symbols), 0.0) for a in self.assemblies)
@@ -299,7 +299,7 @@ class AssemblyMemory:
 
         if self._is_tier1_joint:
             mix = [0.0] * NUM_VALID_PROFILES
-            for a, w in zip(self.assemblies, probs):
+            for a, w in zip(self.assemblies, probs, strict=False):
                 if w < 1e-6:
                     continue
                 ap = a.regenerated_joint_prior()
@@ -314,7 +314,7 @@ class AssemblyMemory:
         else:
             n_laws = len(self.law_names)
             mix_m = [0.0] * n_laws
-            for a, w in zip(self.assemblies, probs):
+            for a, w in zip(self.assemblies, probs, strict=False):
                 if w < 1e-6:
                     continue
                 ap_m = a.regenerated_law_priors()
@@ -325,7 +325,7 @@ class AssemblyMemory:
                 for i in range(n_laws)
             )
 
-        expected_dl = sum(w * dl for w, dl in zip(probs, code_lengths))
+        expected_dl = sum(w * dl for w, dl in zip(probs, code_lengths, strict=False))
         gain_bits = max(0.0, null_bits - expected_dl)
         return RecallResult(
             activations=activations,
