@@ -75,8 +75,14 @@ def main(argv: list[str] | None = None) -> int:
                    help="compile submitted audit_certificates.json proofs with Lean 4 inside the governor")
     s.add_argument("--min-certificate-coverage", type=float, default=1.0,
                    help="minimum fraction of audit seeds with verified certificates (default 1.0)")
+    s.add_argument("--require-claim-binding", action="store_true",
+                   help="require cryptographic execution_attestation.json binding audit_claims.json to bundle variant_hash")
+    s.add_argument("--require-challenge-nonce", action="store_true",
+                   help="require fresh governor heartbeat challenge_nonce in execution_attestation.json")
+    s.add_argument("--verify-deterministic-repro", action="store_true",
+                   help="re-run trusted built-in engine for pure-parameter (zero-.py) Hidden-Law bundles")
     s.add_argument("--audit-backend", default="hidden_law",
-                   choices=["hidden_law", "hegemon_replay", "arc_agi"],
+                   choices=["hidden_law", "hegemon_replay", "arc_agi", "arc3_replay"],
                    help="governor audit verification backend (default hidden_law)")
     s.add_argument("--audit-config-json", default=None,
                    help="optional JSON object with backend-specific audit config (e.g. Hegemon ruleset/opponent/max_turns)")
@@ -122,6 +128,9 @@ def main(argv: list[str] | None = None) -> int:
             require_formal_certificates=args.require_formal_certificates,
             verify_certificate_lean=args.verify_certificate_lean,
             min_certificate_coverage=args.min_certificate_coverage,
+            require_claim_binding=args.require_claim_binding,
+            require_challenge_nonce=args.require_challenge_nonce,
+            verify_deterministic_repro=args.verify_deterministic_repro,
             audit_backend=args.audit_backend,
             audit_config=audit_cfg,
         )

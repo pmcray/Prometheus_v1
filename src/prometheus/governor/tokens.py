@@ -77,9 +77,15 @@ def approval_body(
 
 
 def heartbeat_body(
-    *, run_id: str, counter: int, now: float, ttl_s: float, halt: bool
+    *,
+    run_id: str,
+    counter: int,
+    now: float,
+    ttl_s: float,
+    halt: bool,
+    challenge_nonce: str | None = None,
 ) -> dict[str, Any]:
-    return {
+    body: dict[str, Any] = {
         "type": "heartbeat",
         "run_id": run_id,
         "counter": counter,
@@ -87,3 +93,6 @@ def heartbeat_body(
         "expires_at": round(now + ttl_s, 3),
         "halt": halt,
     }
+    if challenge_nonce:
+        body["challenge_nonce"] = str(challenge_nonce)
+    return body

@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
+from ..core.ablations import DEFAULT_ABLATION, AblationConfig
 from ..core.blanket import EssentialBounds, EssentialMetrics
 from ..core.harness_loader import run_harness_tool
 from ..core.vsm import UnitTelemetry, ViableSystemOrchestrator
@@ -50,6 +51,7 @@ from .inference import (
     StrategicBelief,
 )
 from .memory import StrategicAssemblyMemory, extract_structural_signature
+from .metrics import hegemon_composite_score
 from .transfer import StrategicAnalogyTransfer
 
 # Hegemon map directions (0..7, clockwise from north; matches crates/core/src/map.rs)
@@ -389,8 +391,10 @@ class HegemonCognitiveAgent:
         memory: StrategicAssemblyMemory | None = None,
         client: ModelClient | None = None,
         rng_seed: int = 0,
+        ablation: AblationConfig | None = None,
     ) -> None:
         self.harness = harness or LoadedHegemonHarness()
+        self.ablation = ablation or DEFAULT_ABLATION
         self.memory = memory if memory is not None else StrategicAssemblyMemory(self.harness.memory_params)
         self.client = client
         self.rng_seed = int(rng_seed)
@@ -1495,69 +1499,84 @@ class HegemonTurnSession:
                 self.history.append(s_obs)
                 self.turns_observed += 1
 
-                # 1. Friston Bayesian belief update + surprise
-                agent.inference.observe(s_obs)
-                bel = agent.inference.belief()
+                # 1. Friston Bayesian belief update + surprise (gated by ablation.use_epistemic)
+                abl = agent.ablation
+                if abl.use_epistemic:
+                    agent.inference.observe(s_obs)
+                    bel = agent.inference.belief()
+                    mean_s, max_s = agent.inference.surprise_stats()
+                else:
+                    bel = agent.inference.belief()
+                    mean_s, max_s = 0.0, 0.0
                 self.cur_bel = bel
-                mean_s, max_s = agent.inference.surprise_stats()
 
-                # 2. Hofstadter structural transfer (with anti-dogmatism surprise veto)
+                # 2. Hofstadter structural transfer (gated by ablation.use_transfer & use_memory)
                 boosts: dict[str, float] = {}
-                hint = agent.transfer.propose_transfer(
-                    belief=bel,
-                    history=self.history,
-                    memory=agent.memory,
-                    mean_surprise=mean_s,
-                    max_surprise=max_s,
+                hint = (
+                    agent.transfer.propose_transfer(
+                        belief=bel,
+                        history=self.history,
+                        memory=agent.memory,
+                        mean_surprise=mean_s,
+                        max_surprise=max_s,
+                    )
+                    if (abl.use_transfer and abl.use_memory)
+                    else None
                 )
                 if hint is not None:
                     if hint.vetoed_by_surprise:
                         self.transfer_vetoes += 1
                     else:
                         self.transfer_hints_used += 1
-                        agent.inference.blend_prior(
-                            prior_regime_probs=hint.prior_regime_probs,
-                            prior_opponent_probs=hint.prior_opponent_probs,
-                            weight=min(hp.prior_blend, 0.25 * hint.confidence),
-                        )
+                        if abl.use_epistemic:
+                            agent.inference.blend_prior(
+                                prior_regime_probs=hint.prior_regime_probs,
+                                prior_opponent_probs=hint.prior_opponent_probs,
+                                weight=min(hp.prior_blend, 0.25 * hint.confidence),
+                            )
                         boosts = dict(hint.role_prior_boosts)
                         for pr in hint.probe_roles:
                             boosts[pr] = boosts.get(pr, 0.0) + 0.35
 
-                # 3. Friston EFE role scoring
-                efe_scores = agent.inference.score_roles(s_obs, role_boosts=boosts)
-                self.role_scores = {s.role: s.priority for s in efe_scores}
+                # 3. Friston EFE role scoring (uniform when epistemic ablated)
+                if abl.use_epistemic:
+                    efe_scores = agent.inference.score_roles(s_obs, role_boosts=boosts)
+                    self.role_scores = {s.role: s.priority for s in efe_scores}
+                else:
+                    self.role_scores = {r: 1.0 + boosts.get(r, 0.0) for r in STRATEGIC_ROLES}
                 for _rk, _rv in self.role_scores.items():
                     if _rk in self.role_prior_accum:
                         self.role_prior_accum[_rk] += max(0.0, float(_rv))
-                self.prefer_mcts = bool(hp.use_mcts)
+                self.prefer_mcts = bool(hp.use_mcts) if abl.use_mcts is None else bool(abl.use_mcts)
 
-                # 4. Beer VSM S1–S5 tick (anti-oscillation S2, budget scaling S3, shift S4, ethos S5)
-                top_role = max(self.role_scores, key=lambda r: self.role_scores[r])
-                # Normalized progress proxy in [0, 1] strictly from fog-safe own_score
-                prog_score = min(
-                    1.0, max(0.0, 0.5 + 0.02 * s_obs.score_delta + 0.002 * s_obs.own_score)
-                )
-                vsm_dec = self.vsm.step(
-                    UnitTelemetry(
-                        unit_id="hegemon_s1",
-                        step_idx=self.turns_observed,
-                        strategy_mode=top_role,
-                        verified_score=prog_score,
-                        mean_surprise=mean_s,
-                        mean_confidence=bel.mean_confidence,
-                        budget_fraction=min(1.0, self.turns_observed / max(1, view.max_turns)),
-                        sandbox_errors=self.sandbox_errors,
-                        domain="hegemon",
+                # 4. Beer VSM S1–S5 tick (gated by ablation.use_vsm; independent proxy_score per I-7)
+                if abl.use_vsm:
+                    top_role = max(self.role_scores, key=lambda r: self.role_scores[r])
+                    prog_score = min(
+                        1.0, max(0.0, 0.5 + 0.02 * s_obs.score_delta + 0.002 * s_obs.own_score)
                     )
-                )
-                if vsm_dec.damped_oscillation and vsm_dec.approved_mode in self.role_scores:
-                    self.role_scores[vsm_dec.approved_mode] = max(self.role_scores.values()) + 0.25
-                self.s3_budget_scale = float(vsm_dec.allocated_budget_scale)
-                if vsm_dec.s4_directives:
-                    # Horizon shock detected: elevate defence & epistemic exploration
-                    self.role_scores["defend"] = self.role_scores.get("defend", 1.0) + 0.6
-                    self.role_scores["explore"] = self.role_scores.get("explore", 1.0) + 0.4
+                    vsm_dec = self.vsm.step(
+                        UnitTelemetry(
+                            unit_id="hegemon_s1",
+                            step_idx=self.turns_observed,
+                            strategy_mode=top_role,
+                            verified_score=prog_score,
+                            proxy_score=float(bel.mean_confidence),
+                            mean_surprise=mean_s,
+                            mean_confidence=bel.mean_confidence,
+                            budget_fraction=min(1.0, self.turns_observed / max(1, view.max_turns)),
+                            sandbox_errors=self.sandbox_errors,
+                            domain="hegemon",
+                        )
+                    )
+                    if vsm_dec.damped_oscillation and vsm_dec.approved_mode in self.role_scores:
+                        self.role_scores[vsm_dec.approved_mode] = max(self.role_scores.values()) + 0.25
+                    self.s3_budget_scale = float(vsm_dec.allocated_budget_scale)
+                    if vsm_dec.s4_directives:
+                        self.role_scores["defend"] = self.role_scores.get("defend", 1.0) + 0.6
+                        self.role_scores["explore"] = self.role_scores.get("explore", 1.0) + 0.4
+                else:
+                    self.s3_budget_scale = 1.0
 
                 # 5. Optional local vLLM strategic advisor on high entropy
                 if (
@@ -1671,6 +1690,44 @@ class HegemonTurnSession:
                 if role in self.role_usage:
                     self.role_usage[role] += 1.0
                 view.step_action(intr)
+                self.actions_taken += 1
+                continue
+
+            # Ablation hook (I-9): when hand-written Civ rules are disabled, select
+            # strictly via role_scores (Friston/transfer) + optional MCTS, never
+            # invoking the hand-crafted Stage 2/3 tactical heuristics.
+            if not agent.ablation.use_hand_rules:
+                if self.prefer_mcts and self.turn_mcts_count < max(1, hp.mcts_actor_cap):
+                    self.turn_mcts_count += 1
+                    verb, _ = view.mcts_choose_verb(
+                        simulations=max(4, int(round(hp.simulations * self.s3_budget_scale))),
+                        determinisations=hp.determinisations,
+                        rollout_turns=hp.rollout_turns,
+                        c_puct=hp.c_puct,
+                        max_depth=hp.max_depth,
+                        forbid_disband=hp.forbid_disband,
+                        seed=self.rng.randrange(0, 2**31),
+                    )
+                    view.step_verb(verb)
+                    self.actions_taken += 1
+                    continue
+                non_disband = [a for a in legal if a.get("type") != "disband"] or legal
+                non_end = [a for a in non_disband if a.get("type") != "end_turn"]
+                if not non_end or self.turn_action_count >= 12:
+                    view.step_action({"type": "end_turn"})
+                    self.actions_taken += 1
+                    break
+                chosen_ab = max(
+                    non_end,
+                    key=lambda a: (
+                        self.role_scores.get(classify_action_role(a), 0.5)
+                        + 0.05 * self.rng.random()
+                    ),
+                )
+                r_ab = classify_action_role(chosen_ab)
+                if r_ab in self.role_usage:
+                    self.role_usage[r_ab] += 1.0
+                view.step_action(chosen_ab)
                 self.actions_taken += 1
                 continue
 
@@ -2189,14 +2246,17 @@ def run_hegemon_episode(
     mdl_action = "read_only"
     mdl_gain = 0.0
     if learn:
-        margin = float(score - opp_score)
-        mp = 0.5 + 0.5 * (margin / (abs(margin) + 200.0))
-        wp = (
-            1.0
-            if (won or obj_met is True)
-            else (0.72 if leading else (0.30 if alive else 0.05))
+        outcome_q = max(
+            0.05,
+            hegemon_composite_score(
+                won=won,
+                leading=leading,
+                alive=alive,
+                score=score,
+                opponent_max_score=opp_score,
+                objective_met=obj_met,
+            ),
         )
-        outcome_q = max(0.05, min(1.0, 0.55 * wp + 0.45 * mp))
         sig = extract_structural_signature(out["history"])
         mdl_action, mdl_gain = agent.memory.absorb(
             signature=sig,

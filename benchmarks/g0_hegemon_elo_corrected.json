@@ -1,0 +1,202 @@
+{
+  "hegemon_commit": "c6e803d",
+  "i1_live_verification": {
+    "equals_list_0": true,
+    "match": "builder vs expander (micro)",
+    "passed": true,
+    "seed": 100000,
+    "turn": 37,
+    "winners_type": "list",
+    "winners_value": [
+      0
+    ]
+  },
+  "ladders": {
+    "classic_fixed_120t_opening": {
+      "anchors": {
+        "builder": 1825.1,
+        "classic_entity_transfer.zip": 1907.3,
+        "conqueror": 1786.4,
+        "expander": 1563.3,
+        "sea_conqueror": 1679.5
+      },
+      "diagnostic_only": true,
+      "games_misscored_pre_i1": 0,
+      "games_per_pairing": 10,
+      "max_turns": 120,
+      "n_seeds": 5,
+      "ruleset": "classic",
+      "seeds": [
+        200000,
+        200001,
+        200002,
+        200003,
+        200004
+      ],
+      "source_file": "benchmarks/v0.12_hegemon_elo_classic_fixed.json",
+      "standings": [
+        {
+          "agent": "classic_entity_transfer.zip",
+          "ci_95_hi": 1985.0,
+          "ci_95_lo": 1836.6,
+          "corrected_elo": 1908.1,
+          "elo_delta_from_i1": -3.5,
+          "games": 50,
+          "published_elo_pre_i1": 1911.6,
+          "win_rate": 0.76,
+          "wins": 38.0
+        },
+        {
+          "agent": "builder",
+          "ci_95_hi": 1917.0,
+          "ci_95_lo": 1741.5,
+          "corrected_elo": 1818.0,
+          "elo_delta_from_i1": -1.0,
+          "games": 50,
+          "published_elo_pre_i1": 1819.0,
+          "win_rate": 0.63,
+          "wins": 31.5
+        },
+        {
+          "agent": "conqueror",
+          "ci_95_hi": 1871.0,
+          "ci_95_lo": 1703.8,
+          "corrected_elo": 1779.3,
+          "elo_delta_from_i1": -0.3,
+          "games": 50,
+          "published_elo_pre_i1": 1779.6,
+          "win_rate": 0.57,
+          "wins": 28.5
+        },
+        {
+          "agent": "sea_conqueror",
+          "ci_95_hi": 1748.6,
+          "ci_95_lo": 1583.6,
+          "corrected_elo": 1671.7,
+          "elo_delta_from_i1": 1.3,
+          "games": 50,
+          "published_elo_pre_i1": 1670.4,
+          "win_rate": 0.4,
+          "wins": 20.0
+        },
+        {
+          "agent": "prometheus_v012",
+          "ci_95_hi": 1753.6,
+          "ci_95_lo": 1546.0,
+          "corrected_elo": 1652.3,
+          "elo_delta_from_i1": 1.7,
+          "games": 50,
+          "published_elo_pre_i1": 1650.6,
+          "win_rate": 0.37,
+          "wins": 18.5
+        },
+        {
+          "agent": "expander",
+          "ci_95_hi": 1656.0,
+          "ci_95_lo": 1499.2,
+          "corrected_elo": 1584.4,
+          "elo_delta_from_i1": 3.3,
+          "games": 50,
+          "published_elo_pre_i1": 1581.1,
+          "win_rate": 0.27,
+          "wins": 13.5
+        }
+      ],
+      "total_games": 150
+    },
+    "micro_150t": {
+      "anchors": {
+        "builder": 1740.1,
+        "conqueror": 1751.0,
+        "expander": 1474.0,
+        "micro_entity_final.zip": 1838.0,
+        "sea_conqueror": 1723.8
+      },
+      "diagnostic_only": true,
+      "games_misscored_pre_i1": 17,
+      "games_per_pairing": 10,
+      "max_turns": 150,
+      "n_seeds": 5,
+      "ruleset": "micro",
+      "seeds": [
+        100000,
+        100001,
+        100002,
+        100003,
+        100004
+      ],
+      "source_file": "benchmarks/v0.12_hegemon_elo_micro.json",
+      "standings": [
+        {
+          "agent": "conqueror",
+          "ci_95_hi": 2013.3,
+          "ci_95_lo": 1845.3,
+          "corrected_elo": 1917.2,
+          "elo_delta_from_i1": 77.4,
+          "games": 50,
+          "published_elo_pre_i1": 1839.8,
+          "win_rate": 0.81,
+          "wins": 40.5
+        },
+        {
+          "agent": "micro_entity_final.zip",
+          "ci_95_hi": 1921.3,
+          "ci_95_lo": 1736.1,
+          "corrected_elo": 1831.3,
+          "elo_delta_from_i1": -39.7,
+          "games": 50,
+          "published_elo_pre_i1": 1871.0,
+          "win_rate": 0.7,
+          "wins": 35.0
+        },
+        {
+          "agent": "builder",
+          "ci_95_hi": 1849.1,
+          "ci_95_lo": 1658.9,
+          "corrected_elo": 1752.3,
+          "elo_delta_from_i1": 0.2,
+          "games": 50,
+          "published_elo_pre_i1": 1752.1,
+          "win_rate": 0.59,
+          "wins": 29.5
+        },
+        {
+          "agent": "sea_conqueror",
+          "ci_95_hi": 1769.8,
+          "ci_95_lo": 1601.7,
+          "corrected_elo": 1682.1,
+          "elo_delta_from_i1": -13.5,
+          "games": 50,
+          "published_elo_pre_i1": 1695.6,
+          "win_rate": 0.49,
+          "wins": 24.5
+        },
+        {
+          "agent": "prometheus_v012",
+          "ci_95_hi": 1667.8,
+          "ci_95_lo": 1460.9,
+          "corrected_elo": 1565.7,
+          "elo_delta_from_i1": 10.4,
+          "games": 50,
+          "published_elo_pre_i1": 1555.3,
+          "win_rate": 0.33,
+          "wins": 16.5
+        },
+        {
+          "agent": "expander",
+          "ci_95_hi": 1434.2,
+          "ci_95_lo": 1251.3,
+          "corrected_elo": 1344.0,
+          "elo_delta_from_i1": -24.4,
+          "games": 50,
+          "published_elo_pre_i1": 1368.4,
+          "win_rate": 0.08,
+          "wins": 4.0
+        }
+      ],
+      "total_games": 150
+    }
+  },
+  "prometheus_commit": "f258d03",
+  "protocol_version": "g0-elo-protocol-v1"
+}

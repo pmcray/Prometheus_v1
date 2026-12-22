@@ -31,6 +31,7 @@ from ..harness.client import ModelClient, ModelClientError
 from ..harness.prompt import build_advisor_messages, parse_advisor_reply
 from ..lab.laws import LAW_NAMES
 from ..lab.world import BudgetExhausted, HiddenLawWorld
+from .ablations import DEFAULT_ABLATION, AblationConfig
 from .blanket import (
     ActionScore,
     EssentialMetrics,
@@ -124,8 +125,10 @@ class CognitiveAgent:
         active_verify_lean: bool = True,
         event_log: EventLog | None = None,
         rng_seed: int = 0,
+        ablation: AblationConfig | None = None,
     ) -> None:
         self.harness = harness or LoadedHarness()
+        self.ablation = ablation or DEFAULT_ABLATION
         self.backend: InferenceBackend = backend or ExactBayesianBackend(self.harness.efe_params)
         backend_laws = getattr(self.backend, "law_names", None)
         self.memory = (
@@ -300,12 +303,16 @@ class CognitiveAgent:
             transform_cost=view.transform_cost,
         )
 
-        # Initial memory recall (soft prior over valid profiles)
-        recall_res = self.memory.recall(
-            self.backend.belief(), self.backend.feature_summary(), n
-        )
-        if recall_res.activations:
-            self.backend.set_prior(recall_res.prior_joint)
+        # Initial memory recall (soft prior over valid profiles; gated by ablation.use_memory)
+        if self.ablation.use_memory:
+            recall_res = self.memory.recall(
+                self.backend.belief(), self.backend.feature_summary(), n
+            )
+            if recall_res.activations:
+                self.backend.set_prior(recall_res.prior_joint)
+        else:
+            from .memory import RecallResult
+            recall_res = RecallResult(prior_joint=(), activations={}, compression_gain_bits=0.0)
 
         observations: list[Observation] = []
         llm_calls = 0
@@ -330,8 +337,8 @@ class CognitiveAgent:
             cur_belief = self.backend.belief()
             chosen: ExperimentAction | None = None
 
-            # Optional Phase 2 Hofstadter transfer seam
-            if self.transfer is not None:
+            # Optional Phase 2 Hofstadter transfer seam (gated by ablation.use_transfer)
+            if self.transfer is not None and self.ablation.use_transfer:
                 hint = self.transfer.propose_transfer(
                     cur_belief, observations, self.memory.assemblies
                 )
@@ -435,9 +442,11 @@ class CognitiveAgent:
                 if llm_pick is not None:
                     chosen = llm_pick
 
-            # Default: Friston EFE action selection
+            # Default: Friston EFE action selection (or uniform random when epistemic ablated)
             if chosen is None:
-                if isinstance(self.backend, ExactBayesianBackend):
+                if not self.ablation.use_epistemic:
+                    chosen = self._rng.choice(scores).action
+                elif isinstance(self.backend, ExactBayesianBackend):
                     chosen = self.backend.select_action(scores, self._rng)
                 else:
                     chosen = scores[0].action
@@ -452,7 +461,11 @@ class CognitiveAgent:
             observations.append(Observation(step=step, action=chosen, result=result_sym, surprise=surprise))
 
             # Periodically refresh probabilistic memory recall as evidence accumulates
-            if self.memory.assemblies and (step + 1) % mesh.memory_refresh_interval == 0:
+            if (
+                self.ablation.use_memory
+                and self.memory.assemblies
+                and (step + 1) % mesh.memory_refresh_interval == 0
+            ):
                 recall_res = self.memory.recall(
                     self.backend.belief(), self.backend.feature_summary(), n
                 )
@@ -462,7 +475,11 @@ class CognitiveAgent:
         final_features = self.backend.feature_summary()
         self.last_symbols = list(symbols)
         self.last_observations = list(observations)
-        recall_final = self.memory.recall(final_belief, final_features, n)
+        if self.ablation.use_memory:
+            recall_final = self.memory.recall(final_belief, final_features, n)
+        else:
+            from .memory import RecallResult
+            recall_final = RecallResult(prior_joint=(), activations={}, compression_gain_bits=0.0)
 
         # Final claims from Bayesian posterior, optionally blended with LLM hint
         claims = dict(final_belief.map_claims)
@@ -547,7 +564,7 @@ class CognitiveAgent:
             formal_certificate = cert.to_dict(include_source=False)
 
         mdl_gain = recall_final.compression_gain_bits
-        if learn:
+        if learn and self.ablation.use_memory:
             report = self.memory.consolidate(
                 final_belief, final_features, n, episode_idx=episode_idx
             )
@@ -835,7 +852,7 @@ class CognitiveAgent:
             formal_certificate = cert.to_dict(include_source=False)
 
         mdl_gain = recall_final.compression_gain_bits
-        if learn:
+        if learn and self.ablation.use_memory:
             report = self.memory.consolidate(
                 final_belief, final_features, n, episode_idx=episode_idx
             )

@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import time
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
@@ -679,8 +680,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--arc", action="store_true", help="Run standalone ARC-AGI MDL + Hofstadter transfer vs. autoregressive benchmark")
     p.add_argument("--hegemon-gauntlet", action="store_true", help="Run full 6-track Hegemon long-horizon, scenario, 4-civ & governed gauntlet")
     p.add_argument("--arc-official", action="store_true", help="Run official ARC-AGI JSON directory evaluation (pass@1, pass@2, Wake-Sleep transfer)")
-    p.add_argument("--arc-train-dir", default="/home/pmc/Prometheus_v0_PoC/data/arc/training", help="Official ARC training JSON directory")
-    p.add_argument("--arc-eval-dir", default="/home/pmc/Prometheus_v0_PoC/data/arc/evaluation", help="Official ARC evaluation JSON directory")
+    p.add_argument(
+        "--arc-train-dir",
+        default=os.environ.get("PROMETHEUS_ARC_TRAIN_DIR", "data/arc/training"),
+        help="Official ARC training JSON directory (or set PROMETHEUS_ARC_TRAIN_DIR)",
+    )
+    p.add_argument(
+        "--arc-eval-dir",
+        default=os.environ.get("PROMETHEUS_ARC_EVAL_DIR", "data/arc/evaluation"),
+        help="Official ARC evaluation JSON directory (or set PROMETHEUS_ARC_EVAL_DIR)",
+    )
     p.add_argument("--translation", action="store_true", help="Run standalone Structural Translation & 1911-register benchmark")
     p.add_argument("--knowledge", action="store_true", help="Run standalone Mundaneum 1914 vs. 2027 clean-corpus & paradigm-shift benchmark")
     p.add_argument("--vs-transformer", action="store_true", help="Run unified Prometheus (5 pillars + Beer VSM) vs. Autoregressive multi-domain scorecard")

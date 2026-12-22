@@ -48,14 +48,19 @@ from .harness import (
     validate_hegemon_code_artifact,
 )
 from .memory import StrategicAssemblyMemory
+from .metrics import hegemon_composite_score
 
 
 def _composite_episode_score(ep: HegemonEpisodeResult) -> float:
-    """Composite episode score aligned with ``hegemon.audit._normalised_game_score``."""
-    wp = 1.0 if ep.won else (0.65 if ep.leading else (0.25 if ep.alive else 0.0))
-    margin = float(ep.score - ep.opponent_max_score)
-    mp = 0.5 + 0.5 * (margin / (abs(margin) + 200.0))
-    return 0.5 * wp + 0.5 * mp
+    """Composite episode score aligned with ``hegemon.audit._normalised_game_score`` (single metric v1)."""
+    return hegemon_composite_score(
+        won=ep.won,
+        leading=ep.leading,
+        alive=ep.alive,
+        score=ep.score,
+        opponent_max_score=ep.opponent_max_score,
+        objective_met=ep.objective_met,
+    )
 
 
 def evaluate_hegemon_transfer_suite(

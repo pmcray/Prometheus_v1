@@ -6,6 +6,7 @@ Ashby ultrastability monitoring & bounded self-improvement proposer,
 strict immutable->mutable harness loader, and hybrid multi-turn episode runner.
 """
 
+from .ablations import DEFAULT_ABLATION, AblationConfig
 from .agent import CognitiveAgent, CognitiveEpisodeResult
 from .ashby import (
     AshbyConfig,
@@ -90,6 +91,21 @@ from .multigen import (
     MultiGenSummary,
     build_pinned_baseline_bundle,
     validate_model_pins,
+)
+from .neural_transformer import (
+    HiddenLawAutoregressiveTransformer,
+    HiddenLawTransformerStats,
+)
+from .stats import (
+    BootstrapCI,
+    PairedDiffCI,
+    SPRTResult,
+    bootstrap_ci,
+    bootstrap_elo_ci,
+    fit_elo,
+    paired_bootstrap_diff,
+    rescore_game_record,
+    sprt_test,
 )
 from .replay_benchmark import (
     DEFAULT_REPLAY_SCRIPT,
@@ -177,7 +193,14 @@ __all__ = [
     "MemoryParams",
     "MeshConfig",
     "MultiGenConfig",
+    "AblationConfig",
+    "BootstrapCI",
+    "DEFAULT_ABLATION",
+    "HiddenLawAutoregressiveTransformer",
+    "HiddenLawTransformerStats",
     "MultiGenReplayReport",
+    "PairedDiffCI",
+    "SPRTResult",
     "MultiGenRunner",
     "MultiGenSummary",
     "NUM_VALID_PROFILES",
@@ -214,7 +237,13 @@ __all__ = [
     "VSMDecision",
     "ViableSystemOrchestrator",
     "WorldView",
+    "bootstrap_ci",
+    "bootstrap_elo_ci",
     "build_observed_lean_source",
+    "fit_elo",
+    "paired_bootstrap_diff",
+    "rescore_game_record",
+    "sprt_test",
     "build_pinned_baseline_bundle",
     "build_strategy_synthesis_messages",
     "calibrated_witness_thresholds",

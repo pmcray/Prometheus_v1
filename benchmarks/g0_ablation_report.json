@@ -1,0 +1,273 @@
+{
+  "hegemon": {
+    "eval_learn_frozen": true,
+    "eval_suite": [
+      {
+        "opponent": "builder",
+        "ruleset": "micro",
+        "seed": 500
+      },
+      {
+        "opponent": "conqueror",
+        "ruleset": "micro",
+        "seed": 501
+      },
+      {
+        "opponent": "builder",
+        "ruleset": "earth_park",
+        "seed": 502
+      },
+      {
+        "opponent": "builder",
+        "ruleset": "climate_breakdown",
+        "seed": 503
+      },
+      {
+        "opponent": "builder",
+        "ruleset": "singularity",
+        "seed": 504
+      },
+      {
+        "opponent": "conqueror",
+        "ruleset": "nuclear_armageddon",
+        "seed": 505
+      },
+      {
+        "opponent": "builder",
+        "ruleset": "tech_tree",
+        "seed": 506
+      },
+      {
+        "opponent": "conqueror",
+        "ruleset": "new_units",
+        "seed": 507
+      }
+    ],
+    "max_turns": 45,
+    "rows": [
+      {
+        "arm": "full",
+        "ci_95": [
+          0.4492,
+          0.5784
+        ],
+        "mean_composite": 0.5264,
+        "n_episodes": 8,
+        "wall_s": 15.52
+      },
+      {
+        "arm": "no_hand_rules",
+        "ci_95": [
+          0.4741,
+          0.58
+        ],
+        "delta_ci_95": [
+          -0.0755,
+          0.0779
+        ],
+        "delta_vs_full": 0.0011,
+        "mean_composite": 0.5274,
+        "n_episodes": 8,
+        "p_value": 0.541459,
+        "significant": false,
+        "wall_s": 69.94
+      },
+      {
+        "arm": "no_epistemic",
+        "ci_95": [
+          0.4492,
+          0.5782
+        ],
+        "delta_ci_95": [
+          -0.0004,
+          0.0
+        ],
+        "delta_vs_full": -0.0001,
+        "mean_composite": 0.5262,
+        "n_episodes": 8,
+        "p_value": 1.0,
+        "significant": false,
+        "wall_s": 15.86
+      },
+      {
+        "arm": "no_vsm",
+        "ci_95": [
+          0.4492,
+          0.5784
+        ],
+        "delta_ci_95": [
+          0.0,
+          0.0
+        ],
+        "delta_vs_full": 0.0,
+        "mean_composite": 0.5264,
+        "n_episodes": 8,
+        "p_value": 1.0,
+        "significant": false,
+        "wall_s": 15.99
+      },
+      {
+        "arm": "no_memory",
+        "ci_95": [
+          0.4492,
+          0.5784
+        ],
+        "delta_ci_95": [
+          0.0,
+          0.0
+        ],
+        "delta_vs_full": 0.0,
+        "mean_composite": 0.5264,
+        "n_episodes": 8,
+        "p_value": 1.0,
+        "significant": false,
+        "wall_s": 18.49
+      },
+      {
+        "arm": "no_transfer",
+        "ci_95": [
+          0.4492,
+          0.5784
+        ],
+        "delta_ci_95": [
+          0.0,
+          0.0
+        ],
+        "delta_vs_full": 0.0,
+        "mean_composite": 0.5264,
+        "n_episodes": 8,
+        "p_value": 1.0,
+        "significant": false,
+        "wall_s": 19.51
+      },
+      {
+        "arm": "no_mcts",
+        "ci_95": [
+          0.4492,
+          0.5784
+        ],
+        "delta_ci_95": [
+          0.0,
+          0.0
+        ],
+        "delta_vs_full": 0.0,
+        "mean_composite": 0.5264,
+        "n_episodes": 8,
+        "p_value": 1.0,
+        "significant": false,
+        "wall_s": 21.66
+      }
+    ]
+  },
+  "hegemon_commit": "c6e803d",
+  "hidden_law": {
+    "tier1_budget20_20worlds": [
+      {
+        "arm": "full",
+        "ci_95": [
+          0.8938,
+          0.9812
+        ],
+        "mean_accuracy": 0.9375,
+        "mean_budget_spent": 19.65,
+        "n_worlds": 20
+      },
+      {
+        "arm": "no_epistemic",
+        "ci_95": [
+          0.8562,
+          0.9563
+        ],
+        "delta_ci_95": [
+          -0.0688,
+          0.0
+        ],
+        "delta_vs_full": -0.0312,
+        "mean_accuracy": 0.9062,
+        "mean_budget_spent": 20.0,
+        "n_worlds": 20,
+        "p_value": 0.231768,
+        "significant": false
+      },
+      {
+        "arm": "no_memory",
+        "ci_95": [
+          0.9313,
+          0.9938
+        ],
+        "delta_ci_95": [
+          0.0063,
+          0.05
+        ],
+        "delta_vs_full": 0.025,
+        "mean_accuracy": 0.9625,
+        "mean_budget_spent": 20.0,
+        "n_worlds": 20,
+        "p_value": 0.132867,
+        "significant": true
+      },
+      {
+        "arm": "no_transfer",
+        "ci_95": [
+          0.9187,
+          0.9875
+        ],
+        "delta_ci_95": [
+          0.0,
+          0.05
+        ],
+        "delta_vs_full": 0.0187,
+        "mean_accuracy": 0.9563,
+        "mean_budget_spent": 19.65,
+        "n_worlds": 20,
+        "p_value": 0.535465,
+        "significant": false
+      }
+    ],
+    "tier3_14laws_budget60_12worlds": [
+      {
+        "arm": "full",
+        "ci_95": [
+          0.9167,
+          1.0
+        ],
+        "mean_accuracy": 0.9643,
+        "n_worlds": 12
+      },
+      {
+        "arm": "no_epistemic",
+        "ci_95": [
+          0.8988,
+          0.9881
+        ],
+        "delta_ci_95": [
+          -0.0714,
+          0.0238
+        ],
+        "delta_vs_full": -0.0179,
+        "mean_accuracy": 0.9464,
+        "n_worlds": 12,
+        "p_value": 0.681319,
+        "significant": false
+      },
+      {
+        "arm": "no_memory",
+        "ci_95": [
+          0.9107,
+          1.0
+        ],
+        "delta_ci_95": [
+          -0.0179,
+          0.0179
+        ],
+        "delta_vs_full": 0.0,
+        "mean_accuracy": 0.9643,
+        "n_worlds": 12,
+        "p_value": 1.0,
+        "significant": false
+      }
+    ]
+  },
+  "prometheus_commit": "f258d03",
+  "protocol_version": "g0-elo-protocol-v1"
+}

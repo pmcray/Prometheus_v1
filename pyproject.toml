@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.6"]
 # Runtime extras (installed on Colab, not needed on the workstation)
 colab = [
     "openai>=1.0",

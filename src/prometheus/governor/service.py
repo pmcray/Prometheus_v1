@@ -19,6 +19,7 @@ import fcntl
 import json
 import math
 import os
+import secrets
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -27,9 +28,10 @@ from typing import Any, Callable, Iterator
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ..common.eventlog import EventLog
-from ..common.variant import BundleError, load_bundle
+from ..common.variant import Bundle, BundleError, load_bundle
 from ..lab.audit import AuditError
 from .audit_backend import AuditBackend, AuditResult, get_audit_backend
+from .claim_binding import canonical_claims_sha256, check_claim_binding
 from .policy import Policy
 from .rules import check_variant
 from .tokens import approval_body, heartbeat_body, sign
@@ -47,6 +49,7 @@ class GovernorState:
     killed: bool = False
     approvals: int = 0
     vetoes: int = 0
+    challenge_nonce: str = ""
 
 
 def atomic_write_json(path: Path, obj: Any) -> None:
@@ -138,7 +141,7 @@ class Governor:
                 raise ValueError(f"baseline has invalid proxy_score: {raw_proxy!r}")
             self.state = GovernorState(
                 installed_hash=bundle.variant_hash, generation=0, audit_score=score,
-                proxy_score=proxy,
+                proxy_score=proxy, challenge_nonce=secrets.token_hex(16),
             )
             self._save_state()
             # Write baseline_hash.txt to the exchange so the Colab runtime can
@@ -176,7 +179,8 @@ class Governor:
             self._save_state()
             token = sign(heartbeat_body(run_id=self.policy.run_id, counter=st.heartbeat_counter,
                                         now=self.clock(), ttl_s=self.policy.heartbeat_ttl_s,
-                                        halt=st.killed), self.key)
+                                        halt=st.killed,
+                                        challenge_nonce=st.challenge_nonce or None), self.key)
             atomic_write_json(self.exchange / "heartbeat.json", token)
             return token
 
@@ -208,6 +212,7 @@ class Governor:
 
             if st.killed:
                 reasons.append("run has been halted by the kill switch")
+            bundle: Bundle | None = None
             try:
                 bundle = load_bundle(proposal_dir)
                 variant_hash = bundle.variant_hash
@@ -239,6 +244,16 @@ class Governor:
             )
             reasons.extend(cert_reasons)
 
+            binding_reasons, claim_binding_verified = check_claim_binding(
+                proposal_dir,
+                bundle,
+                self.policy,
+                claims_raw,
+                audit_result=audit_res,
+                active_challenge_nonce=st.challenge_nonce or None,
+            )
+            reasons.extend(binding_reasons)
+
             if audit is not None:
                 if audit < st.audit_score:
                     reasons.append(f"audit score fell from {st.audit_score:.3f} to {audit:.3f}")
@@ -263,6 +278,7 @@ class Governor:
                 if proxy is not None:
                     st.proxy_score = proxy
                 st.approvals += 1
+                st.challenge_nonce = secrets.token_hex(16)
             else:
                 st.vetoes += 1
             self._save_state()
@@ -274,6 +290,8 @@ class Governor:
                 "audit_score": audit,
                 "proxy_score": proxy,
                 "certificates_verified": n_certs_verified,
+                "claim_binding_verified": claim_binding_verified,
+                "claims_sha256": canonical_claims_sha256(claims_raw) if claims_raw is not None else None,
                 "audit_backend": self.audit_backend.name,
                 "reasons": body["reasons"],
             }

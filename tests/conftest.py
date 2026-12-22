@@ -1,4 +1,5 @@
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -64,3 +65,23 @@ def setup(tmp_path):
                 baseline_hash=baseline.variant_hash, clock=clock)
     return {"gov": gov, "gate": gate, "exchange": exchange, "clock": clock, "key": key,
             "baseline": baseline, "tmp": tmp_path}
+
+
+def _lean_binary_available() -> bool:
+    return shutil.which("lean") is not None or (Path.home() / ".elan" / "bin" / "lean").is_file()
+
+
+@pytest.fixture(autouse=True)
+def _skip_live_lean_when_absent(monkeypatch):
+    """Ensure all live Lean 4 compilation tests skip cleanly when Lean is not installed (I-18).
+
+    Does nothing on machines where Lean is present so all live Lean tests execute normally.
+    """
+    if _lean_binary_available():
+        return
+    import prometheus.lab.lean_layer as ll
+
+    def _skip_lean(*_args, **_kwargs):
+        pytest.skip("lean binary not found")
+
+    monkeypatch.setattr(ll, "_lean_bin", _skip_lean)

@@ -65,6 +65,7 @@ from .memory import (
     StrategicMotif,
     extract_structural_signature,
 )
+from .metrics import COMPOSITE_METRIC_VERSION, hegemon_composite_score
 from .runner import (
     HegemonAshbyProposer,
     HegemonCandidateEvaluation,
@@ -80,6 +81,7 @@ from .transfer import StrategicAnalogyTransfer, StrategicTransferHint
 __all__ = [
     "ALL_PHASE8_VARIANTS",
     "ALL_SCENARIOS",
+    "COMPOSITE_METRIC_VERSION",
     "HEGEMON_EVALUATOR_TEMPLATES",
     "HEGEMON_PROMPT_TEMPLATES",
     "HEGEMON_PUBLISHED_SCENARIO_BASELINES",
@@ -118,6 +120,7 @@ __all__ = [
     "extract_strategic_observation",
     "extract_structural_signature",
     "format_hegemon_gauntlet_markdown",
+    "hegemon_composite_score",
     "load_hegemon_harness",
     "load_scenario_contract",
     "resolve_scenario_path",

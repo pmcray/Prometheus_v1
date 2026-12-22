@@ -1,0 +1,887 @@
+{
+  "arc_agi_3": {
+    "domain": "arc_agi_3_interactive",
+    "in_distribution": {
+      "compute": {
+        "prometheus_eval_wall_s": 0.127,
+        "transformer_eval_wall_s": 2.831,
+        "transformer_forward_passes": 653
+      },
+      "n_games": 30,
+      "paired_diff": 0.3,
+      "paired_diff_ci_95": [
+        0.1333,
+        0.4667
+      ],
+      "paired_p_value": 0.004995,
+      "per_family": {
+        "box_push": {
+          "n": 5,
+          "prom_wins": 5,
+          "tf_wins": 2
+        },
+        "color_cycle_lock": {
+          "n": 5,
+          "prom_wins": 5,
+          "tf_wins": 5
+        },
+        "ice_slide": {
+          "n": 5,
+          "prom_wins": 5,
+          "tf_wins": 5
+        },
+        "rule_shift_arena": {
+          "n": 5,
+          "prom_wins": 5,
+          "tf_wins": 4
+        },
+        "switch_door": {
+          "n": 5,
+          "prom_wins": 5,
+          "tf_wins": 2
+        },
+        "teleporter_maze": {
+          "n": 5,
+          "prom_wins": 5,
+          "tf_wins": 3
+        }
+      },
+      "prometheus_ci_95": [
+        1.0,
+        1.0
+      ],
+      "prometheus_mean_efficiency": 0.5333,
+      "prometheus_win_rate": 1.0,
+      "regime": "in_distribution_fixed_palette_controls",
+      "significant": true,
+      "transformer_ci_95": [
+        0.5333,
+        0.8667
+      ],
+      "transformer_mean_efficiency": 0.6439,
+      "transformer_win_rate": 0.7
+    },
+    "is_real_transformer": true,
+    "ood_unknown_rules": {
+      "ablations": {
+        "no_epistemic_no_world_model_win_rate": 0.1,
+        "no_shift_forgetting_win_rate": 0.8333
+      },
+      "compute": {
+        "prometheus_eval_wall_s": 0.123,
+        "transformer_eval_wall_s": 6.75,
+        "transformer_forward_passes": 1462
+      },
+      "n_games": 30,
+      "paired_diff": 0.9667,
+      "paired_diff_ci_95": [
+        0.9,
+        1.0
+      ],
+      "paired_p_value": 0.000999,
+      "per_family": {
+        "box_push": {
+          "n": 5,
+          "prom_wins": 5,
+          "tf_wins": 0
+        },
+        "color_cycle_lock": {
+          "n": 5,
+          "prom_wins": 5,
+          "tf_wins": 0
+        },
+        "ice_slide": {
+          "n": 5,
+          "prom_wins": 5,
+          "tf_wins": 0
+        },
+        "rule_shift_arena": {
+          "n": 5,
+          "prom_wins": 5,
+          "tf_wins": 0
+        },
+        "switch_door": {
+          "n": 5,
+          "prom_wins": 5,
+          "tf_wins": 0
+        },
+        "teleporter_maze": {
+          "n": 5,
+          "prom_wins": 5,
+          "tf_wins": 1
+        }
+      },
+      "prometheus_ci_95": [
+        1.0,
+        1.0
+      ],
+      "prometheus_mean_efficiency": 0.5341,
+      "prometheus_win_rate": 1.0,
+      "regime": "ood_unknown_rules_permuted_colors_controls",
+      "significant": true,
+      "transformer_ci_95": [
+        0.0,
+        0.1
+      ],
+      "transformer_mean_efficiency": 0.0167,
+      "transformer_win_rate": 0.0333
+    },
+    "transformer_architecture": {
+      "d_model": 64,
+      "n_heads": 4,
+      "n_layers": 2,
+      "n_params": 100101,
+      "train_episodes": 120,
+      "train_epochs": 30,
+      "train_final_loss": 0.1052,
+      "train_transitions": 1038,
+      "train_wall_s": 4.262,
+      "type": "PyTorch Causal nn.TransformerEncoder (Behavioral Cloning on optimal BFS trajectories)"
+    }
+  },
+  "hegemon": {
+    "domain": "hegemon_unknown_variant_adaptation",
+    "in_distribution_micro": {
+      "composite_diff_ci_95": [
+        -0.2234,
+        0.3645
+      ],
+      "composite_p_value": 0.643357,
+      "compute": {
+        "ppo_total_forward_passes": 679,
+        "ppo_total_wall_s": 13.57,
+        "prometheus_total_wall_s": 48.53
+      },
+      "draws": 0,
+      "games": [
+        {
+          "ppo_composite": 0.5846,
+          "ppo_forward_passes": 100,
+          "ppo_score": 23,
+          "ppo_wall_s": 2.147,
+          "prom_composite": 0.3654,
+          "prom_outcome": 0.0,
+          "prom_score": 15,
+          "prom_seat": 0,
+          "prom_wall_s": 9.235,
+          "ruleset": "micro",
+          "ruleset_hash": "3105f8cd9ba8a590afebaee25e3dfa163472528a7a107de86fe73346a3bc7395",
+          "seed": 100000,
+          "turns": 100
+        },
+        {
+          "ppo_composite": 0.5858,
+          "ppo_forward_passes": 100,
+          "ppo_score": 25,
+          "ppo_wall_s": 1.794,
+          "prom_composite": 0.3642,
+          "prom_outcome": 0.0,
+          "prom_score": 16,
+          "prom_seat": 1,
+          "prom_wall_s": 7.781,
+          "ruleset": "micro",
+          "ruleset_hash": "3105f8cd9ba8a590afebaee25e3dfa163472528a7a107de86fe73346a3bc7395",
+          "seed": 100000,
+          "turns": 100
+        },
+        {
+          "ppo_composite": 0.588,
+          "ppo_forward_passes": 100,
+          "ppo_score": 20,
+          "ppo_wall_s": 2.2,
+          "prom_composite": 0.362,
+          "prom_outcome": 0.0,
+          "prom_score": 9,
+          "prom_seat": 0,
+          "prom_wall_s": 5.556,
+          "ruleset": "micro",
+          "ruleset_hash": "3105f8cd9ba8a590afebaee25e3dfa163472528a7a107de86fe73346a3bc7395",
+          "seed": 100001,
+          "turns": 100
+        },
+        {
+          "ppo_composite": 0.5787,
+          "ppo_forward_passes": 100,
+          "ppo_score": 19,
+          "ppo_wall_s": 2.037,
+          "prom_composite": 0.3713,
+          "prom_outcome": 0.0,
+          "prom_score": 16,
+          "prom_seat": 1,
+          "prom_wall_s": 5.409,
+          "ruleset": "micro",
+          "ruleset_hash": "3105f8cd9ba8a590afebaee25e3dfa163472528a7a107de86fe73346a3bc7395",
+          "seed": 100001,
+          "turns": 100
+        },
+        {
+          "ppo_composite": 0.5903,
+          "ppo_forward_passes": 100,
+          "ppo_score": 23,
+          "ppo_wall_s": 1.948,
+          "prom_composite": 0.3597,
+          "prom_outcome": 0.0,
+          "prom_score": 10,
+          "prom_seat": 0,
+          "prom_wall_s": 8.473,
+          "ruleset": "micro",
+          "ruleset_hash": "3105f8cd9ba8a590afebaee25e3dfa163472528a7a107de86fe73346a3bc7395",
+          "seed": 100002,
+          "turns": 100
+        },
+        {
+          "ppo_composite": 0.5858,
+          "ppo_forward_passes": 100,
+          "ppo_score": 22,
+          "ppo_wall_s": 1.944,
+          "prom_composite": 0.3642,
+          "prom_outcome": 0.0,
+          "prom_score": 13,
+          "prom_seat": 1,
+          "prom_wall_s": 7.673,
+          "ruleset": "micro",
+          "ruleset_hash": "3105f8cd9ba8a590afebaee25e3dfa163472528a7a107de86fe73346a3bc7395",
+          "seed": 100002,
+          "turns": 100
+        },
+        {
+          "ppo_composite": 0.0293,
+          "ppo_forward_passes": 55,
+          "ppo_score": 0,
+          "ppo_wall_s": 1.078,
+          "prom_composite": 0.9707,
+          "prom_outcome": 1.0,
+          "prom_score": 1505,
+          "prom_seat": 0,
+          "prom_wall_s": 3.41,
+          "ruleset": "micro",
+          "ruleset_hash": "3105f8cd9ba8a590afebaee25e3dfa163472528a7a107de86fe73346a3bc7395",
+          "seed": 100003,
+          "turns": 55
+        },
+        {
+          "ppo_composite": 0.0285,
+          "ppo_forward_passes": 24,
+          "ppo_score": 0,
+          "ppo_wall_s": 0.424,
+          "prom_composite": 0.9715,
+          "prom_outcome": 1.0,
+          "prom_score": 1557,
+          "prom_seat": 1,
+          "prom_wall_s": 0.992,
+          "ruleset": "micro",
+          "ruleset_hash": "3105f8cd9ba8a590afebaee25e3dfa163472528a7a107de86fe73346a3bc7395",
+          "seed": 100003,
+          "turns": 23
+        }
+      ],
+      "n_games": 8,
+      "ppo_mean_composite": 0.4464,
+      "ppo_wins": 6,
+      "prometheus_mean_composite": 0.5161,
+      "prometheus_win_ci_95": [
+        0.0,
+        0.625
+      ],
+      "prometheus_win_rate": 0.25,
+      "prometheus_wins": 2,
+      "regime": "in_distribution_micro_100t",
+      "sprt": {
+        "decision": "continue",
+        "draws": 0.0,
+        "llr": -1.6153,
+        "losses": 6.0,
+        "lower_bound": -2.9444,
+        "p0": 0.5,
+        "p1": 0.65,
+        "upper_bound": 2.9444,
+        "wins": 2.0
+      }
+    },
+    "is_real_transformer": true,
+    "ood_unknown_variants": {
+      "composite_diff_ci_95": [
+        -0.1797,
+        -0.0463
+      ],
+      "composite_p_value": 0.003996,
+      "compute": {
+        "ppo_total_forward_passes": 2240,
+        "ppo_total_wall_s": 47.68,
+        "prometheus_total_wall_s": 181.72
+      },
+      "draws": 1,
+      "games": [
+        {
+          "ppo_composite": 0.5799,
+          "ppo_forward_passes": 80,
+          "ppo_score": 816,
+          "ppo_wall_s": 1.543,
+          "prom_composite": 0.3701,
+          "prom_outcome": 0.0,
+          "prom_score": 812,
+          "prom_seat": 0,
+          "prom_wall_s": 5.238,
+          "ruleset": "earth_park",
+          "ruleset_hash": "835477d15efe6d180d57a428d9caab8e9c4030d13164d998018b1b983ceadfb3",
+          "seed": 4000,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.375,
+          "ppo_forward_passes": 80,
+          "ppo_score": 816,
+          "ppo_wall_s": 1.668,
+          "prom_composite": 0.375,
+          "prom_outcome": 0.5,
+          "prom_score": 816,
+          "prom_seat": 1,
+          "prom_wall_s": 6.872,
+          "ruleset": "earth_park",
+          "ruleset_hash": "835477d15efe6d180d57a428d9caab8e9c4030d13164d998018b1b983ceadfb3",
+          "seed": 4000,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5799,
+          "ppo_forward_passes": 80,
+          "ppo_score": 815,
+          "ppo_wall_s": 1.634,
+          "prom_composite": 0.3701,
+          "prom_outcome": 0.0,
+          "prom_score": 811,
+          "prom_seat": 0,
+          "prom_wall_s": 5.551,
+          "ruleset": "earth_park",
+          "ruleset_hash": "835477d15efe6d180d57a428d9caab8e9c4030d13164d998018b1b983ceadfb3",
+          "seed": 4001,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5858,
+          "ppo_forward_passes": 80,
+          "ppo_score": 817,
+          "ppo_wall_s": 1.654,
+          "prom_composite": 0.3642,
+          "prom_outcome": 0.0,
+          "prom_score": 808,
+          "prom_seat": 1,
+          "prom_wall_s": 5.812,
+          "ruleset": "earth_park",
+          "ruleset_hash": "835477d15efe6d180d57a428d9caab8e9c4030d13164d998018b1b983ceadfb3",
+          "seed": 4001,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.3738,
+          "ppo_forward_passes": 80,
+          "ppo_score": 8,
+          "ppo_wall_s": 1.576,
+          "prom_composite": 0.5762,
+          "prom_outcome": 1.0,
+          "prom_score": 9,
+          "prom_seat": 0,
+          "prom_wall_s": 5.441,
+          "ruleset": "climate_breakdown",
+          "ruleset_hash": "7a068b76b565848bb5a9b96d412329aff818495071b58ba52e03e43d5d9b8f1f",
+          "seed": 4010,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.3631,
+          "ppo_forward_passes": 80,
+          "ppo_score": 8,
+          "ppo_wall_s": 1.566,
+          "prom_composite": 0.5869,
+          "prom_outcome": 1.0,
+          "prom_score": 18,
+          "prom_seat": 1,
+          "prom_wall_s": 10.794,
+          "ruleset": "climate_breakdown",
+          "ruleset_hash": "7a068b76b565848bb5a9b96d412329aff818495071b58ba52e03e43d5d9b8f1f",
+          "seed": 4010,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5846,
+          "ppo_forward_passes": 80,
+          "ppo_score": 15,
+          "ppo_wall_s": 1.585,
+          "prom_composite": 0.3654,
+          "prom_outcome": 0.0,
+          "prom_score": 7,
+          "prom_seat": 0,
+          "prom_wall_s": 5.503,
+          "ruleset": "climate_breakdown",
+          "ruleset_hash": "7a068b76b565848bb5a9b96d412329aff818495071b58ba52e03e43d5d9b8f1f",
+          "seed": 4011,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5775,
+          "ppo_forward_passes": 80,
+          "ppo_score": 13,
+          "ppo_wall_s": 1.603,
+          "prom_composite": 0.3725,
+          "prom_outcome": 0.0,
+          "prom_score": 11,
+          "prom_seat": 1,
+          "prom_wall_s": 8.726,
+          "ruleset": "climate_breakdown",
+          "ruleset_hash": "7a068b76b565848bb5a9b96d412329aff818495071b58ba52e03e43d5d9b8f1f",
+          "seed": 4011,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5858,
+          "ppo_forward_passes": 80,
+          "ppo_score": 17,
+          "ppo_wall_s": 1.566,
+          "prom_composite": 0.3642,
+          "prom_outcome": 0.0,
+          "prom_score": 8,
+          "prom_seat": 0,
+          "prom_wall_s": 6.327,
+          "ruleset": "circumnavigation",
+          "ruleset_hash": "4e5e33af2f1c5d71bc87c5cb19087d23a2857fd6742cc93399e29265a49cb114",
+          "seed": 4020,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5787,
+          "ppo_forward_passes": 80,
+          "ppo_score": 20,
+          "ppo_wall_s": 1.801,
+          "prom_composite": 0.3713,
+          "prom_outcome": 0.0,
+          "prom_score": 17,
+          "prom_seat": 1,
+          "prom_wall_s": 6.565,
+          "ruleset": "circumnavigation",
+          "ruleset_hash": "4e5e33af2f1c5d71bc87c5cb19087d23a2857fd6742cc93399e29265a49cb114",
+          "seed": 4020,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5869,
+          "ppo_forward_passes": 80,
+          "ppo_score": 21,
+          "ppo_wall_s": 1.661,
+          "prom_composite": 0.3631,
+          "prom_outcome": 0.0,
+          "prom_score": 11,
+          "prom_seat": 0,
+          "prom_wall_s": 6.192,
+          "ruleset": "circumnavigation",
+          "ruleset_hash": "4e5e33af2f1c5d71bc87c5cb19087d23a2857fd6742cc93399e29265a49cb114",
+          "seed": 4021,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5846,
+          "ppo_forward_passes": 80,
+          "ppo_score": 19,
+          "ppo_wall_s": 1.685,
+          "prom_composite": 0.3654,
+          "prom_outcome": 0.0,
+          "prom_score": 11,
+          "prom_seat": 1,
+          "prom_wall_s": 6.552,
+          "ruleset": "circumnavigation",
+          "ruleset_hash": "4e5e33af2f1c5d71bc87c5cb19087d23a2857fd6742cc93399e29265a49cb114",
+          "seed": 4021,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5869,
+          "ppo_forward_passes": 80,
+          "ppo_score": 19,
+          "ppo_wall_s": 1.755,
+          "prom_composite": 0.3631,
+          "prom_outcome": 0.0,
+          "prom_score": 9,
+          "prom_seat": 0,
+          "prom_wall_s": 6.391,
+          "ruleset": "new_units",
+          "ruleset_hash": "077f03ddd87d9d54ff3d735ef69b5c429918718188f03c3805eb3635f7af76e8",
+          "seed": 4030,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5823,
+          "ppo_forward_passes": 80,
+          "ppo_score": 19,
+          "ppo_wall_s": 1.788,
+          "prom_composite": 0.3677,
+          "prom_outcome": 0.0,
+          "prom_score": 13,
+          "prom_seat": 1,
+          "prom_wall_s": 6.977,
+          "ruleset": "new_units",
+          "ruleset_hash": "077f03ddd87d9d54ff3d735ef69b5c429918718188f03c3805eb3635f7af76e8",
+          "seed": 4030,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.3689,
+          "ppo_forward_passes": 80,
+          "ppo_score": 10,
+          "ppo_wall_s": 1.776,
+          "prom_composite": 0.5811,
+          "prom_outcome": 1.0,
+          "prom_score": 15,
+          "prom_seat": 0,
+          "prom_wall_s": 6.769,
+          "ruleset": "new_units",
+          "ruleset_hash": "077f03ddd87d9d54ff3d735ef69b5c429918718188f03c3805eb3635f7af76e8",
+          "seed": 4031,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5858,
+          "ppo_forward_passes": 80,
+          "ppo_score": 20,
+          "ppo_wall_s": 1.762,
+          "prom_composite": 0.3642,
+          "prom_outcome": 0.0,
+          "prom_score": 11,
+          "prom_seat": 1,
+          "prom_wall_s": 6.346,
+          "ruleset": "new_units",
+          "ruleset_hash": "077f03ddd87d9d54ff3d735ef69b5c429918718188f03c3805eb3635f7af76e8",
+          "seed": 4031,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.588,
+          "ppo_forward_passes": 80,
+          "ppo_score": 21,
+          "ppo_wall_s": 1.65,
+          "prom_composite": 0.362,
+          "prom_outcome": 0.0,
+          "prom_score": 10,
+          "prom_seat": 0,
+          "prom_wall_s": 6.916,
+          "ruleset": "tech_tree",
+          "ruleset_hash": "ed89715c4d46c3544a862af786e1882840575fb62b95c3ba0819a4e1e8a6b938",
+          "seed": 4040,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5762,
+          "ppo_forward_passes": 80,
+          "ppo_score": 19,
+          "ppo_wall_s": 1.685,
+          "prom_composite": 0.3738,
+          "prom_outcome": 0.0,
+          "prom_score": 18,
+          "prom_seat": 1,
+          "prom_wall_s": 7.284,
+          "ruleset": "tech_tree",
+          "ruleset_hash": "ed89715c4d46c3544a862af786e1882840575fb62b95c3ba0819a4e1e8a6b938",
+          "seed": 4040,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.588,
+          "ppo_forward_passes": 80,
+          "ppo_score": 21,
+          "ppo_wall_s": 1.79,
+          "prom_composite": 0.362,
+          "prom_outcome": 0.0,
+          "prom_score": 10,
+          "prom_seat": 0,
+          "prom_wall_s": 6.007,
+          "ruleset": "tech_tree",
+          "ruleset_hash": "ed89715c4d46c3544a862af786e1882840575fb62b95c3ba0819a4e1e8a6b938",
+          "seed": 4041,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5858,
+          "ppo_forward_passes": 80,
+          "ppo_score": 21,
+          "ppo_wall_s": 1.646,
+          "prom_composite": 0.3642,
+          "prom_outcome": 0.0,
+          "prom_score": 12,
+          "prom_seat": 1,
+          "prom_wall_s": 7.381,
+          "ruleset": "tech_tree",
+          "ruleset_hash": "ed89715c4d46c3544a862af786e1882840575fb62b95c3ba0819a4e1e8a6b938",
+          "seed": 4041,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.3677,
+          "ppo_forward_passes": 80,
+          "ppo_score": 17,
+          "ppo_wall_s": 1.933,
+          "prom_composite": 0.5823,
+          "prom_outcome": 1.0,
+          "prom_score": 23,
+          "prom_seat": 0,
+          "prom_wall_s": 5.326,
+          "ruleset": "singularity",
+          "ruleset_hash": "c7b7d58c9a5377833e8e024c6273535e7b1ff94fa7ad9027ada1609a9c426d23",
+          "seed": 4050,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5811,
+          "ppo_forward_passes": 80,
+          "ppo_score": 21,
+          "ppo_wall_s": 1.942,
+          "prom_composite": 0.3689,
+          "prom_outcome": 0.0,
+          "prom_score": 16,
+          "prom_seat": 1,
+          "prom_wall_s": 5.152,
+          "ruleset": "singularity",
+          "ruleset_hash": "c7b7d58c9a5377833e8e024c6273535e7b1ff94fa7ad9027ada1609a9c426d23",
+          "seed": 4050,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5762,
+          "ppo_forward_passes": 80,
+          "ppo_score": 14,
+          "ppo_wall_s": 2.004,
+          "prom_composite": 0.3738,
+          "prom_outcome": 0.0,
+          "prom_score": 13,
+          "prom_seat": 0,
+          "prom_wall_s": 4.326,
+          "ruleset": "singularity",
+          "ruleset_hash": "c7b7d58c9a5377833e8e024c6273535e7b1ff94fa7ad9027ada1609a9c426d23",
+          "seed": 4051,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5835,
+          "ppo_forward_passes": 80,
+          "ppo_score": 21,
+          "ppo_wall_s": 1.646,
+          "prom_composite": 0.3665,
+          "prom_outcome": 0.0,
+          "prom_score": 14,
+          "prom_seat": 1,
+          "prom_wall_s": 6.934,
+          "ruleset": "singularity",
+          "ruleset_hash": "c7b7d58c9a5377833e8e024c6273535e7b1ff94fa7ad9027ada1609a9c426d23",
+          "seed": 4051,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.3738,
+          "ppo_forward_passes": 80,
+          "ppo_score": 13,
+          "ppo_wall_s": 1.726,
+          "prom_composite": 0.5762,
+          "prom_outcome": 1.0,
+          "prom_score": 14,
+          "prom_seat": 0,
+          "prom_wall_s": 6.677,
+          "ruleset": "nuclear_armageddon",
+          "ruleset_hash": "7759d52d4d06d83d7af7949cafb4641e37858933e5b42fd97c9cfbab92a1cee2",
+          "seed": 4060,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5846,
+          "ppo_forward_passes": 80,
+          "ppo_score": 22,
+          "ppo_wall_s": 1.638,
+          "prom_composite": 0.3654,
+          "prom_outcome": 0.0,
+          "prom_score": 14,
+          "prom_seat": 1,
+          "prom_wall_s": 6.626,
+          "ruleset": "nuclear_armageddon",
+          "ruleset_hash": "7759d52d4d06d83d7af7949cafb4641e37858933e5b42fd97c9cfbab92a1cee2",
+          "seed": 4060,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.3597,
+          "ppo_forward_passes": 80,
+          "ppo_score": 10,
+          "ppo_wall_s": 1.68,
+          "prom_composite": 0.5903,
+          "prom_outcome": 1.0,
+          "prom_score": 23,
+          "prom_seat": 0,
+          "prom_wall_s": 6.675,
+          "ruleset": "nuclear_armageddon",
+          "ruleset_hash": "7759d52d4d06d83d7af7949cafb4641e37858933e5b42fd97c9cfbab92a1cee2",
+          "seed": 4061,
+          "turns": 80
+        },
+        {
+          "ppo_composite": 0.5903,
+          "ppo_forward_passes": 80,
+          "ppo_score": 23,
+          "ppo_wall_s": 1.713,
+          "prom_composite": 0.3597,
+          "prom_outcome": 0.0,
+          "prom_score": 10,
+          "prom_seat": 1,
+          "prom_wall_s": 6.359,
+          "ruleset": "nuclear_armageddon",
+          "ruleset_hash": "7759d52d4d06d83d7af7949cafb4641e37858933e5b42fd97c9cfbab92a1cee2",
+          "seed": 4061,
+          "turns": 80
+        }
+      ],
+      "n_games": 28,
+      "per_variant": {
+        "circumnavigation": {
+          "games": 4,
+          "ppo_mean_score": 19.2,
+          "prom_mean_score": 11.8,
+          "prometheus_win_rate": 0.0
+        },
+        "climate_breakdown": {
+          "games": 4,
+          "ppo_mean_score": 11.0,
+          "prom_mean_score": 11.2,
+          "prometheus_win_rate": 0.5
+        },
+        "earth_park": {
+          "games": 4,
+          "ppo_mean_score": 816.0,
+          "prom_mean_score": 811.8,
+          "prometheus_win_rate": 0.125
+        },
+        "new_units": {
+          "games": 4,
+          "ppo_mean_score": 17.0,
+          "prom_mean_score": 12.0,
+          "prometheus_win_rate": 0.25
+        },
+        "nuclear_armageddon": {
+          "games": 4,
+          "ppo_mean_score": 17.0,
+          "prom_mean_score": 15.2,
+          "prometheus_win_rate": 0.5
+        },
+        "singularity": {
+          "games": 4,
+          "ppo_mean_score": 18.2,
+          "prom_mean_score": 16.5,
+          "prometheus_win_rate": 0.25
+        },
+        "tech_tree": {
+          "games": 4,
+          "ppo_mean_score": 20.5,
+          "prom_mean_score": 12.5,
+          "prometheus_win_rate": 0.0
+        }
+      },
+      "ppo_mean_composite": 0.5298,
+      "ppo_wins": 21,
+      "prometheus_mean_composite": 0.4131,
+      "prometheus_win_ci_95": [
+        0.1071,
+        0.3929
+      ],
+      "prometheus_win_rate": 0.2321,
+      "prometheus_wins": 6,
+      "regime": "ood_7_phase8_variants_80t",
+      "sprt": {
+        "decision": "accept_h0",
+        "draws": 1.0,
+        "llr": -5.9631,
+        "losses": 21.0,
+        "lower_bound": -2.9444,
+        "p0": 0.5,
+        "p1": 0.65,
+        "upper_bound": 2.9444,
+        "wins": 6.0
+      }
+    },
+    "transformer_architecture": {
+      "in_dist_checkpoint": "checkpoints/micro_entity_final.zip",
+      "n_params": 560215,
+      "ood_checkpoint": "checkpoints/classic_entity_transfer.zip",
+      "trained_on": "rules/micro & rules/classic",
+      "type": "Hegemon Entity-Attention Transformer MaskablePPO"
+    }
+  },
+  "hegemon_commit": "c6e803d",
+  "is_real_transformer_comparison": true,
+  "prometheus_commit": "f258d03",
+  "protocol_version": "g1-real-transformer-v1",
+  "scaled_hidden_law": {
+    "domain": "scaled_hidden_law_14laws",
+    "in_distribution": {
+      "budget": 60,
+      "compute": {
+        "prometheus_eval_wall_s": 69.614,
+        "transformer_eval_wall_s": 0.05
+      },
+      "n_laws": 14,
+      "n_worlds": 16,
+      "noise": 0.1,
+      "paired_diff": 0.2232,
+      "paired_diff_ci_95": [
+        0.1562,
+        0.2902
+      ],
+      "paired_p_value": 0.000999,
+      "prometheus_accuracy": 0.9732,
+      "prometheus_ci_95": [
+        0.9509,
+        0.9911
+      ],
+      "regime": "in_distribution_14laws_noise10",
+      "significant": true,
+      "transformer_accuracy": 0.75,
+      "transformer_ci_95": [
+        0.6875,
+        0.8125
+      ]
+    },
+    "is_real_transformer": true,
+    "ood_high_noise": {
+      "budget": 60,
+      "compute": {
+        "prometheus_eval_wall_s": 111.095,
+        "transformer_eval_wall_s": 0.049
+      },
+      "n_laws": 14,
+      "n_worlds": 16,
+      "noise": 0.22,
+      "paired_diff": 0.2098,
+      "paired_diff_ci_95": [
+        0.1384,
+        0.2857
+      ],
+      "paired_p_value": 0.000999,
+      "prometheus_accuracy": 0.9107,
+      "prometheus_ci_95": [
+        0.8527,
+        0.9598
+      ],
+      "regime": "ood_high_noise22_14laws",
+      "significant": true,
+      "transformer_accuracy": 0.7009,
+      "transformer_ci_95": [
+        0.625,
+        0.7723
+      ]
+    },
+    "transformer_architecture": {
+      "d_model": 64,
+      "n_heads": 4,
+      "n_layers": 2,
+      "n_params": 72270,
+      "train_epochs": 35,
+      "train_final_loss": 0.3308,
+      "train_wall_s": 9.348,
+      "train_worlds": 240,
+      "type": "PyTorch Causal nn.TransformerEncoder over interactive (probe, obs) sequences"
+    }
+  },
+  "total_wall_s": 505.26
+}

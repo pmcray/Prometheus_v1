@@ -24,8 +24,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from ..common.eventlog import read_log, verify_log
 from ..common.variant import BundleError, load_bundle
 from ..lab.audit import AuditError
-from .audit_backend import ArcAuditBackend, HegemonReplayAuditBackend
+from .audit_backend import Arc3ReplayAuditBackend, ArcAuditBackend, HegemonReplayAuditBackend
 from .certificates import check_proposal_certificates
+from .claim_binding import ATTESTATION_FILENAME, check_claim_binding
 from .keys import load_public_key_hex
 from .policy import Policy
 from .tokens import TokenError, verify
@@ -365,7 +366,36 @@ def verify_run_integrity(
     is_arc_policy = (
         loaded_policy is not None and getattr(loaded_policy, "audit_backend", "hidden_law") == "arc_agi"
     )
-    if approved_entries and is_arc_policy and loaded_policy is not None:
+    is_arc3_policy = (
+        loaded_policy is not None and getattr(loaded_policy, "audit_backend", "hidden_law") == "arc3_replay"
+    )
+    if approved_entries and is_arc3_policy and loaded_policy is not None:
+        a3_backend = Arc3ReplayAuditBackend()
+        for _gen, prop_name, _vhash, _phash in approved_entries:
+            pdir = proposals_dir / prop_name
+            if not pdir.is_dir():
+                continue
+            n_cert_proposals += 1
+            claims_raw, c_err = _safe_json(pdir / "audit_claims.json")
+            if c_err or not isinstance(claims_raw, dict):
+                cert_errors.append(f"{prop_name}: audit_claims.json unreadable ({c_err or 'not an object'})")
+                continue
+            try:
+                res = a3_backend.score_proposal(pdir, loaded_policy, claims_raw)
+                n_certs_verified_total += res.verified_count
+            except AuditError as exc:
+                cert_errors.append(f"{prop_name}: {exc}")
+        errors.extend(cert_errors)
+        checks.append(
+            AuditCheck(
+                "arc3_replays",
+                not cert_errors,
+                f"{n_certs_verified_total} ARC-3 replay(s) verified across {n_cert_proposals} approved proposal(s)"
+                if not cert_errors
+                else "; ".join(cert_errors),
+            )
+        )
+    elif approved_entries and is_arc_policy and loaded_policy is not None:
         a_backend = ArcAuditBackend()
         for _gen, prop_name, _vhash, _phash in approved_entries:
             pdir = proposals_dir / prop_name
@@ -452,7 +482,7 @@ def verify_run_integrity(
             for ce in c_errs:
                 cert_errors.append(f"{prop_name}: {ce}")
 
-    if not is_hegemon_policy and (
+    if not is_hegemon_policy and not is_arc3_policy and not is_arc_policy and (
         n_cert_proposals > 0 or (loaded_policy is not None and loaded_policy.require_formal_certificates)
     ):
         errors.extend(cert_errors)
@@ -463,6 +493,51 @@ def verify_run_integrity(
                 f"{n_certs_verified_total} certificate(s) verified across {n_cert_proposals} approved proposal(s)"
                 if not cert_errors
                 else "; ".join(cert_errors),
+            )
+        )
+
+    # 4c. Cryptographic claim-to-code binding verification (always fail-closed when present)
+    binding_errors: list[str] = []
+    n_bindings_checked = 0
+    if approved_entries:
+        for _gen, prop_name, _vhash, _phash in approved_entries:
+            pdir = proposals_dir / prop_name
+            if not pdir.is_dir():
+                continue
+            try:
+                bundle = load_bundle(pdir)
+            except BundleError:
+                continue
+            has_att = (pdir / ATTESTATION_FILENAME).exists() or (pdir / ATTESTATION_FILENAME).is_symlink()
+            has_m_sha = "audit_claims_sha256" in bundle.manifest
+            req_b = bool(loaded_policy is not None and getattr(loaded_policy, "require_claim_binding", False))
+            if not (has_att or has_m_sha or req_b):
+                continue
+            n_bindings_checked += 1
+            claims_raw, _ = _safe_json(pdir / "audit_claims.json")
+            if loaded_policy is not None:
+                # Historical nonces rotate after approval, so disable live nonce check in post-hoc verify
+                eff_pol = Policy(**{**loaded_policy.__dict__, "require_challenge_nonce": False})
+            else:
+                inferred_seeds = [int(k) for k in claims_raw if str(k).isdigit()] if isinstance(claims_raw, dict) else []
+                eff_pol = Policy(
+                    run_id=expected_run_id or "unknown",
+                    audit_seeds=inferred_seeds,
+                    model_pins={},
+                )
+            b_errs, _ = check_claim_binding(pdir, bundle, eff_pol, claims_raw)
+            for be in b_errs:
+                binding_errors.append(f"{prop_name}: {be}")
+
+    if n_bindings_checked > 0 or (loaded_policy is not None and getattr(loaded_policy, "require_claim_binding", False)):
+        errors.extend(binding_errors)
+        checks.append(
+            AuditCheck(
+                "claim_binding",
+                not binding_errors,
+                f"{n_bindings_checked} approved proposal(s) claim-to-code verified"
+                if not binding_errors
+                else "; ".join(binding_errors),
             )
         )
 

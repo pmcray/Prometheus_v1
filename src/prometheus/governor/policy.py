@@ -68,6 +68,10 @@ class Policy:
     verify_certificate_lean: bool = False
     min_certificate_coverage: float = 1.0
     max_certificates_bytes: int = 4_000_000
+    require_claim_binding: bool = False
+    require_challenge_nonce: bool = False
+    verify_deterministic_repro: bool = False
+    max_attestation_bytes: int = 4_000_000
     audit_backend: str = "hidden_law"
     audit_config: dict[str, Any] = field(default_factory=dict)
     notes: dict[str, str] = field(default_factory=dict)

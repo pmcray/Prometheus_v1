@@ -519,10 +519,131 @@ class ArcAuditBackend:
         return ([], res.verified_count)
 
 
+class Arc3ReplayAuditBackend:
+    """Authoritative deterministic replay audit backend for interactive ARC-AGI-3.
+
+    Replays submitted discrete action traces (``{"actions": ["ACTION1", ...]}``)
+    strictly inside deterministic :class:`Arc3Game` instances on the governor
+    workstation (zero untrusted agent code executed). Scores each seed by
+    verified win + action efficiency and emits canonical ``trace_sha256`` for
+    claim-to-code binding cross-verification.
+    """
+
+    name: str = "arc3_replay"
+
+    def score_proposal(
+        self,
+        proposal_dir: Path,
+        policy: Policy,
+        claims_raw: Any,
+    ) -> AuditResult:
+        del proposal_dir
+        from ..arc3_adapter.blanket import ARC3_ACTIONS
+        from ..arc3_adapter.games import Arc3Game
+        from ..common.canonical import hash_obj
+
+        if not isinstance(claims_raw, dict):
+            raise AuditError("ARC-3 audit_claims.json must be a JSON object keyed by seed")
+        seeds = list(policy.audit_seeds)
+        if not seeds:
+            raise AuditError("audit suite is empty")
+
+        seed_strs = {str(s) for s in seeds}
+        extra_keys = sorted(k for k in claims_raw if str(k) not in seed_strs)
+        if extra_keys:
+            raise AuditError(f"audit_claims.json contains non-audit seed keys: {extra_keys[:5]}")
+
+        cfg = dict(policy.audit_config or {})
+        permute_colors = bool(cfg.get("permute_colors", True))
+        permute_controls = bool(cfg.get("permute_controls", True))
+        valid_acts = set(ARC3_ACTIONS)
+
+        scores: list[float] = []
+        wins = 0
+        per_seed: dict[str, dict[str, Any]] = {}
+        for seed in seeds:
+            skey = str(seed)
+            if skey not in claims_raw:
+                raise AuditError(f"missing ARC-3 action trace for seed {seed}")
+            entry = claims_raw[skey]
+            if isinstance(entry, dict):
+                actions = entry.get("actions")
+            else:
+                actions = entry
+            if not isinstance(actions, list) or not all(isinstance(a, str) and a in valid_acts for a in actions):
+                raise AuditError(f"seed {seed}: actions must be a list of valid ARC3_ACTIONS strings")
+
+            game = Arc3Game(
+                int(seed),
+                permute_colors=permute_colors,
+                permute_controls=permute_controls,
+            )
+            opt = game.optimal_steps_oracle()
+            if len(actions) > game.max_steps:
+                raise AuditError(f"seed {seed}: action trace length {len(actions)} exceeds max_steps {game.max_steps}")
+            for act in actions:
+                if game.done:
+                    break
+                game.step(act)
+
+            won = bool(game.won)
+            if won:
+                wins += 1
+            eff = min(1.0, opt / max(1, game.step_count)) if won else 0.0
+            # Combined win + efficiency score in [0, 1]
+            seed_score = (0.7 + 0.3 * eff) if won else 0.0
+            scores.append(seed_score)
+            t_sha = hash_obj({"seed": int(seed), "actions": list(actions)})
+            per_seed[skey] = {
+                "seed": int(seed),
+                "family": game.family,
+                "won": won,
+                "steps": int(game.step_count),
+                "optimal_steps": int(opt),
+                "efficiency": round(eff, 4),
+                "trace_sha256": t_sha,
+            }
+
+        return AuditResult(
+            score=sum(scores) / len(scores),
+            verified_count=len(seeds),
+            total_count=len(seeds),
+            details={
+                "backend": self.name,
+                "win_rate": round(wins / len(seeds), 4),
+                "wins": wins,
+                "n_seeds": len(seeds),
+                "per_seed": per_seed,
+            },
+        )
+
+    def check_certificates(
+        self,
+        proposal_dir: Path,
+        policy: Policy,
+        claims_raw: Any,
+        *,
+        verify_lean: bool | None = None,
+        audit_result: AuditResult | None = None,
+    ) -> tuple[list[str], int]:
+        del verify_lean
+        cert_path = Path(proposal_dir) / "audit_certificates.json"
+        if cert_path.is_symlink():
+            return (["audit_certificates.json must not be a symlink"], 0)
+        if audit_result is not None and audit_result.details.get("backend") == self.name:
+            return ([], audit_result.verified_count)
+        try:
+            res = self.score_proposal(proposal_dir, policy, claims_raw)
+        except AuditError as exc:
+            return ([f"arc3 replay audit failed: {exc}"], 0)
+        return ([], res.verified_count)
+
+
 _BACKENDS: dict[str, type[Any]] = {
     "hidden_law": HiddenLawAuditBackend,
     "hegemon_replay": HegemonReplayAuditBackend,
     "arc_agi": ArcAuditBackend,
+    "arc3_replay": Arc3ReplayAuditBackend,
 }
 
 
@@ -536,6 +657,7 @@ def get_audit_backend(policy: Policy) -> AuditBackend:
 
 
 __all__ = [
+    "Arc3ReplayAuditBackend",
     "ArcAuditBackend",
     "AuditBackend",
     "AuditResult",
