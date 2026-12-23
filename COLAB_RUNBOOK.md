@@ -27,9 +27,10 @@ sudo /home/pmc/Prometheus_v1/.venv/bin/prometheus-governor verify \
 
 ## 1. Upload `v0.12.0` Wheel & Updated Notebook to Google Drive
 
-Upload these two files to `gdrive:prometheus/` (MyDrive → `prometheus/`):
-1. `dist/prometheus_v1-0.12.0-py3-none-any.whl`
-2. Open `colab/prometheus_runtime.ipynb` in Google Colab (46 cells; Cell 2 uses semantic version sorting so the latest wheel is automatically selected over earlier wheels).
+Upload these files to `gdrive:prometheus/` (MyDrive → `prometheus/`):
+1. `dist/prometheus_v1-0.12.0-py3-none-any.whl` (and rebuilt `hegemon-*.whl` with the `ae2c94d` I-1 fix)
+2. **Recommended (zero-edit streamlined testbed):** Open `colab/prometheus_streamlined.ipynb` in Google Colab (7 cells, Colab Form dropdowns/checkboxes for `RUN_ID`, `MODEL_NAME`, `MODEL_PINS`, Gate G1 4-domain live LLM scorecard + ARC-AGI-3 OOD, resumable ARC-AGI-1 GPU synthesis, Hegemon I-1 check + 6-track gauntlet, and cryptographic audit integrity — no code editing needed).
+3. **Full legacy Phases 0–4 notebook:** `colab/prometheus_runtime.ipynb` (46 cells; Cell 2 uses semantic version sorting so the latest wheel is automatically selected over earlier wheels).
 
 ### Generate a Unified or Comparative Markdown/HTML Report Locally
 ```bash

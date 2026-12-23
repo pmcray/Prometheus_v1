@@ -99,28 +99,40 @@ def run_preflight(
             f"package={ver}, pyproject={pyproj_ver}",
         ))
 
-        nb_path = root / "colab" / "prometheus_runtime.ipynb"
-        try:
-            nb = json.loads(nb_path.read_text(encoding="utf-8"))
-            cells = nb.get("cells", [])
-            title_ok = ver in "".join(cells[0].get("source", [])) if cells else False
-            bad_cells: list[str] = []
-            n_code = 0
-            for idx, c in enumerate(cells):
-                if c.get("cell_type") == "code":
-                    n_code += 1
-                    try:
-                        ast.parse("".join(c.get("source", "")), filename=f"cell_{idx}")
-                    except SyntaxError as exc:
-                        bad_cells.append(f"cell {idx}: {exc.msg}")
-            nb_ok = title_ok and not bad_cells and n_code >= 15
-            checks.append(PreflightCheck(
-                "colab_notebook",
-                nb_ok,
-                f"{len(cells)} cells ({n_code} code), version_in_title={title_ok}, syntax_errors={len(bad_cells)}",
-            ))
-        except (OSError, json.JSONDecodeError) as exc:
-            checks.append(PreflightCheck("colab_notebook", False, f"failed to read notebook: {exc}"))
+        nb_paths = sorted((root / "colab").glob("*.ipynb"))
+        ts_re = re.compile(r"\b20\d{2}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+UTC\b")
+        nb_issues: list[str] = []
+        nb_summaries: list[str] = []
+        for nb_path in nb_paths:
+            try:
+                nb = json.loads(nb_path.read_text(encoding="utf-8"))
+                cells = nb.get("cells", [])
+                title_src = "".join(cells[0].get("source", [])) if cells else ""
+                title_ok = bool(cells and cells[0].get("cell_type") == "markdown" and ver in title_src)
+                ts_ok = bool(ts_re.search(title_src))
+                bad_cells: list[str] = []
+                n_code = 0
+                for idx, c in enumerate(cells):
+                    if c.get("cell_type") == "code":
+                        n_code += 1
+                        try:
+                            ast.parse("".join(c.get("source", "")), filename=f"{nb_path.name}:cell_{idx}")
+                        except SyntaxError as exc:
+                            bad_cells.append(f"cell {idx}: {exc.msg}")
+                min_code = 15 if nb_path.name == "prometheus_runtime.ipynb" else 4
+                if not (title_ok and ts_ok and not bad_cells and n_code >= min_code):
+                    nb_issues.append(
+                        f"{nb_path.name}(ver={title_ok},ts={ts_ok},errs={len(bad_cells)},code={n_code})"
+                    )
+                nb_summaries.append(f"{nb_path.name}:{len(cells)}c")
+            except (OSError, json.JSONDecodeError) as exc:
+                nb_issues.append(f"{nb_path.name}:read_error({exc})")
+        checks.append(PreflightCheck(
+            "colab_notebook",
+            bool(nb_paths) and not nb_issues,
+            f"{len(nb_paths)} notebooks ({', '.join(nb_summaries)})"
+            + (f", issues={nb_issues}" if nb_issues else ", version+timestamp+syntax OK"),
+        ))
 
         # 2. Wheel artifact check (advisory if not yet built)
         expected_whl = root / "dist" / f"prometheus_v1-{ver}-py3-none-any.whl"
